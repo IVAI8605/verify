@@ -22,7 +22,7 @@ const (
 	passwordIterations = 210000
 	passwordSaltBytes  = 16
 	passwordKeyBytes   = 32
-	passwordScheme     = "pbkdf2-sha256"
+	hashScheme         = "pbkdf2-sha256"
 	maxPasswordIters   = 10_000_000
 )
 
@@ -52,7 +52,7 @@ func HashPassword(pw string) (string, error) {
 		return "", err
 	}
 	key := pbkdf2SHA256([]byte(pw), salt, passwordIterations, passwordKeyBytes)
-	return fmt.Sprintf("%s$%d$%s$%s", passwordScheme, passwordIterations,
+	return fmt.Sprintf("%s$%d$%s$%s", hashScheme, passwordIterations,
 		base64.RawStdEncoding.EncodeToString(salt),
 		base64.RawStdEncoding.EncodeToString(key)), nil
 }
@@ -60,7 +60,7 @@ func HashPassword(pw string) (string, error) {
 // VerifyPassword 校验明文密码与已存哈希是否匹配，比较使用常量时间。
 func VerifyPassword(encoded, pw string) bool {
 	parts := strings.Split(encoded, "$")
-	if len(parts) != 4 || parts[0] != passwordScheme {
+	if len(parts) != 4 || parts[0] != hashScheme {
 		return false
 	}
 	iters, err := strconv.Atoi(parts[1])
