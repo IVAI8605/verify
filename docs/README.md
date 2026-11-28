@@ -20,7 +20,7 @@ fnOS 上的查重助手：扫描选定目录/文件，按内容哈希和文件�
 | `internal/config`、`internal/health`、`internal/export`、`internal/fname`、`internal/video` | 配置、健康检查、导出、命名、视频探测 |
 | `packaging/fpk` | fnOS 安装包骨架（`app/bin` 是构建注入的二进制，不入库） |
 | `scripts/` | 构建与发布脚本 |
-| `docs/` | 只保留这份速查 |
+| `docs/` | 开发速查（本文件）、`权限说明.md`，以及 `superpowers/` 下的设计/计划归档 |
 | `cache/` | 本地临时目录，可随时重建 |
 | `.box-agent/`、`.workbuddy/`、`.screenshots/` | 本地工具产物，不入库 |
 
@@ -42,4 +42,4 @@ gofmt -l .
 - 默认本地提交；push / 建 Release / 发布 fpk 需用户明确授权。
 - 清理只移不删，移动前留清单；不提交 `config.json`、`.env`、`.public-safety.local`、数据库文件。
 - Go 编译缓存放项目外，避免项目目录反复膨胀。
-- `docs/` 只维护这份速查，新写的结论直接补进来；旧材料移隔离区。
+- `docs/` 维护这份速查与 `权限说明.md`；新的结论直接补进来，旧材料移隔离区。
