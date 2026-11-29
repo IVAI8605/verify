@@ -4,6 +4,11 @@
 const ONBOARD_KEY = 'verify.onboarded';
 let onboardStep = 0;
 
+/**
+ * 引导步骤：`primary` 是「主操作按钮」的 [文案, 回调]，回调用元组下标取用，
+ * 所以这里显式标注类型，避免 tsc 把 `primary[1]` 推断成不可调用的联合类型。
+ * @type {{ title: string, body: () => string, primary: [string, () => void] }[]}
+ */
 const ONBOARD_STEPS = [
   {
     title: '先选要扫描的文件夹',

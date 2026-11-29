@@ -228,7 +228,7 @@ async function switchTab(name){  // v3.8.0：旧结果标签统一映射到「�
     sh.style.display = sec ? '' : 'none';
     if (sec) sh.dataset.sec = sec;
   }
-  syncScanBtn(name);
+  syncScanBtn();
   const navToggle = $('navToggle');
   if (navToggle) navToggle.setAttribute('aria-expanded', 'false');
   if (name === 'overview') { const st = await refreshStatus(); renderOverview(st); return; }

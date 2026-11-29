@@ -376,7 +376,7 @@ function syncScanBtn(){
 }
 
 function renderOverview(st){
-  syncScanBtn('overview');
+  syncScanBtn();
   const c = st.counts || {}, state = st.state || {};
   const vols = st.volumes || [];
   // v4.5.0：可释放空间只统计精确重复；同名/相似只作整理参考，不能算「可释放」。
