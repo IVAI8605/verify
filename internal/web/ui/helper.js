@@ -655,10 +655,16 @@ function postJSON(url, obj){
 }
 
 function showLogin(mode){
+  const panel = $('login');
+  const wasShown = panel.classList.contains('show');
+  const prevMode = S.authMode || 'password';
   if (mode) S.authMode = mode;
   const m = S.authMode || 'password';
   const setup = m === 'setup';
   const legacy = m === 'legacy_token';
+  // 状态轮询每 15 秒也会经过这里；已经打开登录层且方式没变时不能清空输入框，
+  // 否则用户正在输入的密码会被定时刷新抹掉（v4.5.4 密码登录回归）。
+  const reset = !wasShown || prevMode !== m;
   const title = $('loginTitle'), desc = $('loginDesc'), inp = $('tokenInput');
   const confirm = $('loginConfirm'), hint = $('loginHint'), btn = $('loginBtn');
   if (title) title.textContent = setup ? '首次使用：设置访问密码' : (legacy ? '需要旧版访问令牌' : '需要访问密码');
@@ -666,18 +672,18 @@ function showLogin(mode){
     ? '这台设备还没有访问密码。请设置一个至少 8 位的密码，之后每次打开页面都要输入。'
     : (legacy ? '当前配置里还是旧版访问令牌。输入令牌登录后，请到设置页设置访问密码。' : '请输入此应用设置的访问密码后继续。');
   if (inp) {
-    inp.value = '';
+    if (reset) inp.value = '';
     inp.placeholder = setup ? '设置访问密码（至少 8 位）' : (legacy ? '旧版访问令牌' : '访问密码');
     inp.setAttribute('autocomplete', setup ? 'new-password' : 'current-password');
     inp.setAttribute('aria-label', setup ? '设置访问密码' : (legacy ? '旧版访问令牌' : '访问密码'));
   }
-  if (confirm) { confirm.hidden = !setup; confirm.value = ''; }
-  if (btn) btn.textContent = setup ? '设置并进入' : '进入';
+  if (confirm) { confirm.hidden = !setup; if (reset) confirm.value = ''; }
+  if (btn && reset) btn.textContent = setup ? '设置并进入' : '进入';
   if (hint) hint.textContent = setup
     ? '密码只保存加盐哈希（PBKDF2-SHA256），不会写进日志或配置文件明文；设置后所有设备都要用这个密码登录。'
-    : (legacy ? '登录成功后建议立即设置访问密码；旧令牌仍可留给脚本调用接口。' : '密码只保存加盐哈希。忘记密码时可停止应用，从 config.json 删除 password_hash 后重启重新设置。');
-  $('login').classList.add('show');
-  if (inp) inp.focus();
+    : (legacy ? '登录成功后建议立即设置访问密码；旧令牌仍可留给脚本调用接口。' : '密码只保存加盐哈希。忘记密码时可停止应用，从 config.json 删除 password_hash；若还留有 access_token，也一并删除，重启后重新设置。');
+  panel.classList.add('show');
+  if (!wasShown && inp) inp.focus();
 }
 
 function hideLogin(){ $('login').classList.remove('show'); }

@@ -1559,7 +1559,7 @@ $('loginBtn').addEventListener('click', async () => {
   const mode = S.authMode || 'password';
   const cred = input.value;
   if (!cred.trim()) { toast(mode === 'setup' ? '请先设置访问密码' : (mode === 'legacy_token' ? '请先填写访问令牌' : '请先填写访问密码'), 'err'); return; }
-  const restore = () => { btn.disabled = false; btn.textContent = mode === 'setup' ? '设置并进入' : '进入'; };
+  const restore = () => { btn.disabled = false; btn.textContent = (S.authMode === 'setup') ? '设置并进入' : '进入'; };
   btn.disabled = true; btn.textContent = mode === 'setup' ? '设置中…' : '登录中…';
   try {
     if (mode === 'setup') {

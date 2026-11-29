@@ -707,7 +707,7 @@ function renderSettings(){
           <input id="sPwdNew" type="password" autocomplete="new-password" placeholder="新访问密码（至少 8 位）" style="margin-top:6px">
           <input id="sPwdConfirm" type="password" autocomplete="new-password" placeholder="再次输入新访问密码" style="margin-top:6px">
           <div class="asrow" style="margin-top:6px"><button class="btn primary" data-act="password-save">保存访问密码</button><span class="hint" id="pwdHint"></span></div>
-          <span class="help">密码保存为加盐哈希（PBKDF2-SHA256），不会写进日志或配置文件明文；修改后所有设备都要用新密码重新登录。忘记密码可停止应用，从 config.json 删除 password_hash 后重启重新设置。</span>
+          <span class="help">密码保存为加盐哈希（PBKDF2-SHA256），不会写进日志或配置文件明文；修改后所有设备都要用新密码重新登录。忘记密码可停止应用，从 config.json 删除 password_hash；若还留有 access_token，也一并删除，重启后重新设置。</span>
         </div>
       </div></section>
       <div class="form-actions" id="saveSettingsRow"${['perf','schedule','basis','paths'].includes(S.setPane || 'perf') ? '' : ' hidden'}><button class="btn primary" data-act="save-settings">保存设置</button><span class="hint" id="saveHint"></span></div>

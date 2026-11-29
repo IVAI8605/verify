@@ -38,7 +38,9 @@ func loadTypeStats(dataDir string) ([]TypeStat, int64, error) {
 	if err := json.Unmarshal(b, &c); err != nil {
 		return nil, 0, err
 	}
-	if c.At < 0 || len(c.Types) == 0 {
+	// at=0 表示数据来自索引；索引为空时不落盘，因此空数组只在 at>0（一次扫描
+	// 确实枚举到 0 个文件）时才是有效结果，不能当缓存缺失处理。
+	if c.At < 0 || (len(c.Types) == 0 && c.At == 0) {
 		return nil, 0, nil
 	}
 	return c.Types, c.At, nil
@@ -49,8 +51,9 @@ func saveTypeStats(dataDir string, types []TypeStat) (int64, error) {
 }
 
 // writeTypeStats 的 at=0 表示数据来自现有索引而不是一次扫描，界面据此标注「按现有索引」。
+// 空数组仅允许在 at>0（扫描完成但确实没有文件）时落盘；at=0 的空索引结果没有意义，直接跳过。
 func writeTypeStats(dataDir string, types []TypeStat, at int64) (int64, error) {
-	if dataDir == "" || len(types) == 0 {
+	if dataDir == "" || (len(types) == 0 && at == 0) {
 		return 0, nil
 	}
 	b, err := json.Marshal(typeStatsCache{At: at, Types: types})
@@ -75,7 +78,9 @@ func (e *Engine) loadCachedTypeStats() {
 	if err != nil {
 		applog.Warn("读取文件类型分布缓存失败：%s", err)
 	}
-	if len(types) == 0 {
+	// at=0 的空结果表示没有可用的索引回填，交给 backfill；at>0 的空数组是一次
+	// 扫描的真实结果（0 个文件），必须原样恢复，不能让旧缓存/索引重新冒出来。
+	if len(types) == 0 && at == 0 {
 		e.backfillTypeStatsFromIndex()
 		return
 	}
@@ -113,9 +118,6 @@ func (e *Engine) backfillTypeStatsFromIndex() {
 // persistTypeStats 在枚举完成后落盘本次类型分布；失败只告警，不影响扫描结论。
 func (e *Engine) persistTypeStats() {
 	types := e.stats.typeStats()
-	if len(types) == 0 {
-		return
-	}
 	at, err := saveTypeStats(e.cfg.Get().DataDir, types)
 	if err != nil {
 		applog.Warn("保存文件类型分布缓存失败：%s", err)

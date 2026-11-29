@@ -415,7 +415,7 @@ function renderOverview(st){
       </div>
     </section>
     ${ruleNote}
-    ${(st.auth && st.auth.required && !tokenNoticeSeen()) ? `<div class="notice notice-dismiss"><span>${st.auth.mode === 'legacy_token' ? '当前仍在使用旧版访问令牌。建议到「设置 → 访问密码」设置密码，之后登录改用密码；旧令牌可继续留给脚本调用接口。' : '已启用访问密码：局域网内打开页面需要先输入密码。可在「设置 → 访问密码」修改；密码只保存加盐哈希，忘记时可停止应用后从 config.json 删除 password_hash 再重启。'}</span><button class="btn ghost" data-act="token-notice-close">知道了</button></div>` : ''}
+    ${(st.auth && st.auth.required && !tokenNoticeSeen()) ? `<div class="notice notice-dismiss"><span>${st.auth.mode === 'legacy_token' ? '当前仍在使用旧版访问令牌。建议到「设置 → 访问密码」设置密码，之后登录改用密码；旧令牌可继续留给脚本调用接口。' : '已启用访问密码：局域网内打开页面需要先输入密码。可在「设置 → 访问密码」修改；密码只保存加盐哈希，忘记时可停止应用后从 config.json 删除 password_hash；若还留有 access_token，也一并删除，再重启重新设置。'}</span><button class="btn ghost" data-act="token-notice-close">知道了</button></div>` : ''}
     ${(state.running || state.finished_at > 0) ? `<div id="scanSummary">${scanSummaryHtml(state)}</div>` : ''}
     ${st.cleanup ? `<div class="notice">
       上次自动清理：${fmtT(Number(st.cleanup.last_run) * 1e9)} · ${esc(st.cleanup.name || '')} · ${esc(st.cleanup.last_result || '')}${st.cleanup.last_error ? '（错误：' + esc(st.cleanup.last_error) + '）' : ''}

@@ -107,7 +107,7 @@
   <input id="tokenInput" type="password" placeholder="访问密码" autocomplete="current-password" aria-label="访问密码">
   <input id="loginConfirm" type="password" placeholder="再次输入访问密码" autocomplete="new-password" aria-label="再次输入访问密码" hidden>
   <button class="btn primary" id="loginBtn">进入</button>
-  <p class="hint" id="loginHint" style="margin-top:10px">密码只保存加盐哈希，不会写进日志或配置文件明文。忘记密码时可停止应用、从 config.json 删除 password_hash 后重启重新设置。</p>
+  <p class="hint" id="loginHint" style="margin-top:10px">密码只保存加盐哈希，不会写进日志或配置文件明文。忘记密码时可停止应用、从 config.json 删除 password_hash；若还留有 access_token，也一并删除，重启后重新设置。</p>
 </div></div>
 
 <div class="toasts" id="toasts" role="status" aria-live="polite" aria-atomic="false"></div>

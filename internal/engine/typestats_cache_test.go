@@ -2,8 +2,8 @@ package engine
 
 import (
 	"os"
-	"path/filepath"
 	"testing"
+	"verify/internal/config"
 )
 
 func TestTypeStatsCacheRoundTrip(t *testing.T) {
@@ -54,13 +54,65 @@ func TestTypeStatsCacheMissingAndCorrupt(t *testing.T) {
 	if _, _, err := loadTypeStats(dir); err == nil {
 		t.Fatal("损坏缓存应返回错误")
 	}
-	if err := os.Remove(typeStatsPath(dir)); err != nil {
+}
+
+// TestTypeStatsCacheEmptyScan 守住「扫描完成但确实没有文件」：空数组也要落盘并带回
+// 时间戳，重启后不能把更早的旧图表/索引结果重新显示出来。
+func TestTypeStatsCacheEmptyScan(t *testing.T) {
+	dir := t.TempDir()
+	at, err := saveTypeStats(dir, nil)
+	if err != nil || at <= 0 {
+		t.Fatalf("空扫描结果应带时间落盘：at=%d err=%v", at, err)
+	}
+	got, gotAt, err := loadTypeStats(dir)
+	if err != nil || len(got) != 0 || gotAt != at {
+		t.Fatalf("空扫描结果回读失败：types=%+v at=%d err=%v", got, gotAt, err)
+	}
+	if _, err := os.Stat(typeStatsPath(dir)); err != nil {
+		t.Fatalf("空扫描结果应写入缓存文件：%v", err)
+	}
+	// 索引来源的空结果没有意义，不允许用 at=0 的空数组伪装成有效缓存。
+	if at, err := writeTypeStats(dir, nil, 0); err != nil || at != 0 {
+		t.Fatalf("索引来源空结果不应写盘：at=%d err=%v", at, err)
+	}
+}
+
+// TestPersistTypeStatsEmptyScan 验证枚举到 0 个文件时也会写空缓存，
+// 否则重启后会把更早一次的旧图表重新显示出来。
+func TestPersistTypeStatsEmptyScan(t *testing.T) {
+	dir := t.TempDir()
+	m, err := config.Load(dir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if at, err := saveTypeStats(dir, nil); err != nil || at != 0 {
-		t.Fatalf("空类型不应写盘：at=%d err=%v", at, err)
+	e := &Engine{cfg: m}
+	e.persistTypeStats()
+	st := e.State()
+	if st.TypesAt <= 0 {
+		t.Fatalf("空扫描应记录时间戳：%d", st.TypesAt)
 	}
-	if _, err := os.Stat(filepath.Join(dir, typeStatsFileName)); !os.IsNotExist(err) {
-		t.Fatalf("空类型不应创建缓存文件：%v", err)
+	got, gotAt, err := loadTypeStats(dir)
+	if err != nil || len(got) != 0 || gotAt != st.TypesAt {
+		t.Fatalf("空扫描缓存回读失败：types=%+v at=%d err=%v", got, gotAt, err)
+	}
+}
+
+// TestLoadCachedTypeStatsEmptyScan 验证启动恢复不会把「0 个文件」当成缓存缺失，
+// 否则会回填索引并让刚被清空的概览图重新出现旧数据。
+func TestLoadCachedTypeStatsEmptyScan(t *testing.T) {
+	dir := t.TempDir()
+	m, err := config.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at, err := saveTypeStats(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &Engine{cfg: m}
+	e.loadCachedTypeStats()
+	st := e.State()
+	if st.TypesAt != at || st.LastScan != at || len(st.Types) != 0 {
+		t.Fatalf("空扫描缓存恢复错误：types=%+v types_at=%d last_scan=%d", st.Types, st.TypesAt, st.LastScan)
 	}
 }
