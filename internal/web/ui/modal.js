@@ -262,6 +262,8 @@ function applyAsecFold(root){
 }
 
 function setModal(title, html, action){
+  // 替换弹窗内容前先解绑上一轮对比挂在 window 上的拖拽监听（openCompare 会随后重新绑定）
+  releaseCompareSync();
   $('mTitle').textContent = title;
   $('mBody').innerHTML = html;
   S.modalAction = action || null;
@@ -574,8 +576,21 @@ function openCompare(pathA, pathB){
   bindCompareSync($('mBody'));
 }
 
+// 双图对比的 window 级 mousemove / mouseup 必须随弹窗关闭解绑：
+// 旧实现每开一次就 addEventListener 且从不移除，反复开关后拖拽一次会触发 N 次、
+// 闭包与 DOM 引用泄漏。用一个 AbortController 统一挂载与解绑。
+let compareAbort = null;
+
+// releaseCompareSync 解绑上一轮对比挂到 window 上的监听（幂等，可反复调用）。
+function releaseCompareSync(){
+  if (compareAbort) { compareAbort.abort(); compareAbort = null; }
+}
+
 function bindCompareSync(root){
   if (!root) return;
+  releaseCompareSync();
+  const ac = new AbortController();
+  compareAbort = ac;
   const state = { zoom: 1, tx: 0, ty: 0 };
   const imgs = Array.from(root.querySelectorAll('.cmpimg'));
   const apply = () => {
@@ -585,7 +600,15 @@ function bindCompareSync(root){
     });
   };
   const reset = () => { state.zoom = 1; state.tx = 0; state.ty = 0; apply(); };
-  const view = root.querySelector('.cmpview');
+  // window 级拖拽监听只挂一对，signal 在关闭弹窗时统一解绑
+  let drag = null;
+  window.addEventListener('mousemove', e => {
+    if (!drag) return;
+    state.tx = drag.tx + (e.clientX - drag.x);
+    state.ty = drag.ty + (e.clientY - drag.y);
+    apply();
+  }, { signal: ac.signal });
+  window.addEventListener('mouseup', () => { drag = null; }, { signal: ac.signal });
   root.querySelectorAll('.cmpview').forEach(v => {
     v.addEventListener('wheel', e => {
       e.preventDefault();
@@ -593,20 +616,11 @@ function bindCompareSync(root){
       const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
       state.zoom = Math.min(20, Math.max(0.05, state.zoom * factor));
       apply();
-    }, { passive: false });
-    let drag = null;
-    v.addEventListener('mousedown', e => { drag = { x: e.clientX, y: e.clientY, tx: state.tx, ty: state.ty }; e.preventDefault(); });
-    window.addEventListener('mousemove', e => {
-      if (!drag) return;
-      state.tx = drag.tx + (e.clientX - drag.x);
-      state.ty = drag.ty + (e.clientY - drag.y);
-      apply();
-    });
-    window.addEventListener('mouseup', () => { drag = null; });
-    v.addEventListener('dblclick', reset);
+    }, { passive: false, signal: ac.signal });
+    v.addEventListener('mousedown', e => { drag = { x: e.clientX, y: e.clientY, tx: state.tx, ty: state.ty }; e.preventDefault(); }, { signal: ac.signal });
+    v.addEventListener('dblclick', reset, { signal: ac.signal });
   });
   apply();
-  void view;
 }
 
 // ---------- 选择助手 · 路径栏宽度自适应（v1.14.2 §4.1）----------
@@ -1070,6 +1084,8 @@ function openPreview(path, name){
 // 提前关掉只会让完成回调再次弹窗、打断用户正在做的事。
 function closeModal(){
   if (S.modalBusy) { toast('操作正在执行，请等待完成', 'warn'); return; }
+  // 关闭弹窗时解绑双图对比的 window 级拖拽监听，避免反复开关泄漏
+  releaseCompareSync();
   $('modal').classList.remove('show');
   $('mBody').innerHTML = '';
   S.modalAction = null;

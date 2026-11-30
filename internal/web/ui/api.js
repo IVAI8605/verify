@@ -718,7 +718,11 @@ async function loadVideoFailures(){
   try {
     const fr = /** @type {ItemsTotalResp} */ (await api('/api/video/failures'));
     S.videoFails = fr.items;
-  } catch(e) { S.videoFails = []; }
+  } catch(e) {
+    // v4.7.0 修：失败时原来清空列表还不提示，用户会误以为分析失败记录丢了。
+    // 保留上一次结果，并把错误说出来。
+    toast('读取视频分析失败记录出错：' + ((e && e.message) || e), 'err');
+  }
 }
 
 async function loadIntro(){
@@ -1522,7 +1526,7 @@ async function exportOpLog(){
   try {
     // v3.10.7：改走 api()，让写请求带上 CSRF 校验所需的 X-Requested-With
     const r = /** @type {AnyResp} */ (await api('/api/oplog/export?' + p.toString(), { method:'POST' }));
-    if (!r.ok) throw new Error('导出失败（' + r.status + '）');
+    // api() 已对 !ok 抛错，这里只取二进制内容
     const blob = await r.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -1758,7 +1762,7 @@ async function doExport(format, scope){
     }
     // v3.10.7：改走 api()，让写请求带上 CSRF 校验所需的 X-Requested-With
     const r = /** @type {AnyResp} */ (await api('/api/export', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) }));
-    if (!r.ok) { let m = '导出失败'; try { const j = await r.json(); m = j.error || m; } catch(e){} throw new Error(m); }
+    // api() 已对 !ok 抛错，这里只取二进制内容
     const blob = await r.blob();
     // 优先用服务端给出的文件名（含格式标识），取不到再本地拼
     let name = '';
@@ -1779,7 +1783,7 @@ async function doReport(){
   try {
     // v3.10.7：改走 api()，让写请求带上 CSRF 校验所需的 X-Requested-With
     const r = /** @type {AnyResp} */ (await api('/api/report', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(reportBody()) }));
-    if (!r.ok) { let m = '生成报告失败'; try { const j = await r.json(); m = j.error || m; } catch(e){} throw new Error(m); }
+    // api() 已对 !ok 抛错，这里只取二进制内容
     const blob = await r.blob();
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);

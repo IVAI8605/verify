@@ -667,7 +667,7 @@ async function copyText(text, okMsg){
  *
  * @template {any} [T=any] 期望的响应结构；不标注时按 any 处理（保持既有调用点行为不变）
  * @param {string} url
- * @param {RequestInit} [opts]
+ * @param {RequestInit & {raw?: boolean}} [opts] raw:true 时跳过 content-type 分流，直接返回 Response
  * @returns {Promise<T|Response>}
  */
 async function api(url, opts){
@@ -675,7 +675,12 @@ async function api(url, opts){
   // 导出 CSV / HTML 报告 / 操作记录导出 / CSV 导入 / 各类删除都直接调 api() 或裸 fetch，
   // 在「已设令牌 + Cookie 登录」状态下会被后端的 CSRF 校验一路 403。
   // v3.10.8：GET 也带上——敏感读接口（/api/auth/token）要求它，跨站的图片/导航请求设不了头。
-  const o = Object.assign({}, opts);
+  const o = /** @type {RequestInit & {raw?: boolean}} */ (Object.assign({}, opts));
+  // 前端私有选项：raw 不当请求参数发给后端，取出来就删。
+  // 默认 false，行为完全不变；raw:true 见 /api/sync/export（返回 application/json
+  // 但内容是给用户下载的指纹包，需要拿到原始 Response 去 .blob()，不能先解析成对象）。
+  const raw = o.raw === true;
+  delete o.raw;
   const h = new Headers(o.headers || {});
   if (!h.has('X-Requested-With')) h.set('X-Requested-With', 'verify');
   o.headers = h;
@@ -691,8 +696,24 @@ async function api(url, opts){
     err.status = r.status;
     throw err;
   }
+  // raw:true 直接给 Response（401/!ok 已在上面统一抛错，不受影响）
+  if (raw) return r;
   if (!ct.includes('application/json')) return r;
   return /** @type {Promise<T>} */ (await r.json());
+}
+
+/**
+ * totalOr 回填分页总数：只在字段缺失/非数值时保留旧值。
+ *
+ * 旧写法 `r.total || S.total` 把 0 当成 falsy，后端返回 total=0（空结果）时
+ * 会保留上一页的旧总数——列表已经清空，界面却还显示「共 N 组」，
+ * 且 hasMore = groups.length < total 恒为真，翻页卡在「还有更多」。
+ */
+function totalOr(prev, v){
+  // 字段缺失（undefined/null/空串）视为「没有新值」，保留旧值
+  if (v === null || v === undefined || v === '') return prev;
+  const t = Number(v);
+  return Number.isFinite(t) ? t : prev;
 }
 
 function postJSON(url, obj){
@@ -1468,12 +1489,12 @@ async function silentRefreshFirstChunk(mode){
     const r = /** @type {GroupsResp} */ (await fetchChunk(mode, 1, filters));
     if (S.tab !== mode) return;
     const list = $('groupList');
-    if (list && list.scrollTop > 300) { S.total = Number(r.total || S.total); updateListStatus(); return; }
+    if (list && list.scrollTop > 300) { S.total = totalOr(S.total, r.total); updateListStatus(); return; }
     const fresh = r.groups;
     const seen = new Set(fresh.map(g => g.key));
     // 首块以最新结果为准，已加载的后续块保留，避免用户已滚动的内容消失。
     S.groups = fresh.concat(S.groups.filter(g => !seen.has(g.key)));
-    S.total = Number(r.total || S.total);
+    S.total = totalOr(S.total, r.total);
     S.hasMore = S.groups.length < S.total;
     S.vlist = null;
     initSelections();

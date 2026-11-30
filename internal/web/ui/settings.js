@@ -5,12 +5,19 @@
 // ---------- 视频转码（v1.17 引入 17.4-17.5）----------
 // 独立功能页：队列管理（等待/转码中/成功/失败 + 进度 + 取消）。
 // 结果组「转码」按钮只入队不执行（决策 C5），执行统一在本页发起。
+let tcLastErr = ''; // 转码队列读取失败的上一条错误，用于避免 3 秒轮询把同一个错刷满屏
 async function loadTranscode(){
   try {
     const r = /** @type {TranscodeTasksResp} */ (await api('/api/transcode/status'));
     S.tcTasks = r.tasks || [];
     S.tcEncoder = r.encoder || '';
-  } catch(e) { S.tcTasks = []; }
+    tcLastErr = '';
+  } catch(e) {
+    // v4.7.0 修：原来失败时清空队列还不提示，用户会以为转码任务丢了。
+    // 保留上一次的队列继续显示；错误只提示一次，避免轮询反复弹。
+    const msg = (e && e.message) || String(e);
+    if (msg !== tcLastErr) { toast('读取转码队列失败：' + msg, 'err'); tcLastErr = msg; }
+  }
   renderTranscode();
 }
 
@@ -271,9 +278,10 @@ async function importUpload(){
   if (nameEl && nameEl.value.trim()) fd.append('name', nameEl.value.trim());
   try {
     // v3.10.7：改走 api()，让 multipart 写请求带上 CSRF 校验所需的 X-Requested-With
-    const r = /** @type {AnyResp} */ (await api('/api/import', { method:'POST', body: fd }));
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error || '导入失败');
+    // v4.7.0 修：/api/import 返回 application/json，api() 已经 await r.json() 直接给对象；
+    // 之前这里再调 r.json() 会 `r.json is not a function`，导入 100% 失败但后端已入库，
+    // 用户重传就产生重复。直接用返回的对象即可；!ok 时 api() 已抛错，不必再判 r.ok。
+    const j = /** @type {any} */ (await api('/api/import', { method:'POST', body: fd }));
     S.importDetail = null;
     await loadImport();
     toast(`导入完成：${(j.total||0).toLocaleString()} 行 / ${(j.groups||0).toLocaleString()} 组，本机匹配 ${(j.matched||0).toLocaleString()}`, 'ok');
@@ -465,8 +473,11 @@ async function saveCleanupPlan(){
   // v3.9.6 修 S-27：清理计划 8 项零校验，现在加前端前置校验
   const name = $('cName').value.trim();
   if (!name) { toast('计划名称不能留空', 'err'); return; }
-  const schedule = $('cSchedule').value.trim();
-  if (schedule && !validQuietHours(schedule)) { toast('运行时段格式应为 HH:MM-HH:MM，例如 02:00-05:00；留空表示立即执行', 'err'); return; }
+  const schedule = $('cSchedule').value.trim().replace(/\s+/g, ' ');
+  // v4.7.0 修：清理计划的格式是 daily HH:MM / weekly fri HH:MM / interval 秒数，
+  // 之前错用了「静默时段 HH:MM-HH:MM」的 validQuietHours，正常计划全被拦下。
+  // 按后端 internal/engine/cleanup.go parseCleanupSchedule 同口径校验（空串后端也拒）。
+  if (!validCleanupSchedule(schedule)) { toast('运行时间格式应为 daily HH:MM、weekly fri HH:MM 或 interval 秒数（≥60），例如 daily 03:00', 'err'); return; }
   const minSizeKB = Number($('cMinSize').value || 0);
   if (isNaN(minSizeKB) || minSizeKB < 0) { toast('最小文件大小不能是负数', 'err'); return; }
   const minCount = Math.max(0, Math.min(10000, Number($('cMinCount').value || 0)));
@@ -1276,7 +1287,7 @@ async function loadMoreHealth(){
           const r = /** @type {HealthItemsResp} */ (await api('/api/health/results?kind=' + encodeURIComponent(h.kind) +
             '&limit=' + HEALTH_PAGE + '&offset=' + off));
           appendHealthItems(h, r.items);
-          h.total = r.total || h.total;
+          h.total = totalOr(h.total, r.total);
         } catch(e) { rest.push(off); }
       }
       h.missing = rest;
@@ -1288,7 +1299,7 @@ async function loadMoreHealth(){
       '&limit=' + HEALTH_PAGE + '&offset=' + h.items.length));
     const batch = r.items;
     appendHealthItems(h, batch);
-    h.total = r.total || h.total;
+    h.total = totalOr(h.total, r.total);
     if (!batch.length || h.items.length >= h.total) h.complete = true;
   } catch(e) { toast(e.message, 'err'); }
   finally { h.loadingMore = false; renderHealth(); }
@@ -1340,7 +1351,7 @@ function scheduleHealthPoll(){
       try {
         const r = /** @type {HealthItemsResp} */ (await api('/api/health/results?kind=' + encodeURIComponent(h.kind) + '&limit=' + h.total));
         h.items = r.items;
-        h.total = r.total || h.total;
+        h.total = totalOr(h.total, r.total);
         h.lastListSync = now;
         renderHealth();
         return changed ? true : undefined;
@@ -1734,6 +1745,33 @@ async function savePassword(){
   }
 }
 
+
+// validCleanupSchedule 与后端 internal/engine/cleanup.go 的 parseCleanupSchedule 同口径，
+// 支持三种格式（大小写不敏感，忽略多余空白）：
+//   daily HH:MM / weekly <mon..sun> HH:MM / interval <秒数，≥60>
+// 注意：后端 ValidateCleanupSchedule 对空串直接报「时间格式应为…」（strings.Fields 后 <2 段），
+// 所以这里也不放行空值。不要复用下面的 validQuietHours——那是静默时段 HH:MM-HH:MM 的规则。
+function validCleanupSchedule(v){
+  const fields = String(v == null ? '' : v).trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (fields.length < 2) return false;
+  const hhmm = (s) => {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(s || '');
+    if (!m) return false;
+    const h = Number(m[1]), mi = Number(m[2]);
+    return h >= 0 && h <= 23 && mi >= 0 && mi <= 59;
+  };
+  switch (fields[0]) {
+    case 'daily':
+      return hhmm(fields[1]);
+    case 'weekly':
+      return fields.length >= 3 && ['mon','tue','wed','thu','fri','sat','sun'].indexOf(fields[1]) >= 0 && hhmm(fields[2]);
+    case 'interval':
+      // 后端用 strconv.ParseInt 再要求 ≥60；用正则挡住小数/科学计数法，避免 Number() 放行后端不认的写法
+      return /^\d+$/.test(fields[1]) && Number(fields[1]) >= 60;
+    default:
+      return false;
+  }
+}
 
 // validQuietHours 与后端 ParseQuietHours 同规则：HH:MM-HH:MM，允许留空与跨零点。
 function validQuietHours(v){

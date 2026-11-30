@@ -1438,7 +1438,9 @@ document.addEventListener('click', async (ev) => {
     // v3.9.6 修 S-29：原来 `<a download>` 无法检测 HTTP 成败，改成 fetch 能读 response.status
     try {
       toast('正在生成指纹包…');
-      const r = /** @type {AnyResp} */ (await api('/api/sync/export')); // api() 已自动处理 401→showLogin
+      // v4.7.0 修：/api/sync/export 返回 application/json，但内容是给用户下载的指纹包文件；
+      // 默认 api() 会把 JSON 解析成对象，这里必须 raw:true 拿原始 Response 再 .blob()。
+      const r = /** @type {AnyResp} */ (await api('/api/sync/export', { raw: true }));
       const blob = await r.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
