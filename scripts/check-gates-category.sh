@@ -16,7 +16,7 @@ set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 1
 
-BUILD=internal/web
+BUILD="${BUILD:-internal/web}"
 BASELINE=scripts/gate-baseline.env
 UPDATE=0
 [ "${1:-}" = "--update-baseline" ] && UPDATE=1
@@ -58,8 +58,13 @@ printf '[类别门禁 G2 契约·解码错误文案统一]\n'
 # 禁止沿用笼统文案——它会让 AGENTS.md 接口契约表的精确文案变成空话。
 # 历史：v4.6.0 终审发现 /api/health/rename 与 /api/health/trash 仍用笼统文案，与文档不符；
 # 2026-12-01 又发现「请求格式错误」「请求体格式错误」两种变体混入（search/selection、video_tags）。
-# 确属正当（如 friendlyDecodeError 自身兜底）的命中，行尾加 `// allow-generic-decode: 原因` 放行。
-g2=$(grep -rnE '请求体解析失败|请求格式错误|请求体格式错误|解析请求失败' internal --include='*.go' 2>/dev/null | grep -v '_test.go' | grep -v 'allow-generic-decode' || true)
+# M10：匹配前先剔除 Go 注释（整行 // 与行尾 //），注释里出现这些词不算违规——避免为了
+#   躲门禁去改写正常注释（folder_rename.go 曾被迫改注释文案）。/* */ 块注释暂不处理。
+# 确属正当（如 friendlyDecodeError 自身兜底）的代码命中，行尾加 `// allow-generic-decode: 原因` 放行。
+g2=$(grep -rnE '请求体解析失败|请求格式错误|请求体格式错误|解析请求失败' internal --include='*.go' 2>/dev/null \
+	| grep -v '_test.go' \
+	| awk '{ line=$0; sub(/\/\/.*/, "", line); if (line ~ /请求体解析失败|请求格式错误|请求体格式错误|解析请求失败/) print $0 }' \
+	| grep -v 'allow-generic-decode' || true)
 if [ -z "$g2" ]; then
 	ok "所有请求体解码错误统一用 friendlyDecodeError"
 else
@@ -129,24 +134,53 @@ printf '[类别门禁 G8 契约·api() 返回值误用]\n'
 # 前端 api()（helper.js）在 application/json 时已 await r.json() 返回对象；调用方再对它调
 # r.json()/r.blob() 会 `r.json is not a function`。只有 api(...,{raw:true}) 才返回原始 Response，
 # 才能 .blob()。历史：b122a35 修的两个 Critical 正是「api() 后仍 .json()/.blob()」回潮。
-# 启发式：扫描 ui/*.js，变量 X 来自 api()（同一调用未带 raw:true），其后 6 行内出现 X.json(/X.blob( 即 FAIL。
+# 判定（M9）：
+#   1) 用括号配对找出 api( 调用的「结束行」，窗口 = 结束行之后 6 行——调用本身跨多行时，
+#      只看 api( 所在行后 6 行会漏掉更后面的 .blob()（第 7 行）；这里按语句真实结束行算。
+#   2) raw:true 只要出现在 api( 调用内任意一行都放行，不要求与 api( 同行。
 g8=""
 for f in "$BUILD"/ui/*.js; do
 	[ -f "$f" ] || continue
 	hit=$(awk '
 		{ lines[FNR] = $0 }
 		END {
+			sq = sprintf("%c", 39)
 			for (i = 1; i <= FNR; i++) {
 				line = lines[i]
-				if (line !~ /=.*[^A-Za-z0-9_.$]api\(/) continue
-				if (line ~ /raw[[:space:]]*:[[:space:]]*true/) continue
+				if (line ~ /^[[:space:]]*\/\//) continue
+				# 只认「右侧是 api( 调用」的赋值；允许 =api( 与 = await api(
+				if (line !~ /=[[:space:]]*(await[[:space:]]+)?api\(/ && line !~ /=.*[^A-Za-z0-9_.$]api\(/) continue
 				eq = index(line, "=")
 				lhs = substr(line, 1, eq - 1)
 				n = split(lhs, arr, /[^A-Za-z0-9_$]+/)
 				var = ""
 				for (k = n; k >= 1; k--) { if (arr[k] != "") { var = arr[k]; break } }
 				if (var == "") continue
-				for (j = i + 1; j <= i + 6 && j <= FNR; j++) {
+				startCol = index(line, "api(")
+				if (startCol == 0) startCol = 1
+				depth = 0; started = 0; closed = 0; instr = ""; esc = 0
+				callText = ""
+				for (j = i; j <= FNR && !closed; j++) {
+					seg = lines[j]
+					if (j == i) seg = substr(seg, startCol)
+					callText = callText " " seg
+					for (p = 1; p <= length(seg); p++) {
+						c = substr(seg, p, 1)
+						if (instr != "") {
+							if (esc) { esc = 0; continue }
+							if (c == "\\") { esc = 1; continue }
+							if (c == instr) instr = ""
+							continue
+						}
+						if (c == "\"" || c == sq || c == "`") { instr = c; continue }
+						if (c == "/" && substr(seg, p + 1, 1) == "/") break
+						if (c == "(") { depth++; started = 1; continue }
+						if (c == ")") { if (started) { depth--; if (depth == 0) { endLine = j; closed = 1; break } } }
+					}
+				}
+				if (!closed) endLine = i
+				if (callText ~ /raw[[:space:]]*:[[:space:]]*true/) continue
+				for (j = endLine + 1; j <= endLine + 6 && j <= FNR; j++) {
 					if (lines[j] ~ ("(^|[^A-Za-z0-9_.$])" var "\\.(json|blob)[[:space:]]*\\(")) {
 						printf "%s:%d: 变量 %s 来自 api() 却仍调用 .json()/.blob()：%s\n", FILENAME, j, var, lines[j]
 						break
