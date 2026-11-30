@@ -3,7 +3,6 @@ package engine
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -20,9 +19,9 @@ func TestHardlinkBlocked(t *testing.T) {
 		t.Fatalf("创建硬链接失败: %v", err)
 	}
 
-	// 硬链接且未放行：应被拦截，提示里带「硬链接」。
-	if msg := hardlinkBlocked(b, false); msg == "" || !strings.Contains(msg, "硬链接") {
-		t.Fatalf("硬链接未放行应返回提示，实际 %q", msg)
+	// 硬链接且未放行：应被拦截，文案精确到链接数。
+	if msg := hardlinkBlocked(b, false); msg != "硬链接文件（链接数 2），已跳过" {
+		t.Fatalf("硬链接未放行的提示不符，实际 %q", msg)
 	}
 
 	// 硬链接但放行：不拦截。
