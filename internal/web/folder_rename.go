@@ -1,4 +1,4 @@
-// v3.9.8 修 F-03：Decode 失败时回报具体字段与期望类型，而不是笼统的"请求格式错误"
+// v3.9.8 修 F-03：Decode 失败时回报具体字段与期望类型，而不是笼统一句「请求格式有误」
 package web
 
 import (
@@ -40,7 +40,7 @@ func friendlyDecodeError(err error) string {
 	if strings.Contains(msg, "EOF") {
 		return "请求体为空或不完整"
 	}
-	return "请求格式错误：" + msg
+	return "请求格式错误：" + msg // allow-generic-decode: friendlyDecodeError 自身的兜底文案（非类型错误的语法/EOF 细节）
 }
 
 // handleFolderRenamePreview 预览：POST /api/folder_rename/preview。

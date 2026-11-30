@@ -1525,8 +1525,8 @@ async function exportOpLog(){
   const p = opLogParams();
   try {
     // v3.10.7：改走 api()，让写请求带上 CSRF 校验所需的 X-Requested-With
-    const r = /** @type {AnyResp} */ (await api('/api/oplog/export?' + p.toString(), { method:'POST' }));
-    // api() 已对 !ok 抛错，这里只取二进制内容
+    const r = /** @type {AnyResp} */ (await api('/api/oplog/export?' + p.toString(), { method:'POST', raw: true }));
+    // api() 已对 !ok 抛错；导出是二进制下载，raw:true 拿原始 Response 再取 blob
     const blob = await r.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -1761,8 +1761,8 @@ async function doExport(format, scope){
       toast('仅标记行导出需要先勾选文件', 'err'); return;
     }
     // v3.10.7：改走 api()，让写请求带上 CSRF 校验所需的 X-Requested-With
-    const r = /** @type {AnyResp} */ (await api('/api/export', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) }));
-    // api() 已对 !ok 抛错，这里只取二进制内容
+    const r = /** @type {AnyResp} */ (await api('/api/export', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body), raw: true }));
+    // api() 已对 !ok 抛错；导出是二进制下载，raw:true 拿原始 Response 再取 blob
     const blob = await r.blob();
     // 优先用服务端给出的文件名（含格式标识），取不到再本地拼
     let name = '';
@@ -1782,8 +1782,8 @@ async function doExport(format, scope){
 async function doReport(){
   try {
     // v3.10.7：改走 api()，让写请求带上 CSRF 校验所需的 X-Requested-With
-    const r = /** @type {AnyResp} */ (await api('/api/report', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(reportBody()) }));
-    // api() 已对 !ok 抛错，这里只取二进制内容
+    const r = /** @type {AnyResp} */ (await api('/api/report', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(reportBody()), raw: true }));
+    // api() 已对 !ok 抛错；报告是二进制下载，raw:true 拿原始 Response 再取 blob
     const blob = await r.blob();
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);

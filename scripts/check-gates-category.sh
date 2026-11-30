@@ -55,13 +55,15 @@ fi
 
 printf '[类别门禁 G2 契约·解码错误文案统一]\n'
 # 请求体解码错误必须走 friendlyDecodeError(err)（字段级「字段 'x' 类型不对，期望 布尔值」）。
-# 禁止沿用笼统的「请求体解析失败」字面量——它会让 AGENTS.md 接口契约表的精确文案变成空话。
-# 历史：v4.6.0 终审发现 /api/health/rename 与 /api/health/trash 仍用笼统文案，与文档不符。
-g2=$(grep -rn '请求体解析失败' internal --include='*.go' 2>/dev/null | grep -v '_test.go' || true)
+# 禁止沿用笼统文案——它会让 AGENTS.md 接口契约表的精确文案变成空话。
+# 历史：v4.6.0 终审发现 /api/health/rename 与 /api/health/trash 仍用笼统文案，与文档不符；
+# 2026-12-01 又发现「请求格式错误」「请求体格式错误」两种变体混入（search/selection、video_tags）。
+# 确属正当（如 friendlyDecodeError 自身兜底）的命中，行尾加 `// allow-generic-decode: 原因` 放行。
+g2=$(grep -rnE '请求体解析失败|请求格式错误|请求体格式错误|解析请求失败' internal --include='*.go' 2>/dev/null | grep -v '_test.go' | grep -v 'allow-generic-decode' || true)
 if [ -z "$g2" ]; then
 	ok "所有请求体解码错误统一用 friendlyDecodeError"
 else
-	bad "仍有解码错误用笼统文案（改用 friendlyDecodeError(err)）："
+	bad "仍有解码错误用笼统文案（改用 friendlyDecodeError(err)，或加 // allow-generic-decode 说明）："
 	printf '%s\n' "$g2" | head -10
 fi
 
@@ -121,6 +123,44 @@ if [ -z "$v_server" ] || [ "$uniq" != "1" ]; then
 	bad "版本号五处不一致：server=$v_server manifest=$v_manifest index=$v_index readme=$v_readme changelog=$v_changelog"
 else
 	ok "版本号五处一致：v$v_server"
+fi
+
+printf '[类别门禁 G8 契约·api() 返回值误用]\n'
+# 前端 api()（helper.js）在 application/json 时已 await r.json() 返回对象；调用方再对它调
+# r.json()/r.blob() 会 `r.json is not a function`。只有 api(...,{raw:true}) 才返回原始 Response，
+# 才能 .blob()。历史：b122a35 修的两个 Critical 正是「api() 后仍 .json()/.blob()」回潮。
+# 启发式：扫描 ui/*.js，变量 X 来自 api()（同一调用未带 raw:true），其后 6 行内出现 X.json(/X.blob( 即 FAIL。
+g8=""
+for f in "$BUILD"/ui/*.js; do
+	[ -f "$f" ] || continue
+	hit=$(awk '
+		{ lines[FNR] = $0 }
+		END {
+			for (i = 1; i <= FNR; i++) {
+				line = lines[i]
+				if (line !~ /=.*[^A-Za-z0-9_.$]api\(/) continue
+				if (line ~ /raw[[:space:]]*:[[:space:]]*true/) continue
+				eq = index(line, "=")
+				lhs = substr(line, 1, eq - 1)
+				n = split(lhs, arr, /[^A-Za-z0-9_$]+/)
+				var = ""
+				for (k = n; k >= 1; k--) { if (arr[k] != "") { var = arr[k]; break } }
+				if (var == "") continue
+				for (j = i + 1; j <= i + 6 && j <= FNR; j++) {
+					if (lines[j] ~ ("(^|[^A-Za-z0-9_.$])" var "\\.(json|blob)[[:space:]]*\\(")) {
+						printf "%s:%d: 变量 %s 来自 api() 却仍调用 .json()/.blob()：%s\n", FILENAME, j, var, lines[j]
+						break
+					}
+				}
+			}
+		}' "$f")
+	[ -n "$hit" ] && g8="${g8}${hit}"$'\n'
+done
+if [ -z "$g8" ]; then
+	ok "api() 返回值未被误当 Response 再解析（无 .json()/.blob() 误用）"
+else
+	bad "有 api() 返回值又被 .json()/.blob()（应改 api(...,{raw:true}) 拿 Response，或直接用返回对象）："
+	printf '%s' "$g8" | head -10
 fi
 
 printf '\n按类别门禁：%d 项通过，%d 项失败\n' "$pass" "$fail"
