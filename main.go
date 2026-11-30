@@ -193,7 +193,11 @@ func main() {
 		// 写盘错误吞掉，端口非法时用户只看到「启动成功但连不上」。
 		// 地址非法属于启动参数错误，直接退出并给出明确提示，不要带病启动。
 		if err := cfgMgr.SetAddr(*addr); err != nil {
-			log.Fatalf("监听地址非法: %v", err)
+			// v4.6.3（I2 回归）：不能再用 log.Fatalf。log 输出此时已接到 applog.Out()，
+			// 后者是攒批写入（32 行 / 2 秒），log.Fatalf 里的 os.Exit(1) 会跳过
+			// defer applog.Close()，错误行留在 pending 缓冲里被一起丢掉——
+			// 实测三处输出全空、只剩 exit 1。改走 applog.Error + 显式 Flush 再退出。
+			os.Exit(fatalStartup("监听地址非法：%v", err))
 		}
 	}
 
@@ -278,6 +282,17 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(ctx)
+}
+
+// fatalStartup 记录一条启动期致命错误并立即落盘，返回进程退出码。
+// 之所以不直接用 log.Fatalf：main 里 log 已接到 applog.Out()（攒批 32 行 / 2 秒），
+// os.Exit 会跳过 defer applog.Close()，错误行留在 pending 缓冲里被丢掉（I2 回归）。
+// 抽成独立函数是为了在测试里能拿到返回值、并直接读日志文件断言消息真的落盘，
+// 而不必真的 os.Exit 掉测试进程。
+func fatalStartup(format string, args ...any) int {
+	applog.Error(format, args...)
+	applog.Flush()
+	return 1
 }
 
 // startOpLogRetention 按配置定期清理过期操作记录；0 表示永久保留。

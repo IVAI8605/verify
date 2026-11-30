@@ -1,9 +1,14 @@
 package main
 
 import (
+	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"verify/internal/applog"
+	"verify/internal/config"
 )
 
 // TestMigrateLegacyDataDir 复现 v1.19 改名迁移路径（v1.20.x 三处缺陷的回归验证）。
@@ -78,5 +83,49 @@ func TestMigrateLegacyDataDir(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(legacy, "dupclean.db")); err != nil {
 		t.Fatal("已初始化场景旧数据不应被动")
+	}
+}
+
+// TestInvalidAddrLogsAndExits 回归 I2：
+// --addr 非法时，main.go 在 applog 已接管 log 输出之后用 log.Fatalf 报错。
+// applog 是攒批写入（32 行 / 2 秒），log.Fatalf 里的 os.Exit(1) 跳过 defer applog.Close()，
+// 那行错误就留在 pending 缓冲里一起消失——实测三处输出全空、只看到 exit 1。
+// 这里直接走 fatalStartup（main 用的同一条出口），断言消息真的落盘了。
+func TestInvalidAddrLogsAndExits(t *testing.T) {
+	dir := t.TempDir()
+	if err := applog.Init(dir, dir); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = applog.Close() }()
+	// 复刻 main 里的接线：log 输出接到 applog.Out()（攒批写入），否则 applog.Error
+	// 只会打到默认的 stderr，测不出「消息是否真的落盘」。
+	log.SetFlags(0)
+	log.SetOutput(applog.Out())
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	cfgMgr, err := config.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 前提自检：garbage 确实会被配置校验拒绝，不是走到别的分支。
+	setErr := cfgMgr.SetAddr("garbage")
+	if setErr == nil {
+		t.Fatal("前提不成立：--addr garbage 应被 SetAddr 拒绝")
+	}
+
+	if code := fatalStartup("监听地址非法：%v", setErr); code != 1 {
+		t.Fatalf("监听地址非法应返回退出码 1，实际 %d", code)
+	}
+
+	// 核心断言：消息必须已经落到日志文件，而不是留在 applog 的 pending 缓冲里。
+	data, err := os.ReadFile(applog.Path())
+	if err != nil {
+		t.Fatalf("读日志文件失败：%v", err)
+	}
+	if !strings.Contains(string(data), "监听地址非法") {
+		t.Fatalf("监听地址非法的提示没有落盘（被 applog 缓冲吞掉），日志内容：\n%s", data)
+	}
+	if !strings.Contains(string(data), "garbage") {
+		t.Fatalf("提示里应带上实际地址值，日志内容：\n%s", data)
 	}
 }
