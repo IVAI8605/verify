@@ -31,12 +31,41 @@ type Client struct {
 }
 
 // NewClient 构造客户端；baseURL 末尾斜杠会被去掉，避免拼出双斜杠。
+// 默认 60 秒超时与历史行为一致；调用方可用 SetTimeout 覆盖（0 表示不限）。
 func NewClient(baseURL, token string) *Client {
 	return &Client{
 		BaseURL: strings.TrimRight(baseURL, "/"),
 		Token:   token,
-		HTTP:    &http.Client{Timeout: 60 * time.Second},
+		HTTP:    &http.Client{Timeout: defaultClientTimeout},
 	}
+}
+
+// defaultClientTimeout 是普通请求的默认整体超时。
+const defaultClientTimeout = 60 * time.Second
+
+// SetTimeout 设置整体请求超时；0 表示不限（导出/raw 这类大响应需要）。
+// 单独提供方法而不是改 NewClient 签名：NewClient 已被全部测试与调用点使用，
+// 加参数会波及每一处，而超时属于「可选的全局覆盖」。
+func (c *Client) SetTimeout(d time.Duration) {
+	if c.HTTP == nil {
+		c.HTTP = &http.Client{}
+	}
+	c.HTTP.Timeout = d
+}
+
+// resolveTimeout 决定一次调用用多长超时。
+//
+// 二进制/导出类（raw、thumb、各类 export）不套整体超时：它们可能产出几 GB 的
+// zip/CSV，或者从休眠中的机械盘逐字节读大文件，60 秒必然腰斩，而调用方无从调整。
+// 显式 --timeout 一律优先（包括 0=不限），因为那是用户明确表达的意图。
+func resolveTimeout(cmd Command, seconds int, explicit bool) time.Duration {
+	if explicit {
+		return time.Duration(seconds) * time.Second
+	}
+	if binaryResultCommand(cmd) {
+		return 0
+	}
+	return defaultClientTimeout
 }
 
 // Do 按 cmd.Method 与命令的传输声明组装请求：

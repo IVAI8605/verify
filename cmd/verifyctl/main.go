@@ -32,6 +32,10 @@ func run(args []string, out io.Writer) int {
 	formatFlag := fs.String("format", "", "输出格式：table 渲染人类可读表格，json（默认）输出 JSON 信封；非 JSON 响应忽略此项")
 	rawFlag := fs.Bool("raw", false, "输出原始响应体")
 	prettyFlag := fs.Bool("pretty", false, "缩进 JSON 响应，不改变字段")
+	// --timeout 是整体请求超时（秒）：默认 60；0 表示不限。
+	// 二进制/导出类（raw、thumb、export）在不显式指定时不套整体超时——
+	// 几 GB 的 zip/CSV 与慢盘读大文件都会被 60 秒腰斩（M2）。
+	timeoutFlag := fs.Int("timeout", 60, "整体请求超时秒数，0 表示不限；导出与 raw 默认不限")
 	helpJSON := fs.Bool("help-json", false, "以 JSON 格式输出帮助")
 
 	fs.Usage = func() {
@@ -65,6 +69,19 @@ func run(args []string, out io.Writer) int {
 		fs.Usage()
 		return 0
 	}
+	// 负数超时没有意义（会被当成「已过期」立刻失败），按用法错误直接拒绝，
+	// 而不是发一个必然失败的请求后让脚本去猜。
+	if *timeoutFlag < 0 {
+		fmt.Fprintf(out, "参数解析失败（--timeout 不能为负数，0 表示不限；实际 %d）\n", *timeoutFlag)
+		return 2
+	}
+	// fs.Visit 能区分「显式 --timeout 60」与「根本没设」，两者对二进制命令的语义不同。
+	timeoutSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "timeout" {
+			timeoutSet = true
+		}
+	})
 	if rest[0] == "version" {
 		fmt.Fprintln(out, version)
 		return 0
@@ -125,6 +142,7 @@ func run(args []string, out io.Writer) int {
 
 	c := NewClient(*urlFlag, token)
 	c.Password = password
+	c.SetTimeout(resolveTimeout(cmd, *timeoutFlag, timeoutSet))
 
 	result, err := cmd.Run(context.Background(), c, params)
 	if err != nil {
