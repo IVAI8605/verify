@@ -1281,7 +1281,7 @@ function mediaRowHtml(f, kind){
   const selSet = kind === 'audio' ? S.audioSel : S.folderSel;
   const sel = selSet.has(f.path);
   return `<label class="mrow${sel?' mrow-sel':''}">
-    <input type="checkbox" data-act="${kind}-sel" data-path="${esc(f.path)}"${sel?' checked':''}>
+    <input type="checkbox" data-act="${kind}-sel" data-path="${esc(f.path)}" data-nlink="${(Number(f.nlink)||1)}"${sel?' checked':''}>
     <span class="mname" title="${esc(f.path)}">${esc(f.name)}</span>
     <span class="msize">${fmtB(f.size)}</span>
     ${isProtectedPath(f.path) ? '<span class="badge">保护</span>' : ''}
@@ -1395,7 +1395,8 @@ function mediaBodyHtml(kind){
     const dirHtml = dirs.map(d => {
       const isKeep = d === keep;
       const files = byDir[d];
-      const allSel = files.every(f => S.folderSel.has(f.path));
+      // v4.6.0：硬链接文件默认不选，判断「整目录已选」时忽略它们。
+      const allSel = files.every(f => isHardlink(f) || S.folderSel.has(f.path));
       return `<div class="dgroup${isKeep ? ' dgroup-keep' : ''}">
         <div class="dhead">
           <input type="checkbox" data-act="folder-dir" data-dir="${esc(d)}"${allSel ? ' checked' : ''}${isKeep ? ' disabled' : ''} title="${isKeep ? '建议保留的目录' : '勾选/取消整个目录'}">

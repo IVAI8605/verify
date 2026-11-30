@@ -1107,10 +1107,17 @@ document.addEventListener('click', async (ev) => {
       const dp = dg.querySelector('.dpath');
       if (!dp || dp.title !== dir) return;
       dg.querySelectorAll('input[data-act="folder-sel"]').forEach(cb => {
-        cb.checked = el.checked;
-        if (el.checked) S.folderSel.add(cb.dataset.path); else S.folderSel.delete(cb.dataset.path);
-        const row = cb.closest('.mrow');
-        if (row) row.classList.toggle('mrow-sel', el.checked);
+        // v4.6.0：勾选整目录时硬链接文件默认不选（去重不释放空间）；取消勾选对所有文件生效。
+        if (el.checked) {
+          if (Number(cb.dataset.nlink || 1) > 1) return;
+          cb.checked = true; S.folderSel.add(cb.dataset.path);
+          const row = cb.closest('.mrow');
+          if (row) row.classList.add('mrow-sel');
+        } else {
+          cb.checked = false; S.folderSel.delete(cb.dataset.path);
+          const row = cb.closest('.mrow');
+          if (row) row.classList.remove('mrow-sel');
+        }
       });
     });
     document.querySelectorAll('.toolbar .badge.warn').forEach(b => b.textContent = '已选 ' + S.folderSel.size);

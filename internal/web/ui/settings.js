@@ -1821,7 +1821,8 @@ async function healthRunBatches(label, paths, call, batchSize){
         h.lastTask = r.task_id;
       }
       if (r.reconcile) o.reconcile = mergeReconcile(o.reconcile, r.reconcile);
-      return { done: r.done || 0, failed: r.failed || 0, items: r.items || [] };
+      // v4.6.0：把本批跳过的硬链接传给 runBatchedOp 累计（不并入 failed）。
+      return { done: r.done || 0, failed: r.failed || 0, items: r.items || [], skipped: r.skipped || [] };
     },
     // 只刷新进度卡片：整表重绘一万多行会让下一批迟迟发不出去。
     onProgress: (o) => { h.op = o; refreshHealthOpCard(); },
@@ -1831,7 +1832,7 @@ async function healthRunBatches(label, paths, call, batchSize){
       showHealthOpDone(o);
     }
   });
-  return { done: op.done, failed: op.failed, items: op.items, taskId, taskIds, cancelled: op.cancelled };
+  return { done: op.done, failed: op.failed, items: op.items, skipped: op.skipped, taskId, taskIds, cancelled: op.cancelled };
 }
 
 // showHealthOpDone 是批量操作的「完成页面」：汇总数字 + 失败数量（v3.15.0）。

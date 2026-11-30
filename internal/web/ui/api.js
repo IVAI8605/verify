@@ -241,9 +241,8 @@ async function runTextMark(mark){
       const text = S.textField === 'path' ? f.path : f.name;
       re.lastIndex = 0;
       if (!re.test(text)) return;
-      // v4.6.0：按文本「标记」时跳过硬链接；取消标记仍允许，方便清掉历史勾选。
-      if (mark) { if (!isHardlink(f)) sel.add(f.path); } else sel.delete(f.path);
-      changed++;
+      // v4.6.0：按文本「标记」时跳过硬链接（changed 只算真正加入的）；取消标记仍允许，方便清掉历史勾选。
+      if (mark) { if (!isHardlink(f)) { sel.add(f.path); changed++; } } else { sel.delete(f.path); changed++; }
     });
     S.sel[g.key] = sel;
   }
