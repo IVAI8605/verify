@@ -53,16 +53,22 @@ func (c *Cache) Get(key string) ([]byte, bool) {
 	}
 	c.ll.MoveToFront(el)
 	it := el.Value.(*entry)
-	return it.val, true
+	// 返回副本：调用方（缩略图接口）拿到的是原始字节，直接改写会污染缓存内容，
+	// 后续命中同一 key 的请求读到被篡改的数据。
+	out := make([]byte, len(it.val))
+	copy(out, it.val)
+	return out, true
 }
 
 // Put 写入缓存；单个值超过总容量一半时拒绝，防止个别大图把缓存挤空。
 func (c *Cache) Put(key string, val []byte) {
+	// 超限判断必须在锁内：maxBytes 由 Resize 在锁内改写，锁外读会构成数据竞争
+	//（-race 实测 DATA RACE），而且判断用的可能是已被 Resize 换掉的旧上限。
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if int64(len(val)) > c.maxBytes/2 {
 		return
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if el, ok := c.items[key]; ok {
 		it := el.Value.(*entry)
 		c.bytes -= int64(len(it.val))
