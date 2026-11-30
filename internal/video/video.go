@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"os/exec"
@@ -16,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"verify/internal/applog"
 	"verify/internal/phash"
 )
 
@@ -42,6 +45,25 @@ type Runner struct {
 	HWMode string
 	// RenderNode 为探测到的 /dev/dri/renderD128 等渲染节点。
 	RenderNode string
+
+	// run 执行一次 ffmpeg 命令（name 固定为 r.FFmpeg），返回 stdout/stderr 与错误。
+	// 抽成注入点，测试可模拟 ffmpeg 被杀、输出损坏等场景；为 nil 时走 os/exec。
+	run func(ctx context.Context, args ...string) (stdout, stderr []byte, err error)
+	// renderNodes 是核显渲染节点候选；为空时用默认路径。测试可替换以触发探测。
+	renderNodes []string
+}
+
+// runFFmpeg 执行一次 ffmpeg 命令，测试可通过 r.run 注入。
+func (r *Runner) runFFmpeg(ctx context.Context, args ...string) ([]byte, []byte, error) {
+	if r.run != nil {
+		return r.run(ctx, args...)
+	}
+	cmd := exec.CommandContext(ctx, r.FFmpeg, args...) // #nosec G204 -- 可执行文件为探测到的 ffmpeg 绝对路径，参数由常量与数值格式化生成
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	return stdout.Bytes(), stderr.Bytes(), err
 }
 
 func NewRunner(ffmpeg, ffprobe string) *Runner {
@@ -60,10 +82,22 @@ func (r *Runner) Resolve(appDest string) {
 }
 
 // DetectHW 探测核显（Intel QSV）解码能力。
+// 整个探测最多 5 秒：ffmpeg 卡死时不能把调用方（扫描 goroutine、设置页保存）
+// 永久阻塞，否则 taskguard 长任务槽一直被占，之后所有长任务被拒（I5）。
 func (r *Runner) DetectHW() {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	r.detectHW(ctx)
+}
+
+func (r *Runner) detectHW(ctx context.Context) {
 	r.HWMode = ""
 	r.RenderNode = ""
-	for _, n := range []string{"/dev/dri/renderD128", "/dev/dri/renderD129"} {
+	nodes := r.renderNodes
+	if len(nodes) == 0 {
+		nodes = []string{"/dev/dri/renderD128", "/dev/dri/renderD129"}
+	}
+	for _, n := range nodes {
 		if st, err := os.Stat(n); err == nil && !st.IsDir() {
 			r.RenderNode = n
 			break
@@ -72,7 +106,32 @@ func (r *Runner) DetectHW() {
 	if r.FFmpeg == "" || r.RenderNode == "" {
 		return
 	}
-	out, err := exec.Command(r.FFmpeg, "-hide_banner", "-hwaccels").Output() // #nosec G204 -- 可执行文件为探测到的 ffmpeg 绝对路径，参数为常量
+	// 输出落到临时文件而不是管道：os/exec 用管道时会另起 goroutine 拷贝，
+	// 而 Wait 必须等这个 goroutine 结束——ffmpeg 若拉起子进程（或包装脚本里还有
+	// 后台进程）持有写端，即使主进程被 ctx 杀掉，Wait 仍会一直阻塞，超时形同虚设。
+	// 用真实文件描述符直接交给子进程，就没有拷贝 goroutine，Kill 后 Wait 立即返回。
+	f, err := os.CreateTemp("", "verify-hwaccels-*")
+	if err != nil {
+		return
+	}
+	tmpName := f.Name()
+	defer func() {
+		if cerr := f.Close(); cerr != nil {
+			applog.Warn("关闭核显探测临时文件失败（%s）：%v", tmpName, cerr)
+		}
+		if rerr := os.Remove(tmpName); rerr != nil && !os.IsNotExist(rerr) {
+			applog.Warn("清理核显探测临时文件失败（%s）：%v", tmpName, rerr)
+		}
+	}()
+	cmd := exec.CommandContext(ctx, r.FFmpeg, "-hide_banner", "-hwaccels") // #nosec G204 -- 可执行文件为探测到的 ffmpeg 绝对路径，参数为常量
+	cmd.Stdout = f
+	if err := cmd.Run(); err != nil {
+		return
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return
+	}
+	out, err := io.ReadAll(io.LimitReader(f, 1<<20))
 	if err != nil {
 		return
 	}
@@ -136,17 +195,21 @@ func (r *Runner) ExtractAudio(ctx context.Context, path string, start float64, s
 	args = append(args, "-t", strconv.Itoa(seconds))
 	args = append(args, "-i", path,
 		"-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "-acodec", "pcm_s16le", "pipe:1")
-	cmd := exec.CommandContext(cctx, r.FFmpeg, args...) // #nosec G204 -- 可执行文件为探测到的 ffmpeg 绝对路径，参数由常量与数值格式化生成
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		if stdout.Len() == 0 {
-			logFFmpegStderr("提取音频", path, stderr.String())
-			return nil, fmt.Errorf("提取音频失败：%s", friendlyFFmpegError(stderr.String()))
+	stdout, stderr, err := r.runFFmpeg(cctx, args...)
+	if err != nil {
+		// v4.6.x（I3）：ffmpeg 失败时 stdout 里可能已有部分字节（超时/取消被 kill）。
+		// 先判取消/超时：绝对不能把残缺 PCM 当成功返回去生成指纹入库。
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("提取音频已取消：%w", ctx.Err())
 		}
+		if errors.Is(cctx.Err(), context.DeadlineExceeded) {
+			return nil, fmt.Errorf("提取音频超时（120 秒），已放弃残缺数据")
+		}
+		// 其它失败：把原始 stderr 落日志，并把中文摘要带进错误，别再静默吞掉。
+		logFFmpegStderr("提取音频", path, string(stderr))
+		return nil, fmt.Errorf("提取音频失败：%s", friendlyFFmpegError(string(stderr)))
 	}
-	raw := stdout.Bytes()
+	raw := stdout
 	if len(raw) < 2 {
 		return nil, fmt.Errorf("音频为空")
 	}
@@ -598,10 +661,13 @@ func encodeU64(v uint64) []byte {
 	return b
 }
 
+// truncate 按字符（rune）截断，避免按字节切劈开汉字产生非法 UTF-8。
+// 与 internal/apperr.truncate 同口径。
 func truncate(s string, n int) string {
 	s = strings.TrimSpace(s)
-	if len(s) > n {
-		return s[:n]
+	r := []rune(s)
+	if len(r) > n {
+		return string(r[:n])
 	}
 	return s
 }

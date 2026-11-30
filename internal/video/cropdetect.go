@@ -4,9 +4,8 @@
 package video
 
 import (
-	"bytes"
 	"context"
-	"os/exec"
+	"fmt"
 	"regexp"
 	"strconv"
 	"time"
@@ -37,6 +36,7 @@ func (r *Runner) CropDetect(ctx context.Context, path string, duration float64) 
 	}
 	type key struct{ w, h int }
 	counter := map[key]int{}
+	var lastErr error
 	for _, frac := range []float64{0.05, 0.5, 0.95} {
 		at := duration * frac
 		if at < 0.5 {
@@ -44,11 +44,16 @@ func (r *Runner) CropDetect(ctx context.Context, path string, duration float64) 
 		}
 		w, h, err := r.cropAt(ctx, path, at)
 		if err != nil {
+			lastErr = err
 			continue // 单点失败不致命
 		}
 		counter[key{w, h}]++
 	}
 	if len(counter) == 0 {
+		if lastErr != nil {
+			// 三点全失败时用 %w 包住最后一个底层错误，别只报「未输出有效区域」丢掉原因。
+			return nil, fmt.Errorf("cropdetect 未输出有效区域：%w", lastErr)
+		}
 		return nil, errCropFailed()
 	}
 	best := key{}
@@ -68,7 +73,7 @@ func (r *Runner) cropAt(ctx context.Context, path string, at float64) (int, int,
 	args := []string{"-v", "info", "-nostdin", "-ss", strconv.FormatFloat(at, 'f', 2, 64),
 		"-i", path, "-frames:v", "3",
 		"-vf", "cropdetect=24:16:0", "-f", "null", "-"}
-	out, err := r.runCapture(cctx, args)
+	out, err := r.runCapture(cctx, path, args)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -113,14 +118,14 @@ func CropLabelClass(label string) string {
 }
 
 // runCapture 跑 ffmpeg 并捕获 stderr（cropdetect 结果打在 info 日志流）。
-func (r *Runner) runCapture(ctx context.Context, args []string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, r.FFmpeg, args...) // #nosec G204 -- 可执行文件为探测到的 ffmpeg 绝对路径，参数为常量
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return nil, err
+// 失败时把原始 stderr 落日志，并返回「中文描述（英文原错误）」而不是裸英文 err。
+func (r *Runner) runCapture(ctx context.Context, path string, args []string) ([]byte, error) {
+	_, stderr, err := r.runFFmpeg(ctx, args...)
+	if err != nil {
+		logFFmpegStderr("cropdetect", path, string(stderr))
+		return nil, fmt.Errorf("%s", friendlyFFmpegError(string(stderr)))
 	}
-	return stderr.Bytes(), nil
+	return stderr, nil
 }
 
 func errNoDuration() error { return &cropErr{"无法获取视频时长"} }

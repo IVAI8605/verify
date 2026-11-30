@@ -307,3 +307,17 @@ func TestProbeVideoLenientZeroFramesKeepsStrict(t *testing.T) {
 		t.Fatalf("零帧的容错解码不应判可播放，实际 %+v", got)
 	}
 }
+
+// TestProbeVideoCancelReturnsNil 回归 I4：用户取消时 probe 不能把文件写成「解码失败」。
+// 已 cancel 的 ctx + ffmpeg 报 signal: killed + 空 stderr，旧实现会兜底成 ReasonDecodeFailed，
+// 修复后必须返回 nil（不产出结论）。
+func TestProbeVideoCancelReturnsNil(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	run := func(_ context.Context, _ string, _ ...string) (string, string, error) {
+		return "", "", errors.New("signal: killed")
+	}
+	if got := probe(ctx, "ffmpeg", "ffprobe", "/v/a.mp4", run, time.Second); got != nil {
+		t.Fatalf("取消时应返回 nil（不产出结论），实际 %+v", got)
+	}
+}

@@ -229,7 +229,13 @@ func decodeOnce(ctx context.Context, ffmpeg, path string, start float64, run Cmd
 	args = append(args, "-i", path, "-t", "1", "-f", "null", "-")
 	_, stderr, err := run(cctx, ffmpeg, args...)
 
-	if errors.Is(cctx.Err(), context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	// v4.6.x（I4）：上游 ctx 被取消（用户点取消）或已过截止时，探测没跑完，
+	// 任何结论都是假的——绝不能落进下面的 err!=nil 分支被兜底成「解码失败」，
+	// 否则用户一点取消，正在探测的文件全被写成解码失败、覆盖上一轮正确结论。
+	if ctx.Err() != nil {
+		return nil
+	}
+	if errors.Is(cctx.Err(), context.DeadlineExceeded) {
 		return &BrokenFinding{Reason: ReasonTimeout, Detail: "探测超过 " + timeout.String()}
 	}
 	if err == nil {
