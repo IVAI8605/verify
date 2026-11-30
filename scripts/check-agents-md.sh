@@ -138,16 +138,32 @@ else
 	ok "登录 Cookie 未保存明文令牌"
 fi
 
+section "端口下限一致性（向导正则 vs 启动校验）"
+# I1：wizard/install 收集端口用的正则下界，必须等于 cmd/main 启动时的 -lt 阈值，
+# 否则用户填一个介于两者之间的端口（如 1000）会「装好却打不开」（应用实际监听 18898，入口却指向 1000）。
+port_pattern=$(sed -n 's/^[[:space:]]*"pattern": "\(.*\)",$/\1/p' packaging/fpk/wizard/install | head -1)
+port_main_lo=$(sed -n 's/.*PORT}" -lt \([0-9][0-9]*\).*/\1/p' packaging/fpk/cmd/main | head -1)
+if [ -z "$port_pattern" ] || [ -z "$port_main_lo" ]; then
+	bad "未能提取端口正则或 cmd/main 的 -lt 阈值（正则=\"$port_pattern\" 阈值=\"$port_main_lo\"）"
+elif printf '%s\n' "$port_main_lo" | grep -qE "$port_pattern" && ! printf '%s\n' "$((port_main_lo - 1))" | grep -qE "$port_pattern"; then
+	ok "端口下界一致：wizard/install 正则下界 = cmd/main -lt 阈值 = $port_main_lo"
+else
+	bad "端口下界不一致：wizard/install 正则与 cmd/main -lt 阈值（$port_main_lo）不符（正则须含 $port_main_lo、不含 $((port_main_lo - 1))）"
+fi
+
 section "版本号一致性"
 v_go=$(sed -nE 's/^const Version = "([^"]+)"$/\1/p' internal/web/server.go | head -1)
 v_manifest=$(sed -nE 's/^version=([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' packaging/fpk/manifest | head -1)
 v_readme=$(sed -nE 's/.*当前版本 \*\*v([0-9]+\.[0-9]+\.[0-9]+)\*\*.*/\1/p' README.md | head -1)
 v_changelog=$(sed -nE 's/^## v([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CHANGELOG.md | head -1)
 v_index=$(sed -nE 's/.*id="ver">v([0-9]+\.[0-9]+\.[0-9]+)<.*/\1/p' internal/web/ui/index.html | head -1)
-if [ -n "$v_go" ] && [ "$v_go" = "$v_manifest" ] && [ "$v_go" = "$v_readme" ] && [ "$v_go" = "$v_changelog" ] && [ "$v_go" = "$v_index" ]; then
-	ok "版本五处一致：server.go / manifest / index.html / README / CHANGELOG 均为 $v_go"
+# manifest 的 changelog=vX.Y.Z 前缀也要跟版本一致：应用中心「本次更新」直接读这里，
+# 前缀落后会让用户看到旧版本文案（I9 同类门禁）。
+v_manifest_changelog=$(sed -nE 's/^changelog=v([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' packaging/fpk/manifest | head -1)
+if [ -n "$v_go" ] && [ "$v_go" = "$v_manifest" ] && [ "$v_go" = "$v_readme" ] && [ "$v_go" = "$v_changelog" ] && [ "$v_go" = "$v_index" ] && [ "$v_go" = "$v_manifest_changelog" ]; then
+	ok "版本六处一致：server.go / manifest / index.html / README / CHANGELOG / manifest.changelog 均为 $v_go"
 else
-	bad "版本不一致：server.go=$v_go manifest=$v_manifest index.html=$v_index README=$v_readme CHANGELOG=$v_changelog"
+	bad "版本不一致：server.go=$v_go manifest=$v_manifest index.html=$v_index README=$v_readme CHANGELOG=$v_changelog manifest.changelog=$v_manifest_changelog"
 fi
 
 section "数据层约定"
