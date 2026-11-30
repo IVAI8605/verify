@@ -9,12 +9,14 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
 	"verify/internal/config"
 	"verify/internal/engine"
 	"verify/internal/store"
+	"verify/internal/taskguard"
 )
 
 // cleanupSummary 返回最近一次执行过清理计划的摘要，供概览页展示。
@@ -113,10 +115,24 @@ func (s *Server) handleCleanupRun(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := s.e.RunCleanupPlan(r.Context(), body.ID)
 	if err != nil {
-		writeJSON(w, 400, errorResponse{Error: err.Error()})
+		writeCleanupRunError(w, err)
 		return
 	}
 	writeJSON(w, 200, toCleanupRunResultResp(res))
+}
+
+// writeCleanupRunError 把 RunCleanupPlan 的错误映射成 HTTP 响应。
+// RunCleanupPlan 会经 acquireTask(KindCleanup, GroupIO) 抢独占任务槽；扫描 / 转码 /
+// 健康检测占用时返回 *taskguard.ConflictError，属于「稍后再试」的冲突，应回 409，
+// 与 trash / transcode / import 的既有处理一致，而不是笼统的 400。
+// 其余错误（id 非法、计划不存在等）不是并发冲突，仍回 400。
+func writeCleanupRunError(w http.ResponseWriter, err error) {
+	var ce *taskguard.ConflictError
+	if errors.As(err, &ce) {
+		writeJSON(w, http.StatusConflict, errorResponse{Error: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
 }
 
 // validateCleanupPlan 校验并规范化计划字段，返回中文错误（空串表示通过）。
