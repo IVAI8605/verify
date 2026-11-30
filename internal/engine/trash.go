@@ -875,8 +875,9 @@ func (e *Engine) DeletePermanent(ctx context.Context, ids []int64, opts ...OpOpt
 			continue
 		}
 		// v4.6.0：隔离区里的硬链接文件默认跳过，不删也不报失败（放行时 o.AllowHardlink 为 true）。
+		// 判定用隔离区实际文件 TrashPath，展示给用户的是原路径 OrigPath。
 		if r := hardlinkBlocked(t.TrashPath, o.AllowHardlink); r != "" {
-			res.Skipped = append(res.Skipped, t.TrashPath+"："+r)
+			res.Skipped = append(res.Skipped, t.OrigPath+"："+r)
 			continue
 		}
 		if reason := e.protectedReasonResolved(t.OrigPath); reason != "" {

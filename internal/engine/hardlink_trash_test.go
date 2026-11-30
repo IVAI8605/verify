@@ -110,3 +110,61 @@ func TestTrashFilesNormalFileUnaffected(t *testing.T) {
 		t.Fatalf("普通文件应已被移走：%v", err)
 	}
 }
+
+// TestDeletePermanentSkipsHardlink 验证：隔离区里的硬链接默认跳过（文件与记录都保留），
+// 显式 WithAllowHardlink() 才真正删除。
+func TestDeletePermanentSkipsHardlink(t *testing.T) {
+	root := t.TempDir()
+	useScanRoot(t, root)
+	e, st := newHealthTestEngine(t)
+	ctx := context.Background()
+
+	a := filepath.Join(root, "a.mkv")
+	b := filepath.Join(root, "b.mkv")
+	if err := os.WriteFile(a, []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(a, b); err != nil {
+		t.Fatal(err)
+	}
+	// 把 b 移进隔离区，隔离区文件与 a 是同一 inode（链接数 2）
+	trashDir := filepath.Join(root, ".verify-trash")
+	if err := os.MkdirAll(trashDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	trashPath := filepath.Join(trashDir, "b.mkv")
+	if err := os.Rename(b, trashPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddTrash(ctx, b, trashPath, root, "hash-b", "", "duplicate", 4); err != nil {
+		t.Fatal(err)
+	}
+
+	res := e.DeletePermanent(ctx, trashIDs(t, st))
+	if len(res.Skipped) != 1 || !strings.Contains(res.Skipped[0], b) || !strings.Contains(res.Skipped[0], "硬链接") {
+		t.Fatalf("应以硬链接为由跳过 b（用原路径展示），实际 Skipped=%v", res.Skipped)
+	}
+	if len(res.Moved) != 0 || len(res.Failed) != 0 {
+		t.Fatalf("跳过不算移动/失败：%+v", res)
+	}
+	if _, err := os.Stat(trashPath); err != nil {
+		t.Fatalf("隔离区文件应仍在：%v", err)
+	}
+	if rows, err := st.ListTrash(ctx); err != nil || len(rows) != 1 {
+		t.Fatalf("隔离区记录应仍在：len=%d err=%v", len(rows), err)
+	}
+
+	res2 := e.DeletePermanent(ctx, trashIDs(t, st), WithAllowHardlink())
+	if len(res2.Skipped) != 0 {
+		t.Fatalf("放行后不应再有跳过项：%v", res2.Skipped)
+	}
+	if len(res2.Moved) != 1 || res2.Moved[0] != b {
+		t.Fatalf("放行后应删除 b，实际 %+v", res2)
+	}
+	if _, err := os.Stat(trashPath); !os.IsNotExist(err) {
+		t.Fatalf("隔离区文件应已删除：%v", err)
+	}
+	if _, err := os.ReadFile(a); err != nil {
+		t.Fatalf("a 应仍可读：%v", err)
+	}
+}

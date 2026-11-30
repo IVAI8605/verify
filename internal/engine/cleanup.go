@@ -295,7 +295,8 @@ func (e *Engine) executeCleanupPlan(ctx context.Context, p *store.CleanupPlan) (
 		for i := range g.Files {
 			members = append(members, g.Files[i].Path)
 		}
-		tr, terr := e.trashFilesLocked(ctx, paths, []TrashGroup{{Key: g.Key, Members: members}}, false)
+		// v4.6.0：清理计划继承配置里的硬链接策略（allow 时放行，否则默认跳过）。
+		tr, terr := e.trashFilesLocked(ctx, paths, []TrashGroup{{Key: g.Key, Members: members}}, e.opOptions(nil).AllowHardlink)
 		if terr != nil {
 			res.Errors = append(res.Errors, terr.Error())
 			continue
@@ -313,6 +314,8 @@ func (e *Engine) executeCleanupPlan(ctx context.Context, p *store.CleanupPlan) (
 			}
 		}
 		res.Skipped += len(tr.Failed)
+		// v4.6.0：硬链接被跳过的条目也计入可见的 Skipped 统计。
+		res.Skipped += len(tr.Skipped)
 		res.Groups++
 		res.Errors = append(res.Errors, tr.Errors...)
 	}
