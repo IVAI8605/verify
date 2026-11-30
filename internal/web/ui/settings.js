@@ -28,10 +28,15 @@ function renderTranscode(){
   // v1.26.0：进度聚合（N/M 完成 + 当前文件进度）
   const doneN = tasks.filter(t => t.status === 'done').length;
   const failN = tasks.filter(t => t.status === 'failed').length;
+  // U1（v4.8.0）：后端本轮新增 status='skipped'——编码成功但替换阶段按策略跳过
+  // （如硬链接未放行），既不算失败也不算完成，必须单列，否则会被当成「等待」卡住进度。
+  const skipN = tasks.filter(t => t.status === 'skipped').length;
+  // 已终态的任务数：skipped 也是终态，进度条按它算才不会永远差几个格。
+  const settledN = doneN + failN + skipN;
   const running = tasks.find(t => t.status === 'running');
   const paused = S.status && S.status.paused;
-  const agg = tasks.length ? `<span class="badge ${doneN + failN === tasks.length ? 'good' : 'warn'}">完成 ${doneN}/${tasks.length}${failN ? ` · 失败 ${failN}` : ''}${running ? ` · 当前 ${Math.round(running.progress)}%` : ''}</span>
-    <div class="pbar" style="flex:1;min-width:160px"><i style="--p:${tasks.length ? (doneN + failN) / tasks.length : 0}"></i></div>` : '';
+  const agg = tasks.length ? `<span class="badge ${settledN === tasks.length && !failN && !skipN ? 'good' : 'warn'}">完成 ${doneN}/${tasks.length}${failN ? ` · 失败 ${failN}` : ''}${skipN ? ` · 已跳过 ${skipN}` : ''}${running ? ` · 当前 ${Math.round(running.progress)}%` : ''}</span>
+    <div class="pbar" style="flex:1;min-width:160px"><i style="--p:${tasks.length ? settledN / tasks.length : 0}"></i></div>` : '';
   // 2026-11-08 unslop：编码器/队列是参考信息不是状态，从彩色胶囊降为安静文字
   const head = `<div class="toolbar">
     <span class="hint">编码器 ${S.tcEncoder === 'hevc_qsv' ? '核显硬编 hevc_qsv' : S.tcEncoder === 'hevc_vaapi' ? '核显硬编 hevc_vaapi（VAAPI）' : S.tcEncoder === 'libx265' ? '软编 libx265' : '未探测'}</span>
@@ -62,9 +67,12 @@ function renderTranscode(){
     return;
   }
   const rows = tasks.map(t => {
+    // U1（v4.8.0）：skipped 是终态但不是失败——文件已编码成功，只是替换阶段按策略跳过
+    // （如硬链接未放行），原件保持原样。徽标用 warn 提示「需要你决定」，原因由下面 error 行显示。
     const badge = t.status === 'done' ? '<span class="badge good">完成</span>'
       : t.status === 'running' ? '<span class="badge warn">转码中</span>'
       : t.status === 'failed' ? '<span class="badge">失败</span>'
+      : t.status === 'skipped' ? '<span class="badge warn" title="编码完成但未替换原文件，原件保持原样">已跳过</span>'
       : t.status === 'cancelled' ? '<span class="badge">已取消</span>' : '<span class="badge">等待</span>';
     const prog = t.status === 'running'
       ? `<div class="pbar tc-pbar"><i style="--p:${Math.min(1, Math.max(0, (Number(t.progress) || 0) / 100))}"></i></div>

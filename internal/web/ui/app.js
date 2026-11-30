@@ -1689,7 +1689,11 @@ function connectSSE(){
       if (was && !state.running) onScanFinished(state);
       else if (state.running) maybePrefetch(state);
       renderProgress(state);
-    } catch(e) {}
+    } catch(e) {
+      // U3（v4.8.0）：原来空 catch，JSON.parse 失败时进度条静默冻结、也没任何线索。
+      // 只记 warn 不抛，保证 SSE 流不被打断（下一条事件照常处理）。
+      console.warn('[sse] progress 解析失败：', e && e.message, String(ev.data).slice(0, 200));
+    }
   });
   es.addEventListener('transcode_progress', (ev) => {
     // v3.23.0：单文件转码时后端每行 ffmpeg stderr 都推一次，界面据此实时前进。
@@ -1699,7 +1703,10 @@ function connectSSE(){
       if (!t) return;
       t.progress = Number(p.progress) || 0;
       if (S.tab === 'transcode') renderTranscode();
-    } catch(e) {}
+    } catch(e) {
+      // U3：解析失败只记 warn，不让一条坏帧打断整条进度流。
+      console.warn('[sse] transcode_progress 解析失败：', e && e.message, String(ev.data).slice(0, 200));
+    }
   });
   es.addEventListener('health', (ev) => {
     try {
@@ -1713,7 +1720,10 @@ function connectSSE(){
         if (p.status === 'running') scheduleHealthPoll();
         else loadHealth();
       }
-    } catch(e) {}
+    } catch(e) {
+      // U3：健康事件坏帧同样只 warn，避免健康页进度卡在旧值且无迹可查。
+      console.warn('[sse] health 解析失败：', e && e.message, String(ev.data).slice(0, 200));
+    }
   });
   es.addEventListener('update', () => {
     if (reloadTimer) return;
@@ -1736,7 +1746,11 @@ function connectSSE(){
           if (op && op.running) return;
           if (!hp || hp.status !== 'running') await loadHealth();
         } else if (!noAuto.includes(S.tab)) await refreshView();
-      } catch(e) {}
+      } catch(e) {
+        // U3：update 事件没有 JSON.parse，这里是刷新链路失败。原来空 catch 会让人
+        // 以为「页面没变化是没更新」，其实刷新抛错了；记 warn 但不重排定时器。
+        console.warn('[sse] update 刷新失败：', e && e.message);
+      }
     }, 1600);
   });
   es.onopen = () => { _everConnected = true; };

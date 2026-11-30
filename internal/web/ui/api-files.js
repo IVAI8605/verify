@@ -18,7 +18,9 @@ function searchState(){
 
 function renameState(){
   // v3.21.0：token 是「全选全部结果」加入的凭据条目，不把几十万条路径放进内存。
-  if (!S.rename) S.rename = { list:[], batchID:0, methods:[], presets:[], presetID:0, token:null, planID:0, planSig:'', batchIDs:[] };
+  // U4（v4.8.0）：presetsErr 记录上次读取预设失败的原因，presetsErrShown 用于去重 toast；
+  // 失败时下拉显示禁用占位项，不再是一片空白。
+  if (!S.rename) S.rename = { list:[], batchID:0, methods:[], presets:[], presetID:0, token:null, planID:0, planSig:'', batchIDs:[], presetsErr:'', presetsErrShown:'' };
   return S.rename;
 }
 
@@ -209,8 +211,24 @@ async function loadRenamePresets(){
   try {
     const res = /** @type {RenamePresetsResp} */ (await api('/api/rename/presets'));
     r.presets = res.presets || [];
+    // U4（v4.8.0）：成功时清掉上一次的失败标记，否则下拉会一直停在占位项上；
+    // 去重标记也一起清，这样「失败→恢复→再失败」还能再提示一次。
+    r.presetsErr = '';
+    r.presetsErrShown = '';
     if (S.tab === 'rename') renderRenamePage();
-  } catch(e) { /* 预设加载失败不阻塞页面 */ }
+  } catch(e) {
+    // U4（v4.8.0）：原来这里空 catch，接口一失败预设下拉就是空的，
+    // 用户会以为「预设丢了」。保留原列表、记下错误，由下拉显示禁用占位项；
+    // 同一错误只 toast 一次，避免切页反复弹。
+    const msg = (e && e.message) || String(e);
+    r.presetsErr = msg;
+    if (!Array.isArray(r.presets)) r.presets = [];
+    if (msg !== r.presetsErrShown) {
+      r.presetsErrShown = msg;
+      toast('读取改名预设失败：' + msg, 'err');
+    }
+    if (S.tab === 'rename') renderRenamePage();
+  }
 }
 
 function loadRenamePreset(){

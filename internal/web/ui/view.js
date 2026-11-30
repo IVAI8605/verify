@@ -1866,7 +1866,9 @@ function renderRenamePage(){
   const vcolsHtml = '<colgroup>' + vcols.map(c => { const w = colWidthFor(c.id, vcols); return `<col data-col="${c.id}"${w ? ` style="width:${w}px"` : ''}>`; }).join('') + '</colgroup>';
   // v3.10.0：路径列此前 noResize，导致「路径」和「原名」之间没有拖拽手柄；固定布局下路径列也能显式设宽。
   const vheadHtml = '<thead><tr>' + thCells(vcols) + '</tr></thead>';
-  const presets = (r.presets || []).map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  // U4（v4.8.0）：预设读取失败时给一个禁用的占位项，别让下拉空着让人以为预设被删了。
+  const presets = (r.presets || []).map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')
+    || (r.presetsErr ? `<option value="0" disabled>预设加载失败：${esc(r.presetsErr)}</option>` : '');
   const totalN = renameTotalCount();
   const canRun = totalN > 0 && r.methods.length > 0;
   // v3.21.0：全选条目只显示总数，不展开成几十万行；执行时由服务端按片处理。

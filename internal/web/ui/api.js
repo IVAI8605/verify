@@ -2044,7 +2044,11 @@ function trashExport(ids, all){
   // 直链下载无法读取流式响应中的错误，不能提前承诺“导出成功”
   toast('已请求导出备份，请以浏览器下载结果为准；完成后列表会显示「已备份」', 'ok', 4000);
   // 后端在开始下载前已写入 exported_at，稍后刷新即可看到徽标。
-  setTimeout(() => { loadTrash().catch(() => {}); }, 2000);
+  // U2（v4.8.0）：这里原来 catch(()=>{}) 静默吞错，刷新失败时用户只看到徽标一直不出现、
+  // 不知道是没写成功还是没刷新到；改成提示一次，错误仍不影响下载本身。
+  setTimeout(() => {
+    loadTrash().catch(e => toast('备份状态刷新失败：' + ((e && e.message) || e), 'err'));
+  }, 2000);
 }
 
 async function emptyTrash(){
