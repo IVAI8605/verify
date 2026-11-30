@@ -6,6 +6,7 @@ package web
 import (
 	"context"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -36,6 +37,10 @@ func searchQuery(r *http.Request) search.Query {
 	// 时间参数用毫秒（与其它接口一致），内部转纳秒
 	qp.Since = intParam(r, "since_ms", 0, 0, 1<<40) * int64(time.Millisecond)
 	qp.Until = intParam(r, "until_ms", 0, 0, 1<<40) * int64(time.Millisecond)
+	// 目录限定统一 Clean + 去尾斜杠，索引路径与 SQL 降级路径口径一致（I2）。
+	if qp.Dir != "" {
+		qp.Dir = filepath.Clean(qp.Dir)
+	}
 	for _, e := range strings.Split(q.Get("ext"), ",") {
 		if e = strings.TrimSpace(e); e != "" {
 			qp.Exts = append(qp.Exts, e)
@@ -112,6 +117,13 @@ func (s *Server) searchSQLFallback(ctx context.Context, qp search.Query) search.
 		for _, e := range qp.Exts {
 			args = append(args, strings.ToLower(strings.TrimPrefix(e, ".")))
 		}
+	}
+	// v4.6.x（I2-b）：降级 SQL 路径此前完全没拼 dir 条件，按目录搜索会混入全库文件。
+	// 补上分隔符边界的目录限定：path 等于目录本身，或位于 "目录/" 之下。
+	if qp.Dir != "" {
+		d := filepath.Clean(qp.Dir)
+		where += ` AND (path = ? OR path LIKE ? ESCAPE '\')`
+		args = append(args, d, store.EscapeLike(d)+"/%")
 	}
 	if qp.MinSize > 0 {
 		where += ` AND size>=?`

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -24,11 +25,17 @@ type Watcher struct {
 	cfg *config.Manager
 	fw  *fsnotify.Watcher
 
+	// add 是底层 inotify Add 的注入点（默认 w.fw.Add）。抽出来便于回归测试
+	// 模拟「删除后同名目录重建」需要重新 Add 的行为。
+	add func(string) error
+
 	mu       sync.Mutex
 	roots    map[string]bool
 	pending  map[string]time.Time
 	pollOnly bool
 	closed   bool
+	// lastAddWarn 按 root 限制「目录添加失败」日志的频率，避免权限问题刷屏。
+	lastAddWarn map[string]time.Time
 	// dirtyAll 表示有事件被丢弃（待处理表溢出或 inotify 队列溢出），
 	// 明细已不可得，只能靠一次全量扫描补回；只有补偿扫描真正启动后才清除。
 	dirtyAll bool
@@ -46,12 +53,14 @@ func New(e *engine.Engine, cfg *config.Manager) (*Watcher, error) {
 		return nil, err
 	}
 	w := &Watcher{
-		e:       e,
-		cfg:     cfg,
-		fw:      fw,
-		roots:   map[string]bool{},
-		pending: map[string]time.Time{},
+		e:           e,
+		cfg:         cfg,
+		fw:          fw,
+		roots:       map[string]bool{},
+		pending:     map[string]time.Time{},
+		lastAddWarn: map[string]time.Time{},
 	}
+	w.add = fw.Add
 	// 初始递归挂载可能耗时数分钟甚至更久（大容量卷目录数量巨大），
 	// 必须放到后台，否则会阻塞 Web UI 启动。
 	go w.watchInitialRoots()
@@ -126,11 +135,15 @@ func (w *Watcher) watchRoot(root string) bool {
 			w.setPollOnly()
 			return filepath.SkipAll
 		}
-		if err := w.fw.Add(path); err == nil {
+		if err := w.add(path); err == nil {
 			count++
 		} else if errors.Is(err, syscall.ENOSPC) {
 			w.setPollOnly()
 			return filepath.SkipAll
+		} else {
+			// 非 ENOSPC 的失败（权限、路径消失等）不能静默：以前直接忽略，
+			// 出问题时完全看不到线索。按 root 限流，避免整棵树的失败刷屏。
+			w.warnAddFail(root, path, err)
 		}
 		return nil
 	})
@@ -145,6 +158,37 @@ func (w *Watcher) setPollOnly() {
 	w.mu.Lock()
 	w.pollOnly = true
 	w.mu.Unlock()
+}
+
+// warnAddFail 按 root 限流（30 秒一次）地记录「目录添加失败」。
+func (w *Watcher) warnAddFail(root, path string, err error) {
+	w.mu.Lock()
+	if w.lastAddWarn == nil {
+		w.lastAddWarn = map[string]time.Time{}
+	}
+	warn := time.Since(w.lastAddWarn[root]) >= 30*time.Second
+	if warn {
+		w.lastAddWarn[root] = time.Now()
+	}
+	w.mu.Unlock()
+	if warn {
+		applog.Warn("监控目录添加失败（%s）：%v", path, err)
+	}
+}
+
+// forgetPath 在目录被删除/重命名时同步清掉它的监控登记（含所有子目录前缀）。
+// 不清的话，同名目录在卷轮询（60s/10min）之前重建时，watchRoot 会因 roots 命中
+// 而直接返回；但 inotify 已经随旧目录删除被移除，这个子树再也不进索引。
+func (w *Watcher) forgetPath(p string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delete(w.roots, p)
+	prefix := p + "/"
+	for r := range w.roots {
+		if strings.HasPrefix(r, prefix) {
+			delete(w.roots, r)
+		}
+	}
 }
 
 func (w *Watcher) loop() {
@@ -170,7 +214,12 @@ func (w *Watcher) loop() {
 					go w.watchRoot(ev.Name)
 				}
 				w.queue(ev.Name)
-			case fsnotify.Write, fsnotify.Rename, fsnotify.Remove:
+			case fsnotify.Write:
+				w.queue(ev.Name)
+			case fsnotify.Rename, fsnotify.Remove:
+				// 目录被删/改名后 inotify 会把该路径的监控摘掉，必须同步清掉 roots
+				// 登记，否则同名目录重建时 watchRoot 会误以为已监控而跳过（I1）。
+				w.forgetPath(ev.Name)
 				w.queue(ev.Name)
 			}
 		case err, ok := <-w.fw.Errors:

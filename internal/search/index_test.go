@@ -181,3 +181,28 @@ func TestQueryCountOnlyAndExclude(t *testing.T) {
 		t.Fatalf("排除路径后应只剩 1 行：total=%d items=%v", r.Total, names(r.Items))
 	}
 }
+
+// TestQueryDirBoundary 回归 I2-a：目录过滤必须有分隔符边界。
+// dir=/vol1/media 不能命中 /vol1/media2/**，尾斜杠应等价于去尾斜杠。
+func TestQueryDirBoundary(t *testing.T) {
+	ix := New(0)
+	ix.Load([]Entry{
+		{ID: 1, Name: "a.mkv", NameL: "a.mkv", Path: "/vol1/media/a.mkv", PathL: "/vol1/media/a.mkv", Ext: "mkv"},
+		{ID: 2, Name: "b.mkv", NameL: "b.mkv", Path: "/vol1/media2/b.mkv", PathL: "/vol1/media2/b.mkv", Ext: "mkv"},
+		{ID: 3, Name: "c.mkv", NameL: "c.mkv", Path: "/vol1/media/sub/c.mkv", PathL: "/vol1/media/sub/c.mkv", Ext: "mkv"},
+	})
+	r := ix.Query(Query{Text: "mkv", Dir: "/vol1/media"})
+	if r.Total != 2 {
+		t.Fatalf("dir=/vol1/media 应命中 2 条（不含 media2），实际 %d: %v", r.Total, names(r.Items))
+	}
+	for _, it := range r.Items {
+		if it.Path == "/vol1/media2/b.mkv" {
+			t.Fatalf("不应命中 /vol1/media2/**")
+		}
+	}
+	// 尾斜杠等价
+	r = ix.Query(Query{Text: "mkv", Dir: "/vol1/media/"})
+	if r.Total != 2 {
+		t.Fatalf("dir 带尾斜杠应等价，实际 %d", r.Total)
+	}
+}

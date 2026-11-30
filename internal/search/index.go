@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -272,6 +273,12 @@ func (ix *Index) Query(q Query) Result {
 	if q.Offset < 0 {
 		q.Offset = 0
 	}
+	// 目录限定：Clean + 去尾斜杠（filepath.Clean 会去掉多余分隔符与尾斜杠），
+	// 匹配时要求分隔符边界——dir=/vol1/media 不能命中 /vol1/media2/**（I2-a）。
+	dir := ""
+	if q.Dir != "" {
+		dir = filepath.Clean(q.Dir)
+	}
 
 	matcher, err := buildMatcher(q)
 	if err != nil || len(entries) == 0 {
@@ -295,7 +302,7 @@ func (ix *Index) Query(q Query) Result {
 		if q.Until > 0 && e.Mtime >= q.Until {
 			continue
 		}
-		if q.Dir != "" && !strings.HasPrefix(e.Path, q.Dir) {
+		if dir != "" && dir != "/" && e.Path != dir && !strings.HasPrefix(e.Path, dir+"/") {
 			continue
 		}
 		// 全选后逐条取消的路径在这里排除，总数与分页口径保持一致（v3.20.0）。
