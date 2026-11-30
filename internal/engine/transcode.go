@@ -32,10 +32,13 @@ import (
 
 // TranscodeTask 是队列中的一个转码任务（内存态，替换完成即终态）。
 type TranscodeTask struct {
-	ID       int64   `json:"id"`
-	Path     string  `json:"path"`
-	Name     string  `json:"name"`
-	Status   string  `json:"status"`   // waiting|running|done|failed|cancelled
+	ID   int64  `json:"id"`
+	Path string `json:"path"`
+	Name string `json:"name"`
+	// Status 取值：waiting|running|done|failed|cancelled|skipped。
+	// skipped（E7b）表示编码成功但按策略跳过了替换（如硬链接未放行），
+	// 既不是失败也不是完成，界面需单独给标签。
+	Status   string  `json:"status"`
 	Progress float64 `json:"progress"` // 0-100（解析 stderr time=）
 	Output   string  `json:"output,omitempty"`
 	Error    string  `json:"error,omitempty"`
@@ -50,7 +53,7 @@ type TranscodeTask struct {
 }
 
 // TranscodeQueueResult 是转码入队结果（v4.6.0）。
-// Queued 是当前队列任务总数（与旧 TranscodeStart 返回值一致）；
+// Queued 是本次调用实际入队的任务数（E7c：不再混入历史已完成任务）；
 // Skipped 是硬链接等按策略跳过、未入队的条目，格式「路径：原因」。
 type TranscodeQueueResult struct {
 	Queued  int      `json:"queued"`
@@ -304,7 +307,11 @@ func (e *Engine) transcodeOne(ctx context.Context, t *TranscodeTask, quality, ma
 	if err := renameNoOverwrite(tmp, out); err != nil {
 		return fmt.Errorf("输出落位失败：%w", err)
 	}
+	// E7a：t.Output 由 TranscodeStatus 在 tq.mu 内整拷，worker 必须在同一把锁里写，
+	// 否则状态接口会读到撕裂字段（-race 直接报 data race）。
+	e.tq.mu.Lock()
 	t.Output = out
+	e.tq.mu.Unlock()
 	return nil
 }
 
@@ -339,6 +346,7 @@ func (e *Engine) decodeSegment(ctx context.Context, path string, at float64) err
 
 // TranscodeStart 建队列并开始执行（设计文档 17.5.3：任务状态存内存）。
 // v4.6.0：保留为薄包装，实际逻辑在 TranscodeStartEx，向后兼容 web 层调用。
+// 返回的是本次入队数（E7c），不是队列历史累计。
 func (e *Engine) TranscodeStart(paths []string, quality, maxRes string) (queued int, err error) {
 	res, err := e.TranscodeStartEx(paths, quality, maxRes)
 	return res.Queued, err
@@ -394,15 +402,16 @@ func (e *Engine) TranscodeStartEx(paths []string, quality, maxRes string, opts .
 		return res, fmt.Errorf("无可用的 H.265 编码器（hevc_qsv 与 libx265 均不可用）")
 	}
 	e.tq.mu.Lock()
+	enqueued := 0
 	for _, p := range valid {
 		e.tq.nextID++
 		e.tq.tasks = append(e.tq.tasks, &TranscodeTask{ID: e.tq.nextID, Path: p, Name: filepath.Base(p), Status: "waiting", AllowHardlink: allow})
+		enqueued++
 	}
 	if e.tq.running {
-		n := len(e.tq.tasks)
 		e.tq.mu.Unlock()
-		res.Queued = n
-		return res, nil // 已有批次在跑，新任务排队等待当前批结束后的下一轮
+		res.Queued = enqueued // E7c：只报本次入队数，不再把历史已完成任务算进去
+		return res, nil       // 已有批次在跑，新任务排队等待当前批结束后的下一轮
 	}
 	e.tq.running = true
 	ctx, cancel := context.WithCancel(context.Background())
@@ -523,15 +532,22 @@ func (e *Engine) TranscodeStartEx(paths []string, quality, maxRes string, opts .
 				// v3.25.0（P1-5）：旧实现先把任务标 done 再替换。替换因为保护目录、
 				// 索引缺失被跳过，或回滚失败时，界面仍显示「完成」，但原文件还在、
 				// 新文件留在 _tmp 名下。现在改成替换成功才落 done，否则按失败上报。
+				// E7b：只是按策略跳过硬链接（tr.Skipped 非空、Errors 为空）时，
+				// 不算替换失败，单独报「已跳过」并带原因。
 				replaceErr := ""
+				skippedMsg := ""
 				if reason := e.protectedReasonResolved(t.Path); reason != "" {
 					replaceErr = "原文件受保护，未替换（" + reason + "）"
 				} else if tr, terr := e.trashFilesLocked(ctx, []string{t.Path}, nil, t.AllowHardlink); terr != nil {
 					replaceErr = "原文件移入隔离区失败，未替换：" + terr.Error()
 				} else if len(tr.Moved) == 0 {
-					replaceErr = "原文件移入隔离区失败，未替换"
-					if len(tr.Errors) > 0 {
-						replaceErr += "：" + tr.Errors[0]
+					if len(tr.Skipped) > 0 && len(tr.Errors) == 0 {
+						skippedMsg = "已跳过：" + tr.Skipped[0]
+					} else {
+						replaceErr = "原文件移入隔离区失败，未替换"
+						if len(tr.Errors) > 0 {
+							replaceErr += "：" + tr.Errors[0]
+						}
 					}
 				} else {
 					finalPath := t.Output
@@ -544,10 +560,13 @@ func (e *Engine) TranscodeStartEx(paths []string, quality, maxRes string, opts .
 					if err := renameNoOverwrite(t.Output, finalPath); err == nil {
 						_ = e.st.AddAudit(ctx, store.AuditEntry{TaskID: taskID, Operation: "transcode", OriginalPath: t.Path, NewPath: finalPath})
 						e.UpdatePath(finalPath)
+						// E7a：这几个字段与 TranscodeStatus 的整拷竞争，必须在 tq.mu 里写。
+						e.tq.mu.Lock()
 						t.Replaced = true
 						t.FinalPath = finalPath
 						t.RenamedExt = renamedExt
 						t.Output = finalPath
+						e.tq.mu.Unlock()
 					} else {
 						// 回滚失败不能吞掉：恢复动作可能因路径复核或卷状态被拒，
 						// 此时原文件仍在隔离区，提示必须给出去处，而不是笼统写「已回滚」。
@@ -566,14 +585,27 @@ func (e *Engine) TranscodeStartEx(paths []string, quality, maxRes string, opts .
 						replaceErr = "替换失败" + rollback + "：" + err.Error()
 					}
 				}
+				if skippedMsg != "" {
+					// E7b：跳过硬链接时新文件已成孤儿，删不删都有风险（可能已被引用），
+					// 这里保留并把路径打进日志，交用户/后续残留清理判断。
+					if out := e.taskOutput(t); out != "" {
+						applog.Warn("转码已跳过替换，新文件保留在：%s（原文件 %s 未动）", out, t.Path)
+					}
+					e.setStatus(t, "skipped", skippedMsg)
+					applog.Info("转码跳过：%s（%s）", t.Path, skippedMsg)
+					continue
+				}
 				if replaceErr != "" {
 					e.setStatus(t, "failed", replaceErr)
 					_ = e.st.AddAudit(ctx, store.AuditEntry{TaskID: taskID, Operation: "transcode", OriginalPath: t.Path, NewPath: ""})
 					applog.Warn("转码完成但未替换：%s（%s）", t.Path, replaceErr)
+					if out := e.taskOutput(t); out != "" {
+						applog.Warn("未替换时新文件保留在：%s（如确认不再需要可手动删除）", out)
+					}
 					continue
 				}
 				e.setStatus(t, "done", "")
-				applog.Info("转码完成：%s → %s（%s）", t.Path, t.Output, encoder)
+				applog.Info("转码完成：%s → %s（%s）", t.Path, e.taskOutput(t), encoder)
 			}
 			// 收尾与「是否还有新入队任务」放在同一把锁里判断，
 			// 否则最后一条刚处理完、新任务恰好入队的瞬间会留下永远 waiting 的任务。
@@ -590,7 +622,9 @@ func (e *Engine) TranscodeStartEx(paths []string, quality, maxRes string, opts .
 			return
 		}
 	}()
-	res.Queued = len(e.tq.tasks)
+	// E7c：只报本次入队数（enqueued），不再用 len(e.tq.tasks)——那会混入此前
+	// 已跑完/失败的历史任务，界面显示「已加入队列 N 个」越用越大。
+	res.Queued = enqueued
 	return res, nil
 }
 
@@ -674,6 +708,13 @@ func (e *Engine) setStatus(t *TranscodeTask, status, msg string) {
 	t.Status = status
 	t.Error = msg
 	e.tq.mu.Unlock()
+}
+
+// taskOutput 在锁内读任务输出路径（E7a：t.Output 由 worker 持锁写，读方也必须持锁）。
+func (e *Engine) taskOutput(t *TranscodeTask) string {
+	e.tq.mu.Lock()
+	defer e.tq.mu.Unlock()
+	return t.Output
 }
 
 // diskBusyNow 磁盘让路判定（设计文档 18.0 复用 DiskMonitor）。
