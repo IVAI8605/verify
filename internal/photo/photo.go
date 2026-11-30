@@ -34,6 +34,11 @@ import (
 // 超过即视为解码炸弹风险，跳过并记 img_error。
 const MaxPixels = 100_000_000
 
+// maxDecodeBytes 是单张图片允许解码的原始字节上限（512MB）。
+// MaxPixels 只约束文件头**声明**的尺寸；声明 10×10 实际 600MB 的 PNG、
+// 或 800MB 未压缩 TIFF，Decode 仍会把整份数据读进内存。这里按真实文件大小兜住。
+const maxDecodeBytes = 512 << 20
+
 // grayW/grayH 是灰度采样尺寸：dHash 输入 9×8，为支持 4 方向旋转多采样一行/列到 9×9。
 const (
 	grayW = 9
@@ -80,6 +85,12 @@ func Fingerprint(path string) (FP, error) {
 		return fp, err
 	}
 	defer func() { _ = f.Close() }()
+
+	// v4.6.x（C2）：先看真实文件大小。DecodeConfig 只读文件头声明的尺寸，
+	// 声明 10×10 实际 600MB 的图片能骗过 MaxPixels，但绝不该把 600MB 读进内存。
+	if fi, statErr := f.Stat(); statErr == nil && fi.Size() > maxDecodeBytes {
+		return fp, fmt.Errorf("图片文件 %d 字节超过解码上限 %d 字节，跳过", fi.Size(), maxDecodeBytes)
+	}
 
 	// 先 DecodeConfig 拿真实尺寸，超限直接拒绝，避免 Decode 吃内存。
 	cfg, _, err := image.DecodeConfig(f)
@@ -129,9 +140,13 @@ func lowInformationHashes(hs [4]uint64) bool {
 // decodeAnimationSafe 解码图片；动画 GIF 返回 (nil, nil) 由调用方按不支持处理。
 // 动画 WebP 在 x/image/webp 直接报错，同样归入不支持。
 func decodeAnimationSafe(f *os.File) (image.Image, error) {
-	data, err := io.ReadAll(f)
+	// 防御性第二道：即便 Stat 与声明尺寸都通过，也限制实际读入的字节数。
+	data, err := io.ReadAll(io.LimitReader(f, maxDecodeBytes+1))
 	if err != nil {
 		return nil, err
+	}
+	if int64(len(data)) > maxDecodeBytes {
+		return nil, fmt.Errorf("图片数据超过解码上限 %d 字节，跳过", maxDecodeBytes)
 	}
 	// GIF 需要显式判帧数：Decode 只取首帧，动画图首帧与大量截图误判相似，整类跳过。
 	if _, format, err := image.DecodeConfig(bytes.NewReader(data)); err == nil && format == "gif" {

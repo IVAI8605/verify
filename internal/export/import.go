@@ -4,9 +4,11 @@
 package export
 
 import (
+	"bytes"
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"strconv"
 	"strings"
@@ -45,32 +47,34 @@ func ParseCSV(data []byte) ([]store.ImportRow, string, []string, error) {
 	if len(data) > MaxImportBytes {
 		return nil, "", nil, fmt.Errorf("文件超过 128MB 上限，请拆分后导入")
 	}
-	// encoding/csv 不会自动去 UTF-8 BOM（Excel 另存的文件必带），手工剥。
-	payload := string(data)
-	payload = strings.TrimPrefix(payload, "\uFEFF")
-	r := csv.NewReader(strings.NewReader(payload))
+	// 剥 UTF-8 BOM（Excel 另存的文件必带），只可能出现在文件开头。
+	data = bytes.TrimPrefix(data, []byte("\xEF\xBB\xBF"))
+	// v4.6.x（C1）：绝不再 ReadAll。历史上 csv.Reader.ReadAll 会在行数上限检查之前
+	// 把整份 CSV 展开成 [][]string——128MB 全是 2 字节短行时会有数千万条记录，
+	// 直接吃掉 GB 级内存把进程撑爆。改用 csv.Reader.Read 逐条流式读取，
+	// 再用 io.LimitReader 兜字节上限（防御性第二道）。
+	lr := io.LimitReader(bytes.NewReader(data), MaxImportBytes+1)
+	r := csv.NewReader(lr)
 	r.FieldsPerRecord = -1 // 列数容错：允许行内列数不齐，缺的按空处理
-	records, err := r.ReadAll()
+	headerRec, err := r.Read()
+	if err == io.EOF {
+		return nil, "", nil, errors.New("文件为空或不是有效的 CSV")
+	}
 	if err != nil {
 		return nil, "", nil, fmt.Errorf("CSV 解析失败（%v）", err)
 	}
-	if len(records) < 1 {
-		return nil, "", nil, errors.New("文件为空或不是有效的 CSV")
-	}
-	header := normalizeHeader(records[0])
-	var rows []store.ImportRow
-	var warnings []string
+	header := normalizeHeader(headerRec)
 	switch {
 	// 有 groupno 就按 DC5 解析：缺其它必需列时 parseDC5 会逐列点名（含缺 filename 的情况）。
 	case hasAll(header, "groupno"):
-		rows, warnings, err = parseDC5(header, records)
+		rows, warnings, err := parseDC5(r, header)
 		if err != nil {
 			return nil, "", nil, err
 		}
 		return rows, SourceDC5, warnings, nil
 	// 有 Marked 就按通用可读格式解析：缺 file name 等必需列时 parseReadable 逐列点名。
 	case hasAll(header, "marked"):
-		rows, warnings, err = parseReadable(header, records)
+		rows, warnings, err := parseReadable(r, header)
 		if err != nil {
 			return nil, "", nil, err
 		}
@@ -80,8 +84,9 @@ func ParseCSV(data []byte) ([]store.ImportRow, string, []string, error) {
 	}
 }
 
-// parseDC5 解析 DC5 格式。groupno=0 表示唯一/剩余文件（按单文件组处理）。
-func parseDC5(header map[string]int, records [][]string) ([]store.ImportRow, []string, error) {
+// parseDC5 流式解析 DC5 格式。groupno=0 表示唯一/剩余文件（按单文件组处理）。
+// 每读一条就累计行数，超过 MaxImportRows 立即返回 ErrTooLarge，不会把整份文件读进内存。
+func parseDC5(r *csv.Reader, header map[string]int) ([]store.ImportRow, []string, error) {
 	// 必需列逐项点名：只差 filename 也要说清楚缺的是哪一列，不要含糊。
 	var missing []string
 	for _, col := range strings.Split(DC5RequiredColumns, ",") {
@@ -93,12 +98,21 @@ func parseDC5(header map[string]int, records [][]string) ([]store.ImportRow, []s
 		return nil, nil, fmt.Errorf("DC5 格式缺少必需列：%s", strings.Join(missing, ", "))
 	}
 	col := header
-	rows := make([]store.ImportRow, 0, len(records)-1)
+	rows := make([]store.ImportRow, 0, 1024)
 	var warnings []string
-	for i, rec := range records[1:] {
+	line := 1 // 表头占第 1 行
+	for {
+		rec, err := r.Read()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("CSV 解析失败（%v）", err)
+		}
+		line++
 		empty := true
-		for _, cell := range rec {
-			if strings.TrimSpace(cell) != "" {
+		for _, cellv := range rec {
+			if strings.TrimSpace(cellv) != "" {
 				empty = false
 				break
 			}
@@ -106,7 +120,6 @@ func parseDC5(header map[string]int, records [][]string) ([]store.ImportRow, []s
 		if empty {
 			continue
 		}
-		line := i + 2 // 表头占第 1 行，csv.Reader 的第 i 条记录对应文件第 i+2 行
 		size, err := strconv.ParseInt(cell(rec, col["size"]), 10, 64)
 		if err != nil {
 			warnings = append(warnings, fmt.Sprintf("第 %d 行 size 无法解析，按 0 处理", line))
@@ -145,10 +158,10 @@ func parseDC5(header map[string]int, records [][]string) ([]store.ImportRow, []s
 	return rows, warnings, nil
 }
 
-// parseReadable 解析通用可读格式（本工具 WriteReadableCSV 的输出）。
+// parseReadable 流式解析通用可读格式（本工具 WriteReadableCSV 的输出）。
 // Folder 列导出时已带尾斜杠，joinPath 会统一处理，不会重复加。
 // Marked 列写入 chk（标记状态）；Group 列即 groupno（1 起，0/空=唯一）。
-func parseReadable(header map[string]int, records [][]string) ([]store.ImportRow, []string, error) {
+func parseReadable(r *csv.Reader, header map[string]int) ([]store.ImportRow, []string, error) {
 	var missing []string
 	for _, c := range []string{"file name", "size", "folder"} {
 		if _, ok := header[c]; !ok {
@@ -159,9 +172,18 @@ func parseReadable(header map[string]int, records [][]string) ([]store.ImportRow
 		return nil, nil, fmt.Errorf("通用格式缺少必需列：%s", strings.Join(missing, ", "))
 	}
 	col := header
-	rows := make([]store.ImportRow, 0, len(records)-1)
+	rows := make([]store.ImportRow, 0, 1024)
 	var warnings []string
-	for i, rec := range records[1:] {
+	line := 1
+	for {
+		rec, err := r.Read()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("CSV 解析失败（%v）", err)
+		}
+		line++
 		empty := true
 		for _, cellv := range rec {
 			if strings.TrimSpace(cellv) != "" {
@@ -172,7 +194,6 @@ func parseReadable(header map[string]int, records [][]string) ([]store.ImportRow
 		if empty {
 			continue
 		}
-		line := i + 2
 		name := strings.TrimSpace(cell(rec, col["file name"]))
 		if name == "" {
 			warnings = append(warnings, fmt.Sprintf("第 %d 行 File Name 为空，已跳过", line))

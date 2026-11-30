@@ -13,6 +13,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"golang.org/x/image/bmp"
@@ -228,6 +229,46 @@ func TestOversizeSkipped(t *testing.T) {
 	p := save(t, dir, "huge.bmp", img, encBMP)
 	if _, err := Fingerprint(p); err == nil {
 		t.Fatal("超过像素上限的图片应报错跳过")
+	}
+}
+
+// TestOversizeFileRejected 回归 C2（图片解码无字节上限）：
+// 声明 10×10、实际 600MB 的 PNG。MaxPixels 只看文件头声明尺寸，旧实现 io.ReadAll
+// 会把整份 600MB 读进内存（photoWorkers=2 时峰值数 GB）。修复后按真实文件大小拒绝，
+// 且堆增长远小于文件大小（断言 < 100MB）。
+func TestOversizeFileRejected(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "sparse.png")
+	f, err := os.Create(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 先写一个真正合法的 10×10 PNG（IHDR 声明 10×10，能骗过 DecodeConfig/MaxPixels）。
+	if err := png.Encode(f, image.NewRGBA(image.Rect(0, 0, 10, 10))); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// 稀疏扩展到 600MB：Stat 看到的大小是 600MB，磁盘并不实际占用。
+	if err := os.Truncate(p, 600<<20); err != nil {
+		t.Fatal(err)
+	}
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	_, err = Fingerprint(p)
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+
+	if err == nil {
+		t.Fatal("声明尺寸很小但实际巨大的图片应被拒绝")
+	}
+	growth := int64(after.HeapAlloc) - int64(before.HeapAlloc)
+	if growth > 100<<20 {
+		t.Fatalf("解码超大文件时堆增长 %d 字节，超过 100MB", growth)
 	}
 }
 

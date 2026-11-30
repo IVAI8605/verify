@@ -5,6 +5,8 @@ package export
 
 import (
 	"bytes"
+	"errors"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -111,6 +113,38 @@ func TestParseCSVSizeLimit(t *testing.T) {
 	_, _, _, err := ParseCSV(big)
 	if err == nil || !strings.Contains(err.Error(), "128MB") {
 		t.Fatalf("应报文件超限，实际: %v", err)
+	}
+}
+
+// TestParseCSVStreamsAndRejectsTooManyRows 回归 C1（CSV 内存炸弹）：
+// 500 万行 ×2 字节（每行 "x\n"，表头用 DC5 必需列即可过格式识别）的极小 CSV，
+// 旧实现在行数上限检查前用 csv.Reader.ReadAll 把整份文件展开成数千万条 [][]string，
+// 直接吃掉 GB 级内存把进程撑爆。修复后逐条流式读取、超行数立即返回 ErrTooLarge，
+// 存活堆增长必须远小于输入规模（这里断言 < 64MB）。
+func TestParseCSVStreamsAndRejectsTooManyRows(t *testing.T) {
+	const rows = 5_000_000
+	header := DC5RequiredColumns + "\n"
+	var b strings.Builder
+	b.Grow(len(header) + rows*2)
+	b.WriteString(header)
+	for i := 0; i < rows; i++ {
+		b.WriteString("x\n") // 2 字节；FieldsPerRecord=-1 允许短行，filename=x 非空
+	}
+	data := []byte(b.String())
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	_, src, _, err := ParseCSV(data)
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+
+	if !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("应返回 ErrTooLarge，实际 src=%q err=%v", src, err)
+	}
+	growth := int64(after.HeapAlloc) - int64(before.HeapAlloc)
+	if growth > 64<<20 {
+		t.Fatalf("解析后存活堆增长 %d 字节，超过 64MB", growth)
 	}
 }
 
