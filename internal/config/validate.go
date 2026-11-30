@@ -14,8 +14,10 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
 
 	"verify/internal/fname"
@@ -29,6 +31,36 @@ import (
 type ValidationError struct{ msg string }
 
 func (e *ValidationError) Error() string { return e.msg }
+
+// 定时重扫与撤销预算的边界（v4.6.2）。8760 = 一年：再长等于「永不重扫」，
+// 而溢出会让 time.Duration 变负数、time.NewTicker panic。
+const (
+	maxFullRescanHours       = 8760
+	maxRenameUndoMinutes     = 1440
+	defaultRenameUndoMinutes = 240
+)
+
+// validateAddr 校验监听地址：host:port 或 :port，端口 1–65535；空串视为未设，合法。
+// 允许主机名（localhost），也允许 IPv6 字面量的 [::1]:port 写法。
+// 只做「能拿去 ListenAndServe」的最低限度检查：不做 DNS 解析，不限定具体网卡。
+func validateAddr(addr string) error {
+	addr = strings.TrimSpace(addr)
+	if addr == "" {
+		return nil
+	}
+	// net.SplitHostPort 对 "18898"（缺冒号）、"127.0.0.1:"（空端口）都会报错，
+	// 但它也接受 ":http" 这种服务名端口，所以端口还要自己判数字。
+	// 主机名允许为空（所有网卡）、localhost 或具体 IP，不额外限制，故直接丢弃。
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("监听地址必须是 host:port 或 :port 形式（如 :18898），实际 %q", addr)
+	}
+	n, cerr := strconv.Atoi(port)
+	if cerr != nil || n < 1 || n > 65535 {
+		return fmt.Errorf("监听端口必须是 1–65535 的整数，实际 %q", port)
+	}
+	return nil
+}
 
 // asValidationError 把校验错误包装成 ValidationError，保留原始中文提示。
 func asValidationError(err error) error {
@@ -146,6 +178,50 @@ func validateConfig(c *Config, strict bool) error {
 		c.IgnoreOutroSeconds = 0
 	}
 	c.AudioWindowSeconds = normalizeAudioWindow(c.AudioWindowSeconds)
+	// v4.6.2（I1）：full_rescan_hours 必须钳在 [0, 8760]（一年）。
+	// 旧实现完全不校验：hours > 2562047 时 time.Duration(hours)*time.Hour 溢出为负数，
+	// engine 的 time.NewTicker 直接 panic；坏值已经落盘，于是每次启动都崩，
+	// 用户只能手改 config.json 才能启动。0 表示关闭，保持合法。
+	if c.FullRescanHours < 0 || c.FullRescanHours > maxFullRescanHours {
+		if strict {
+			return fmt.Errorf("full_rescan_hours 必须在 0–%d 之间（0 表示关闭定时重扫）", maxFullRescanHours)
+		}
+		c.FullRescanHours = clampInt(c.FullRescanHours, 1, 0, maxFullRescanHours)
+	}
+	// v4.6.2（I2）：改名撤销预算限定 [1, 1440] 分钟。旧实现无校验，
+	// 0/负数在 engine 里被当成「用兜底 4 小时」，>1440 会被静默截到 24 小时，
+	// 两种都与界面显示的值不一致，用户看到的设置是假的。
+	// 0 按「未设」处理（与 hardlink_policy / unify_ext 的空值约定一致）：
+	// 零值 Config 在严格模式下也必须合法，否则每个只关心单个字段的调用点都要先填满全部字段。
+	if c.RenameUndoMinutes == 0 {
+		c.RenameUndoMinutes = defaultRenameUndoMinutes
+	} else if c.RenameUndoMinutes < 1 || c.RenameUndoMinutes > maxRenameUndoMinutes {
+		if strict {
+			return fmt.Errorf("rename_undo_minutes 必须在 1–%d 之间（分钟）", maxRenameUndoMinutes)
+		}
+		c.RenameUndoMinutes = defaultRenameUndoMinutes
+	}
+	// v4.6.2（I2）：同族扩展名归一开关只接受 off / jpg / jpeg，空串等价 off。
+	// health.CheckExt 收到未知值不会报错，只是「一个族都不归一」，表现为开关静默失效。
+	switch strings.TrimSpace(c.UnifyExt) {
+	case "":
+		c.UnifyExt = "off"
+	case "off", "jpg", "jpeg":
+		c.UnifyExt = strings.TrimSpace(c.UnifyExt)
+	default:
+		if strict {
+			return fmt.Errorf("unify_ext 只能是 off / jpg / jpeg")
+		}
+		c.UnifyExt = "off"
+	}
+	// v4.6.2（I2）：监听地址必须是 host:port 或 :port，端口 1–65535；空串表示未设。
+	// 宽松模式（Load）只放行不改写：坏地址让 http.ListenAndServe 自己报错，
+	// 静默改端口会让「界面显示 18898、实际监听 8898」这类错位无从排查。
+	if strict {
+		if err := validateAddr(c.Addr); err != nil {
+			return err
+		}
+	}
 	c.MemBudgetMB = clampInt(c.MemBudgetMB, 0, 64, 65536)
 	c.SearchMemLimitMB = clampInt(c.SearchMemLimitMB, 0, 64, 4096)
 	c.ThumbCacheMaxMB = clampInt(c.ThumbCacheMaxMB, 0, 64, 4096)

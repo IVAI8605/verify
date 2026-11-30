@@ -5,12 +5,15 @@ package config
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
+	"verify/internal/applog"
 	"verify/internal/fname"
 	"verify/internal/health"
 	"verify/internal/perm"
@@ -305,16 +308,42 @@ type Manager struct {
 	mu   sync.RWMutex
 	path string
 	cfg  *Config
+	// writeMu 串行化落盘：Replace 会「校验 → 写临时文件 → rename」，
+	// 并发调用（设置页保存 / 首次设密码 / AddBrowseRoot）同时跑会互相覆盖临时文件。
+	// m.mu 只管内存指针替换，不能拿来顶替写路径的互斥。
+	writeMu sync.Mutex
 }
 
 func Load(dataDir string) (*Manager, error) {
 	cfg := Default(dataDir)
 	path := filepath.Join(dataDir, "config.json")
-	if b, err := os.ReadFile(path); err == nil { // #nosec G304 -- 固定文件名 config.json，目录来自启动参数而非请求
+	b, readErr := os.ReadFile(path) // #nosec G304 -- 固定文件名 config.json，目录来自启动参数而非请求
+	if readErr == nil {
 		// 旧版本落盘的 config.json 是 0644 且含 access_token，读取时顺手收紧到 0600。
 		perm.Tighten(path, 0o600)
-		// 忽略解析错误：使用默认值
-		_ = json.Unmarshal(b, cfg)
+		// v4.6.2（C1）：解析失败不能再静默回落 Default。
+		// 旧实现直接把 json.Unmarshal 的错误丢掉：半截 / 0 字节 / 多逗号的
+		// config.json 会让整份配置变成 Default —— PasswordHash 与 AccessToken 一起清空，
+		// authMode 回到 setup，同网段任何人都能抢先调 /api/password/setup 设密码接管；
+		// volumes / protect_paths 也一并丢失。
+		// 现在改为「保留现场 + 返回错误」，由 main.go 的 log.Fatalf 分支拦下启动。
+		if err := json.Unmarshal(b, cfg); err != nil {
+			backup, berr := quarantineCorruptConfig(path)
+			if berr != nil {
+				applog.Error("配置文件解析失败，且备份坏文件也失败（%s）：%v；备份错误：%v", path, err, berr)
+				return nil, fmt.Errorf("配置文件 %s 解析失败（%v），备份坏文件也失败（%v）；"+
+					"请检查该文件后重启", path, err, berr)
+			}
+			applog.Error("配置文件解析失败，已改名为 %s 保留现场（%v）", backup, err)
+			return nil, fmt.Errorf("配置文件 %s 解析失败（%v）；坏文件已改名为 %s 保留现场，"+
+				"修复或删除该文件后重启（删除会以默认配置重新开始，访问密码与令牌需重设）",
+				path, err, backup)
+		}
+	} else if !os.IsNotExist(readErr) {
+		// 文件存在却读不了（权限、坏盘）同样不能回落 Default：
+		// 那等于用空密码覆盖用户的鉴权配置。
+		applog.Error("读取配置文件失败（%s）：%v", path, readErr)
+		return nil, fmt.Errorf("读取配置文件 %s 失败（%v）", path, readErr)
 	}
 	// v1.42.0：旧版本落盘的默认清单缺 .DS_Store。只有清单仍与旧默认完全一致
 	// 才补这一项；用户手动增删过的清单保持原样，避免每次启动把删掉的项加回来（BUG-06）。
@@ -475,12 +504,14 @@ func (m *Manager) Replace(c *Config) error {
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	// 配置含 access_token，落盘权限必须收窄到仅属主可读写。
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
+	// v4.6.2（C2）：写路径串行化 + 唯一临时名 + fsync。
+	// 旧实现固定 tmp := path+".tmp"、无锁、不 fsync：并发 Replace 往同一个 .tmp 里写，
+	// 半截 JSON 被 rename 成正式配置；断电可留下 0 字节的 config.json。
+	// 加锁范围只覆盖落盘，不覆盖上面的序列化（大配置序列化不必互相等待）。
+	m.writeMu.Lock()
+	defer m.writeMu.Unlock()
+	// 配置含 access_token 与密码哈希，落盘权限必须收窄到仅属主可读写。
+	if err := writeFileAtomic(path, b, 0o600); err != nil {
 		return err
 	}
 	// rename 指向的是刚创建的 0600 临时文件，这里再兜一次，避免极端情况下沿用旧文件权限。
@@ -491,4 +522,114 @@ func (m *Manager) Replace(c *Config) error {
 	m.mu.Unlock()
 	// v4.5.4：Web 登录改用访问密码，不再向数据目录写访问令牌提示文件。
 	return nil
+}
+
+// SetAddr 只更新内存里的监听地址，不落盘（v4.6.2，全局 --addr 的语义）。
+//
+// 端口来自安装向导的 wizard_port，已经落在 fpk 的启动参数里；把它写进 config.json
+// 会让「上次用 --addr 覆盖过的端口」在下次换端口时残留成与实际监听不一致的旧值。
+// 另外旧实现走 Replace 落盘，且把 Replace 的返回错误直接丢掉——写盘失败无人知晓。
+// 这里只改内存指针，错误仅剩「地址非法」一种，调用方可以老实处理。
+func (m *Manager) SetAddr(addr string) error {
+	if err := validateAddr(addr); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cp := *m.cfg
+	cp.Addr = addr
+	m.cfg = &cp
+	return nil
+}
+
+// quarantineCorruptConfig 把解析失败的 config.json 改名为 config.json.corrupt-<时间戳>。
+//
+// 用改名而不是复制：坏文件留在原路径会让每次启动都重复报同一个错，用户还得自己找。
+// 时间戳精确到纳秒并加序号兜底，同一秒内连续失败也不会互相覆盖现场。
+func quarantineCorruptConfig(path string) (string, error) {
+	ts := time.Now().Format("20060102-150405.000000000")
+	backup := fmt.Sprintf("%s.corrupt-%s", path, ts)
+	if err := os.Rename(path, backup); err != nil {
+		return "", err
+	}
+	// 坏文件里可能含 access_token / 密码哈希，备份同样只给属主。
+	perm.Tighten(backup, 0o600)
+	return backup, nil
+}
+
+// writeFileAtomic 原子地把 data 写到 path（v4.6.2，C2）。
+//
+// 与 internal/engine/atomic_write.go 的 atomicWriteFile 是同一套逻辑，但不复用：
+// config 是 engine 的下游包，import engine 会形成循环依赖。两处实现刻意保持等价：
+//   - 同目录唯一临时名（os.CreateTemp）——固定名会让并发写互相踩，半截内容被 rename；
+//   - Write + Sync + Close 后再 Rename——不 fsync 则断电可能留下 0 字节正式文件；
+//   - 失败路径删临时文件——否则数据目录里留下永久残留的 .tmp；
+//   - rename 后同步目录项——否则崩溃后可能看不到新文件（或仍看到旧的）。
+func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp*")
+	if err != nil {
+		return fmt.Errorf("创建临时文件失败（%s）：%w", dir, err)
+	}
+	tmpName := tmp.Name()
+	// 失败路径统一清理；rename 成功后 tmpName 已不存在，removeQuiet 会忽略「不存在」。
+	cleanup := true
+	defer func() {
+		if cleanup {
+			removeQuiet(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		closeQuiet(tmp)
+		return fmt.Errorf("写入临时文件失败（%s）：%w", tmpName, err)
+	}
+	// 内容先落盘，否则断电后可能 rename 成功但文件内容为空。
+	if err := tmp.Sync(); err != nil {
+		closeQuiet(tmp)
+		return fmt.Errorf("同步临时文件失败（%s）：%w", tmpName, err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("关闭临时文件失败（%s）：%w", tmpName, err)
+	}
+	// CreateTemp 建的是 0600，显式套上调用方要求的权限。
+	if err := os.Chmod(tmpName, mode); err != nil {
+		return fmt.Errorf("设置文件权限失败（%s）：%w", tmpName, err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return fmt.Errorf("落位失败（%s）：%w", path, err)
+	}
+	cleanup = false
+	// 目录项也要刷盘，否则崩溃后可能看不到这个文件（或仍看到旧文件）。
+	syncDir(dir)
+	return nil
+}
+
+// closeQuiet 关闭文件并只记日志：调用方已经在返回一个更要紧的错误。
+func closeQuiet(f *os.File) {
+	if err := f.Close(); err != nil {
+		applog.Warn("关闭临时文件失败（%s）：%v", f.Name(), err)
+	}
+}
+
+// removeQuiet 删除文件并只记日志：「已经不存在」属正常情况，不算失败。
+func removeQuiet(path string) {
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		applog.Warn("清理临时文件失败（%s）：%v", path, err)
+	}
+}
+
+// syncDir 尽力把目录项刷到磁盘。
+// 部分文件系统（如容器 overlay）不支持对目录 fsync，失败只记日志不阻断：
+// 此时拒绝保存配置会让用户完全无法改设置，比丢掉一次目录项刷盘严重得多。
+func syncDir(dir string) {
+	f, err := os.Open(dir) // #nosec G304 -- dir 为数据目录，来自启动参数
+	if err != nil {
+		applog.Warn("打开目录准备同步失败（%s）：%v", dir, err)
+		return
+	}
+	if err := f.Sync(); err != nil {
+		applog.Warn("目录同步失败（%s）：%v", dir, err)
+	}
+	// 关目录句柄失败只记日志：目录项已经同步过，关闭失败不影响配置是否落盘。
+	closeQuiet(f)
 }
