@@ -337,7 +337,9 @@ func (e *Engine) trimOne(ctx context.Context, j TrimJob) (*TrimDone, string) {
 		if terr != nil || len(tr.Moved) == 0 {
 			msg := "原文件隔离失败，替换中止（新文件已生成）"
 			entry.Status, entry.ErrorMessage = "replace_failed", msg
-			return done, msg
+			// E1：替换模式下隔离失败必须让该条进 Failed/Errors（失败原因可见），
+			// 不能返回 done——否则 TrimIntros 只判 d!=nil 就把它算进 Done，警告被丢弃。
+			return nil, msg
 		}
 		qp := ""
 		if row, ok := e.st.LatestTrashByOrig(ctx, j.Path); ok {

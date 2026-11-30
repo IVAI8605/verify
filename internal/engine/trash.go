@@ -871,7 +871,16 @@ func (e *Engine) DeletePermanent(ctx context.Context, ids []int64, opts ...OpOpt
 	var details []oplog.Detail
 	for _, id := range ids {
 		t, err := e.st.GetTrash(ctx, id)
-		if err != nil || t == nil {
+		// E2：DB 错误与「记录不存在」以前被静默 continue，既不进 Failed/Errors 也不进审计，
+		// 用户看到的失败条数比实际少。现在按可区分的文案上报，并计入审计总量。
+		if err != nil {
+			res.Failed = append(res.Failed, fmt.Sprintf("id=%d", id))
+			res.Errors = append(res.Errors, fmt.Sprintf("读取回收站记录失败（id=%d）：%v", id, err))
+			continue
+		}
+		if t == nil {
+			res.Failed = append(res.Failed, fmt.Sprintf("id=%d", id))
+			res.Errors = append(res.Errors, fmt.Sprintf("回收站记录不存在（id=%d）", id))
 			continue
 		}
 		// v4.6.0：隔离区里的硬链接文件默认跳过，不删也不报失败（放行时 o.AllowHardlink 为 true）。
@@ -898,7 +907,12 @@ func (e *Engine) DeletePermanent(ctx context.Context, ids []int64, opts ...OpOpt
 	}
 	entry := oplog.New("trash_delete")
 	entry.Summary = fmt.Sprintf("永久删除隔离区文件 %d 个", len(pend))
-	entry.TargetCount = len(pend)
+	// E2：审计总量按「请求的 id 数」统计，使不存在/读取失败的条目也计入，
+	// 否则审计少算，事后追溯看不到那条根本没落到 pend 的失败。
+	if unavailable := len(ids) - len(pend); unavailable > 0 {
+		entry.Summary += fmt.Sprintf("（%d 个记录不存在、读取失败或按策略跳过）", unavailable)
+	}
+	entry.TargetCount = len(ids)
 	entry.Details = details
 	entry.SetFailure(res.Errors)
 	entry.DurationMS = time.Since(start).Milliseconds()
