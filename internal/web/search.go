@@ -119,11 +119,15 @@ func (s *Server) searchSQLFallback(ctx context.Context, qp search.Query) search.
 		}
 	}
 	// v4.6.x（I2-b）：降级 SQL 路径此前完全没拼 dir 条件，按目录搜索会混入全库文件。
-	// 补上分隔符边界的目录限定：path 等于目录本身，或位于 "目录/" 之下。
+	// 用「等于目录本身 / 以 "目录/" 为前缀」限定边界。
+	// 不用 LIKE：SQLite 的 LIKE 对 ASCII 大小写不敏感，会把 /v/A/ 算进 dir=/v/a，
+	// 与索引路径的 strings.HasPrefix（区分大小写）口径不一致（Minor M2）。
+	// substr 前缀比较逐字符、区分大小写，与 HasPrefix(path, dir+"/") 完全等价。
 	if qp.Dir != "" {
 		d := filepath.Clean(qp.Dir)
-		where += ` AND (path = ? OR path LIKE ? ESCAPE '\')`
-		args = append(args, d, store.EscapeLike(d)+"/%")
+		prefix := d + "/"
+		where += ` AND (path = ? OR substr(path,1,length(?)) = ?)`
+		args = append(args, d, prefix, prefix)
 	}
 	if qp.MinSize > 0 {
 		where += ` AND size>=?`

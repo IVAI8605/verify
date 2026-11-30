@@ -73,7 +73,7 @@ fi
 if printf '%s' "$log" | grep -q '生效'; then ok "成功时日志含「生效」"; else bad "成功时日志未出现「生效」：$log"; fi
 rm -rf "$base"
 
-echo "[测试 C：已有 DEFAULT 行（无引号单值）避免重复变量]"
+echo "[测试 C：已有 DEFAULT 行（无引号单值）必须改写成带引号的合法 shell]"
 setup_env
 printf 'GRUB_CMDLINE_LINUX_DEFAULT=quiet\n' > "$GRUB_FILE"
 make_fake_update_grub 0
@@ -83,10 +83,26 @@ cnt=$(grep -c '^GRUB_CMDLINE_LINUX_DEFAULT=' "$GRUB_FILE")
 line=$(grep '^GRUB_CMDLINE_LINUX_DEFAULT=' "$GRUB_FILE")
 if [ "$rc" -eq 0 ]; then ok "正常路径退出 0"; else bad "正常路径应退出 0，实际 $rc"; fi
 if [ "$cnt" -eq 1 ]; then ok "文件里只有一条 GRUB_CMDLINE_LINUX_DEFAULT"; else bad "文件里有 $cnt 条 GRUB_CMDLINE_LINUX_DEFAULT"; fi
-if printf '%s' "$line" | grep -q 'quiet' && printf '%s' "$line" | grep -q 'i915.enable_guc=3'; then
-    ok "保留原参数并追加 i915.enable_guc=3：$line"
+# I3 核心：旧实现直接追加成 `GRUB_CMDLINE_LINUX_DEFAULT=quiet i915.enable_guc=3`（无引号），
+# source 时 bash 把 i915.enable_guc=3 当命令执行 → 变量变空、用户原参数全废。
+# 必须产出 bash -n 能解析的行，且 source 后变量同时含原参数与 i915.enable_guc=3。
+if bash -n "$GRUB_FILE" 2>/dev/null; then ok "改写后 grub 文件 bash -n 通过"; else bad "改写后 grub 文件语法非法：$line"; fi
+sourced=$( ( . "$GRUB_FILE" >/dev/null 2>&1; printf "%s" "${GRUB_CMDLINE_LINUX_DEFAULT:-}" ) )
+if printf '%s' "$sourced" | grep -q 'quiet' && printf '%s' "$sourced" | grep -q 'i915.enable_guc=3'; then
+    ok "source 后变量同时含 quiet 与 i915.enable_guc=3：$sourced"
 else
-    bad "改写后丢失原参数或未追加 i915：$line"
+    bad "source 后变量丢了原参数或 i915（当前值「$sourced」，文件行：$line）"
+fi
+# 幂等：再跑一次不能产生第二行、也不能把参数弄乱。
+PATH="$base/bin:$PATH" bash "$CB"
+rc2=$?
+cnt2=$(grep -c '^GRUB_CMDLINE_LINUX_DEFAULT=' "$GRUB_FILE")
+sourced2=$( ( . "$GRUB_FILE" >/dev/null 2>&1; printf "%s" "${GRUB_CMDLINE_LINUX_DEFAULT:-}" ) )
+if [ "$rc2" -eq 0 ] && [ "$cnt2" -eq 1 ]; then ok "幂等：再跑一次仍只有一条 GRUB_CMDLINE_LINUX_DEFAULT"; else bad "幂等失败：rc=$rc2 条数=$cnt2"; fi
+if printf '%s' "$sourced2" | grep -q 'quiet' && printf '%s' "$sourced2" | grep -q 'i915.enable_guc=3'; then
+    ok "幂等：source 后变量仍含原参数与 i915.enable_guc=3：$sourced2"
+else
+    bad "幂等后变量丢失参数：$sourced2"
 fi
 rm -rf "$base"
 

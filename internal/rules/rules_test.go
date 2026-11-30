@@ -222,3 +222,20 @@ func TestSplitBySimilarNamePerBucket(t *testing.T) {
 		}
 	}
 }
+
+// TestSplitBySimilarNameDropsSingleNumeric 回归 Minor M1：
+// 纯数字/符号名的兜底组只有 1 个成员时是「单文件假重复组」——组里只有 1 个文件
+// 根本谈不上重复，与相似簇「len(c)<2 就跳过」的口径必须一致。
+// 旧实现只判 len(numeric) > 0，单个数字文件也会被兜底成一个独立组。
+func TestSplitBySimilarNameDropsSingleNumeric(t *testing.T) {
+	g := store.Group{Key: "k", Kind: "name", Files: []store.FileRow{
+		mkFile("/v/001.mkv", "001.mkv", 10, "", 0),
+		mkFile("/v/vacation2024.mp4", "vacation2024.mp4", 10, "", 0),
+	}}
+	out := splitBySimilarName([]store.Group{g}, 90)
+	for _, gr := range out {
+		if len(gr.Files) < 2 {
+			t.Fatalf("不应产出单文件假重复组，实际组内只有 %d 个文件：%v", len(gr.Files), gr.Files)
+		}
+	}
+}

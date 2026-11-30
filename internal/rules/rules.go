@@ -608,14 +608,17 @@ func splitBySimilarName(groups []store.Group, pct int) []store.Group {
 				out = append(out, ng)
 			}
 		}
-		// 纯数字/符号主名的文件兜底成一组原样保留，不能因为不参与相似判断就消失。
-		if len(numeric) > 0 {
-			fs := make([]store.FileRow, len(numeric))
-			for j, i := range numeric {
-				fs[j] = items[i].f
-			}
-			out = append(out, makeGroup(g.Kind, fmt.Sprintf("%s|noname", g.Key), fs))
+		// 纯数字/符号主名的文件兜底成一组原样保留，不能因为不参与相似判断就消失（I6）。
+		// 但只有 1 个成员时不构成重复组：与上面相似簇「len(c)<2 就跳过」同口径，
+		// 否则单文件会以「相似名兜底组」的形式出现在结果页（Minor M1）。
+		if len(numeric) < 2 {
+			continue
 		}
+		fs := make([]store.FileRow, len(numeric))
+		for j, i := range numeric {
+			fs[j] = items[i].f
+		}
+		out = append(out, makeGroup(g.Kind, fmt.Sprintf("%s|noname", g.Key), fs))
 	}
 	return out
 }

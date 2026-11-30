@@ -51,6 +51,37 @@ if [ ! -f "${GRUB_FILE}.verify.bak" ]; then
     cp -f "${GRUB_FILE}" "${GRUB_FILE}.verify.bak" 2>/dev/null
 fi
 
+# v4.6.3（I3）：无引号的 `GRUB_CMDLINE_LINUX_DEFAULT=quiet` 若直接追加 i915.enable_guc=3，
+# 会写成 `GRUB_CMDLINE_LINUX_DEFAULT=quiet i915.enable_guc=3`——source 时 bash 把
+# i915.enable_guc=3 当命令执行，变量变空、用户原有参数全废。
+# 写入前先把这种行规范化为带双引号的形式（保留原值再追加），后续追加/替换都在引号内进行。
+# 已带引号（双/单）的行不动，交给下面的标准/sed 兜底逻辑处理。
+normalize_grub_default() {
+    local file="$1" line val done=0 tmp
+    line=$(sed -n '/^GRUB_CMDLINE_LINUX_DEFAULT=/p' "$file" | head -1)
+    [ -n "$line" ] || return 0
+    val=${line#GRUB_CMDLINE_LINUX_DEFAULT=}
+    case "$val" in
+        \"*|\'*) return 0 ;;   # 已是带引号形式
+    esac
+    val=${val%"${val##*[![:space:]]}"}   # 去行尾空白
+    val=${val//\\/\\\\}                   # 双引号上下文里转义反斜杠
+    val=${val//\"/\\\"}                   # 转义双引号
+    tmp="${file}.verify.norm"
+    while IFS= read -r line || [ -n "$line" ]; do
+        if [ "$done" -eq 0 ] && [ "${line#GRUB_CMDLINE_LINUX_DEFAULT=}" != "$line" ]; then
+            printf 'GRUB_CMDLINE_LINUX_DEFAULT="%s"\n' "$val"
+            done=1
+        else
+            printf '%s\n' "$line"
+        fi
+    done < "$file" > "$tmp"
+    # 用 > 截断重写，保留原文件的 inode / 属主 / 权限
+    cat "$tmp" > "$file"
+    rm -f "$tmp"
+}
+normalize_grub_default "${GRUB_FILE}"
+
 GUC_MARKER="${TRIM_PKGVAR}/guc_written"
 OLD_GUC=$(sed -n -E 's/.*i915\.enable_guc=([0-9]+).*/\1/p' "${GRUB_FILE}" | head -1)
 
@@ -73,11 +104,13 @@ if ! grep -q "i915.enable_guc=3" "${GRUB_FILE}"; then
     if grep -q '^GRUB_CMDLINE_LINUX_DEFAULT=' "${GRUB_FILE}"; then
         # 已有该变量但格式不是标准双引号：用 sed 把 i915.enable_guc=3 追加进已有值，
         # 保留用户原有的 quiet / console 等参数；绝不能新增第二个同名变量把它们覆盖掉。
+        # 最后一条（无引号）兜底也要产出带引号的合法 shell 行，否则 source 时会把
+        # i915.enable_guc=3 当命令执行（I3）。正常路径前面已 normalize，这里只是防御。
         SQ="'"
         sed -i -E \
             -e 's|^(GRUB_CMDLINE_LINUX_DEFAULT="[^"]*)"|\1 i915.enable_guc=3"|' \
             -e "s|^(GRUB_CMDLINE_LINUX_DEFAULT=${SQ}[^${SQ}]*)${SQ}|\1 i915.enable_guc=3${SQ}|" \
-            -e "s|^(GRUB_CMDLINE_LINUX_DEFAULT=[^[:space:]\"${SQ}]+)\$|\1 i915.enable_guc=3|" \
+            -e "s|^GRUB_CMDLINE_LINUX_DEFAULT=([^[:space:]\"${SQ}]+)\$|GRUB_CMDLINE_LINUX_DEFAULT=\"\1 i915.enable_guc=3\"|" \
             "${GRUB_FILE}"
     else
         echo 'GRUB_CMDLINE_LINUX_DEFAULT="i915.enable_guc=3"' >> "${GRUB_FILE}"
