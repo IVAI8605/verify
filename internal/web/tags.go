@@ -44,7 +44,7 @@ func (s *Server) handleVideoTagsPost(w http.ResponseWriter, r *http.Request) {
 		SortOrder    *int   `json:"sort_order"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeJSON(w, 400, errorResponse{Error: "请求体格式错误"})
+		writeJSON(w, 400, errorResponse{Error: friendlyDecodeError(err)})
 		return
 	}
 	if body.Name == "" {

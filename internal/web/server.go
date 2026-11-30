@@ -1529,7 +1529,7 @@ func (s *Server) handleIntroGroups(w http.ResponseWriter, r *http.Request) {
 	analyzed, _ := s.st.IntroAnalyzedCount(r.Context(), n)
 	pending, _ := s.st.CountIntroCandidates(r.Context(), n)
 	page := int(intParam(r, "page", 1, 1, 100000))
-	pageSize := int(intParam(r, "page_size", 20, 1, 200))
+	pageSize := int(intParam(r, "page_size", 20, 1, 1000))
 	start := (page - 1) * pageSize
 	end := start + pageSize
 	if start > len(groups) {
@@ -2443,7 +2443,10 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 		N       int      `json:"n"`
 	}
 	if r.Method == http.MethodPost {
-		_ = json.NewDecoder(r.Body).Decode(&body)
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeJSON(w, 400, errorResponse{Error: friendlyDecodeError(err)})
+			return
+		}
 	}
 	if body.Mode == "" {
 		body.Mode = r.URL.Query().Get("mode")

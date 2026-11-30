@@ -179,7 +179,7 @@ func (s *Server) handleSearchSelection(w http.ResponseWriter, r *http.Request) {
 	}
 	var body searchSelectionBody
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "请求格式错误"})
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: friendlyDecodeError(err)})
 		return
 	}
 	q := body.query()
@@ -218,7 +218,7 @@ func (s *Server) handleSearchSelectionItems(w http.ResponseWriter, r *http.Reque
 	}
 	var body searchSelectionBody
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "请求格式错误"})
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: friendlyDecodeError(err)})
 		return
 	}
 	sel, ok := s.searchSel.get(strings.TrimSpace(body.Token))
