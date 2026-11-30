@@ -187,9 +187,14 @@ func main() {
 	// 已有 access_token 的旧配置保留，作为脚本/API 凭据与升级期登录兜底。
 
 	if *addr != "" {
-		c := cfgMgr.Get()
-		c.Addr = *addr
-		_ = cfgMgr.Replace(c)
+		// v4.6.2：只覆盖内存里的监听地址，不落盘。
+		// 旧实现 `_ = cfgMgr.Replace(c)` 有两个问题：一是把向导传来的端口写进
+		// config.json（下次换端口时残留成与实际监听不一致的旧值），二是 `_ =` 把
+		// 写盘错误吞掉，端口非法时用户只看到「启动成功但连不上」。
+		// 地址非法属于启动参数错误，直接退出并给出明确提示，不要带病启动。
+		if err := cfgMgr.SetAddr(*addr); err != nil {
+			log.Fatalf("监听地址非法: %v", err)
+		}
 	}
 
 	st, err := store.Open(context.Background(), *dataDir)

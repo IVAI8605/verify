@@ -2327,13 +2327,35 @@ func (e *Engine) clearQueued(id int64) {
 	e.videoSetMu.Unlock()
 }
 
+// maxFullRescanHours 是定时重扫允许的最大间隔（一年），与 internal/config 的钳制上界一致。
+// engine 侧再挡一道：配置可能来自手改的 config.json 或被旧版本写入的越界值，
+// 而这里溢出会直接 panic 崩掉整个进程，且坏值已落盘 → 每次启动都崩。
+const maxFullRescanHours = 8760
+
+// fullRescanInterval 把配置的小时数换算成 ticker 间隔；ok=false 表示不该建 ticker。
+//
+// v4.6.2（I1）：hours > 2562047 时 time.Duration(hours)*time.Hour 溢出成负数，
+// time.NewTicker 对 non-positive interval 会 panic。旧实现只挡了 <= 0，
+// 越界正值直接穿透到 NewTicker。换算逻辑单独拎出来，便于用溢出量级的输入做回归。
+func fullRescanInterval(hours int) (time.Duration, bool) {
+	if hours <= 0 || hours > maxFullRescanHours {
+		return 0, false
+	}
+	return time.Duration(hours) * time.Hour, true
+}
+
 // ScheduleFullRescan 定时全量重扫。
 func (e *Engine) ScheduleFullRescan(ctx context.Context) {
 	c := e.cfg.Get()
-	if c.FullRescanHours <= 0 {
+	interval, ok := fullRescanInterval(c.FullRescanHours)
+	if !ok {
+		if c.FullRescanHours > maxFullRescanHours {
+			applog.Warn("定时重扫已关闭：full_rescan_hours=%d 超出 0–%d 范围，请在设置页重新填写",
+				c.FullRescanHours, maxFullRescanHours)
+		}
 		return
 	}
-	t := time.NewTicker(time.Duration(c.FullRescanHours) * time.Hour)
+	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
 		select {
