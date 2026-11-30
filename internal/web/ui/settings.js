@@ -106,7 +106,8 @@ async function transcodeStart(){
   S.tcMaxRes = $('tcMaxRes') ? $('tcMaxRes').value : '';
   try {
     const r = await postJSON('/api/transcode', { paths, quality: S.tcQuality, max_res: S.tcMaxRes });
-    toast('已开始转码 ' + (r.queued || 0) + ' 个（编码器 ' + (r.encoder || '?') + '）', 'ok');
+    // v4.6.0：硬链接未放行的不进队列，单独提示，不算失败。
+    toast('已开始转码 ' + (r.queued || 0) + ' 个（编码器 ' + (r.encoder || '?') + '）' + skippedNote(r), skippedHardlinks(r).length ? 'warn' : 'ok');
     S.tcSel = new Set();
     await loadTranscode();
   } catch(e) { toast(e.message, 'err'); }
@@ -339,8 +340,11 @@ async function importTrashPaths(paths){
       closeModal();
       const items = resultItemsFrom(r, 'moved');
       const fails = items.filter(x => !x.ok);
-      if (fails.length) showResultModal('移入隔离区结果：部分失败', items);
-      else toast('已移入隔离区 ' + (r.moved || []).length + ' 个文件', 'ok');
+      const sk = skippedHardlinks(r);
+      if (fails.length || sk.length) {
+        showResultModal(fails.length ? '移入隔离区结果：部分失败' : '移入隔离区结果：有硬链接被跳过', items, r.skipped);
+        toast('移入完成：成功 ' + (r.moved || []).length + ' 个，失败 ' + fails.length + ' 个' + skippedNote(r), fails.length ? 'err' : 'warn');
+      } else toast('已移入隔离区 ' + (r.moved || []).length + ' 个文件', 'ok');
       showReconcile(r.reconcile);
       await refreshStatus();
     });
@@ -592,6 +596,7 @@ function renderSettings(){
       <section class="set-pane" data-pane="perf"${(S.setPane || 'perf') === 'perf' ? '' : ' hidden'}><div class="set-col">
         <div class="set-title">扫描与性能<button class="helpbtn" data-act="help-link" data-sec="perf" title="看这一组怎么用" aria-label="查看扫描与性能的说明">?</button></div>
         <div class="field"><label>最小文件大小（KB）</label><input id="sMin" type="number" min="0" step="1" value="${minKB}"><span class="help">比这个小的文件直接跳过。想查重复的小图就填 0</span></div>
+        <div class="field"><label>硬链接文件</label><select id="sHardlinkPolicy"><option value="skip"${(c.hardlink_policy||'skip')!=='allow'?' selected':''}>跳过（默认）</option><option value="allow"${c.hardlink_policy==='allow'?' selected':''}>允许</option></select><span class="help">默认跳过 nlink&gt;1 的硬链接文件（去重不释放空间）；允许则在隔离/删除/移动/改名/转码/剪除时照常处理</span></div>
         <div class="field"><label>同时扫描几个文件</label><input id="sWorkers" type="number" min="1" max="32" value="${c.hash_workers||4}"><span class="help">数字越大越快，但机械硬盘开太大反而更慢，一般 4 就够</span></div>
         <div class="field"><label>每部视频抽几帧</label><select id="sVideoDensity"><option value="low"${c.video_density==='low'?' selected':''}>少（3 帧，最快）</option><option value="medium"${c.video_density!=='low'&&c.video_density!=='high'?' selected':''}>中（6 帧，推荐）</option><option value="high"${c.video_density==='high'?' selected':''}>多（10 帧，查得最狠）</option></select><span class="help">抽得越多，越容易发现「换过音轨」「中间剪过」的重复；第一次分析也更慢。改完不用重扫，新老结果能直接一起比</span></div>
         <div class="field"><label>同时分析几个视频</label><input id="sVWorkers" type="number" min="1" max="4" value="${c.video_workers||2}"><span class="help">用核显加速时建议 1–2；纯 CPU 可以调高，但别把机器占满</span></div>
@@ -828,8 +833,10 @@ function selectPaths(paths){
   let n = 0;
   (S.groups || []).forEach(g => {
     // v3.11.1：批量选中同样只收可操作文件，坏路径不进选择集
+    // v4.6.0：硬链接文件默认不选中（去重不释放空间）。
     operableFiles(g).forEach(f => {
       if (!want.has(f.path)) return;
+      if (isHardlink(f)) return;
       if (!S.sel[g.key]) S.sel[g.key] = new Set();
       S.sel[g.key].add(f.path);
       n++;
@@ -1859,7 +1866,7 @@ async function healthRenamePaths(paths){
       non_cjk: opt.non_cjk,
       only_uppercase: onlyUpper
     });
-    return { done: res.done || 0, failed: res.failed || 0, items: res.items || [], task_id: res.task_id || 0, reconcile: res.reconcile };
+    return { done: res.done || 0, failed: res.failed || 0, items: res.items || [], skipped: res.skipped || [], task_id: res.task_id || 0, reconcile: res.reconcile };
   });
   if (r.taskIds.length) { h.lastTasks = r.taskIds.slice(); h.lastTask = r.taskIds[r.taskIds.length - 1]; }
 }
@@ -1904,7 +1911,7 @@ async function healthTrashPaths(paths){
   // v3.9.8 修 F-02：清理类操作不支持 /api/health/undo，不污染 lastTask，改由隔离区页恢复
   await healthRunBatches('移入隔离区', paths, async (chunk) => {
     const res = await postJSON('/api/health/trash', { paths: chunk });
-    return { done: res.done || 0, failed: res.failed || 0, items: res.items || [], task_id: res.task_id || 0, reconcile: res.reconcile };
+    return { done: res.done || 0, failed: res.failed || 0, items: res.items || [], skipped: res.skipped || [], task_id: res.task_id || 0, reconcile: res.reconcile };
   });
 }
 
@@ -1999,6 +2006,7 @@ async function healthFixAllExec(reason){
   const html = `${previewTable(items.slice(0, 300))}
     <div class="hint">成功 ${okN} 个，失败 ${items.length - okN} 个。改名可用下方「撤销上次操作」还原。
     ${items.length > 300 ? '（仅预览前 300 条）' : ''}</div>
+    ${skippedSectionHtml(r)}
     <div class="pm-actions"><button class="btn primary" data-act="modal-cancel">关闭</button></div>`;
   setModal('按建议修正整类完成', html, null);
   await loadHealth();

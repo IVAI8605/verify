@@ -540,8 +540,9 @@ document.addEventListener('click', async (ev) => {
       if (!g) return;
       S.sel[sg.key] = S.sel[sg.key] || new Set();
       // v3.11.1：保留建议只把可操作文件放进选择集，编码异常行照常展示但不可选
+      // v4.6.0：硬链接文件默认不勾选（去重不释放空间）。
       operableFiles(g).forEach(f => {
-        if (f.path !== sg.suggestion.retain) { S.sel[sg.key].add(f.path); n++; }
+        if (f.path !== sg.suggestion.retain && !isHardlink(f)) { S.sel[sg.key].add(f.path); n++; }
       });
     });
     renderAssistant(); syncCheckboxes(); renderGroups();
@@ -794,7 +795,8 @@ document.addEventListener('click', async (ev) => {
     const g = S.groups.find(x => x.key === key);
     if (g) {
       snapshotSel('只保留第一个');
-      S.sel[key] = new Set(g.files.slice(1).map(f => f.path));
+      // v4.6.0：只保留第一个时，硬链接文件默认不勾选（去重不释放空间）。
+      S.sel[key] = new Set(g.files.slice(1).filter(f => !isHardlink(f)).map(f => f.path));
       renderGroups();
     }
   } else if (act === 'load-rest') {

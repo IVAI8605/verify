@@ -278,8 +278,9 @@ function showPreviewModal(title, items, confirmLabel, action){
   setModal(title, html, action);
 }
 
-function showResultModal(title, items){
-  setModal(title, previewTable(items), null);
+function showResultModal(title, items, skipped){
+  // v4.6.0：skipped 是跳过的硬链接（不并入失败），单独成段展示。
+  setModal(title, previewTable(items) + skippedSectionHtml(skipped), null);
 }
 
 function scrollToGroup(key){

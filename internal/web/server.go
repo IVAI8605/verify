@@ -1922,6 +1922,9 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		OpLogRetentionDays *int                   `json:"op_log_retention_days"`
 		OpLogReads         *bool                  `json:"op_log_reads"`
 		OpLogDetailLimit   *int                   `json:"op_log_detail_limit"`
+
+		// HardlinkPolicy 硬链接策略（v4.6.0）：skip（默认）/ allow。设置页保存时回填。
+		HardlinkPolicy *string `json:"hardlink_policy"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSON(w, 400, errorResponse{Error: friendlyDecodeError(err)})
@@ -2206,6 +2209,10 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.OpLogDetailLimit != nil {
 		cur.OpLogDetailLimit = *body.OpLogDetailLimit
+	}
+	// v4.6.0：硬链接策略随设置页保存；非法值由 Replace 的严格校验返回 400。
+	if body.HardlinkPolicy != nil {
+		cur.HardlinkPolicy = strings.TrimSpace(*body.HardlinkPolicy)
 	}
 	if err := s.cfg.Replace(cur); err != nil {
 		// v3.17.3（F-02）：配置值不合法属于请求参数问题，返回 400；

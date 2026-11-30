@@ -176,11 +176,14 @@ async function runGroupMark(kind){
       files.forEach(f => { const d = dirOf(f.path); (byDir[d] = byDir[d] || []).push(f); });
       Object.entries(byDir).forEach(([d, arr]) => {
         const markDir = (kind === 'mark-one') ? (d === anchorDir) : (d !== anchorDir);
-        if (markDir) arr.forEach(f => { next.add(f.path); S.folderSel.add(f.path); });
+        // v4.6.0：硬链接文件默认不进选择集，避免自动勾选后一整批被后端跳过。
+        if (markDir) arr.forEach(f => { if (isHardlink(f)) return; next.add(f.path); S.folderSel.add(f.path); });
         else arr.forEach(f => S.folderSel.delete(f.path));
       });
       changed += S.folderSel.size;
     } else {
+      // v4.6.0：自动标记不选硬链接（去重不释放空间）。
+      next = withoutHardlinks(next, files);
       S.sel[g.key] = next;
       changed += next.size;
     }
@@ -209,7 +212,8 @@ async function runLocationMark(){
     }));
     if (!keepFiles.length) { skipped++; continue; }
     const next = new Set();
-    files.forEach(f => { if (!keepFiles.some(k => k.path === f.path)) next.add(f.path); });
+    // v4.6.0：自动按路径标记同样跳过硬链接文件（去重不释放空间）。
+    files.forEach(f => { if (!keepFiles.some(k => k.path === f.path) && !isHardlink(f)) next.add(f.path); });
     S.sel[g.key] = next;
     changed += next.size;
   }
@@ -237,7 +241,8 @@ async function runTextMark(mark){
       const text = S.textField === 'path' ? f.path : f.name;
       re.lastIndex = 0;
       if (!re.test(text)) return;
-      if (mark) sel.add(f.path); else sel.delete(f.path);
+      // v4.6.0：按文本「标记」时跳过硬链接；取消标记仍允许，方便清掉历史勾选。
+      if (mark) { if (!isHardlink(f)) sel.add(f.path); } else sel.delete(f.path);
       changed++;
     });
     S.sel[g.key] = sel;
@@ -257,7 +262,9 @@ async function assistInvert(){
     const files = operableFiles(g);
     ((g && g.files) || []).forEach(f => { if (badName(f)) sel.delete(f.path); });
     files.forEach(f => {
-      if (sel.has(f.path)) sel.delete(f.path); else { sel.add(f.path); changed++; }
+      // v4.6.0：反转标记不把硬链接加入选择集（已手动勾选的仍可被反转取消）。
+      if (sel.has(f.path)) sel.delete(f.path);
+      else if (!isHardlink(f)) { sel.add(f.path); changed++; }
     });
     S.sel[g.key] = sel;
   });
@@ -881,8 +888,12 @@ async function photoTrashSel(){
       closeModal();
       const items = resultItemsFrom(r, 'moved');
       const fails = items.filter(x => !x.ok);
-      if (fails.length) showResultModal('移入隔离区结果：部分失败', items);
-      else { await reportPrefOnTrash(r.moved || []); toast('已移入隔离区 ' + (r.moved || []).length + ' 张', 'ok'); }
+      const sk = skippedHardlinks(r);
+      if (r.moved && r.moved.length) await reportPrefOnTrash(r.moved);
+      if (fails.length || sk.length) {
+        showResultModal(fails.length ? '移入隔离区结果：部分失败' : '移入隔离区结果：有硬链接被跳过', items, r.skipped);
+        toast('移入完成：成功 ' + (r.moved || []).length + ' 张，失败 ' + fails.length + ' 个' + skippedNote(r), fails.length ? 'err' : 'warn');
+      } else toast('已移入隔离区 ' + (r.moved || []).length + ' 张', 'ok');
       // v3.10.5：对账有差异时弹窗列出路径与下一步建议。
       showReconcile(r.reconcile);
       S.photoSel.clear();
@@ -953,7 +964,7 @@ async function loadFolder(){
           (byDir[d] = byDir[d] || []).push(f);
         });
         const dirs = Object.keys(byDir).sort();
-        dirs.forEach((d, i) => { if (i > 0) byDir[d].forEach(f => S.folderSel.add(f.path)); });
+        dirs.forEach((d, i) => { if (i > 0) byDir[d].forEach(f => { if (!isHardlink(f)) S.folderSel.add(f.path); }); });
       });
     }
   } catch(e) { toast(e.message, 'err'); S.folderGroups = []; }
@@ -975,8 +986,12 @@ async function mediaTrashSel(kind){
       closeModal();
       const items = resultItemsFrom(r, 'moved');
       const fails = items.filter(x => !x.ok);
-      if (fails.length) showResultModal('移入隔离区结果：部分失败', items);
-      else { await reportPrefOnTrash(r.moved || []); toast('已移入隔离区 ' + (r.moved || []).length + ' 项', 'ok'); }
+      const sk = skippedHardlinks(r);
+      if (r.moved && r.moved.length) await reportPrefOnTrash(r.moved);
+      if (fails.length || sk.length) {
+        showResultModal(fails.length ? '移入隔离区结果：部分失败' : '移入隔离区结果：有硬链接被跳过', items, r.skipped);
+        toast('移入完成：成功 ' + (r.moved || []).length + ' 项，失败 ' + fails.length + ' 个' + skippedNote(r), fails.length ? 'err' : 'warn');
+      } else toast('已移入隔离区 ' + (r.moved || []).length + ' 项', 'ok');
       showReconcile(r.reconcile);
       selSet.clear();
       await refreshStatus();
@@ -1127,7 +1142,7 @@ async function bigTrashSel(){
           if (r.reconcile) reconcile = mergeReconcile(reconcile, r.reconcile);
           // 批量接口 HTTP 200 也可能部分失败，按 items 统计成功与失败。
           const items = resultItemsFrom(r, 'moved');
-          return { done: (r.moved || []).length, failed: items.filter(x => !x.ok).length, items };
+          return { done: (r.moved || []).length, failed: items.filter(x => !x.ok).length, items, skipped: r.skipped || [] };
         },
         onProgress: () => renderBig(),
         onDone: async (op) => {
@@ -1187,8 +1202,9 @@ async function moveConfirm(){
   const crossHint = r.cross_vol ? '其中 ' + r.cross_vol + ' 个跨卷移动（已复制并校验后删除源文件）。' : '';
   const html = `${previewTable(items)}
     <div class="hint">成功 ${okCount(items)} 个，失败 ${items.length - okCount(items)} 个。${crossHint}移动可用审计撤销（恢复到原目录）。</div>
+    ${skippedSectionHtml(r)}
     <div class="pm-actions">${undoBtn}<button class="btn primary" data-act="modal-cancel">关闭</button></div>`;
-  setModal('移动结果', html, null);
+  setModal('移动结果' + (skippedHardlinks(r).length && !items.length ? '：有硬链接被跳过' : ''), html, null);
   // v4.2.1：健康页来源不清文件页的勾选状态；完成后刷新健康列表。
   if (typeof S.tab === 'string' && S.tab === 'health') {
     await loadHealth();
@@ -1242,6 +1258,7 @@ async function moveDirConfirm(){
   S.modalBusy = false;
   if (r && r.error) {
     const html = `<div class="hint">${esc(r.error)}</div>
+      ${skippedSectionHtml(r)}
       <div class="pm-actions">${r.task_id ? `<button class="btn ghost" data-act="move-dir-undo-now">撤销本次移动</button>` : ''}
       <button class="btn primary" data-act="modal-cancel">关闭</button></div>`;
     setModal('移动未完成', html, null);
@@ -1251,6 +1268,7 @@ async function moveDirConfirm(){
   S.moveDirTask = r.task_id || 0;
   const html = `<div class="hint" style="margin-bottom:10px">${esc(j.src)}<br>→ ${esc(j.dst)}</div>
     <div class="hint">索引同步 ${Number(r.files) || 0} 行，健康结论 ${Number(r.health) || 0} 条。${Number(r.missing) ? Number(r.missing) + ' 个文件原本不在索引（如零字节），随目录移动无需改写。' : ''}</div>
+    ${skippedSectionHtml(r)}
     <div class="pm-actions">${S.moveDirTask ? `<button class="btn ghost" data-act="move-dir-undo-now">撤销本次移动</button>` : ''}
     <button class="btn primary" data-act="modal-cancel">关闭</button></div>`;
   setModal('目录已移动', html, null);
@@ -1325,6 +1343,7 @@ async function groupRenameConfirm(){
   const undoBtn = S.groupRenameUndoTask ? `<button class="btn ghost" data-act="group-rename-undo">撤销本次改名</button>` : '';
   const html = `${previewTable(items)}
     <div class="hint">成功 ${okCount(items)} 个，失败 ${items.length - okCount(items)} 个。</div>
+    ${skippedSectionHtml(r)}
     ${reconcileHTML(r.reconcile)}
     <div class="pm-actions">${undoBtn}<button class="btn primary" data-act="modal-cancel">关闭</button></div>`;
   setModal('统一命名结果', html, null);
@@ -1427,6 +1446,7 @@ async function trimRun(jobs){
   (r.failed || []).forEach(p => { items.push({ path: p, ok: false, reason: r.errors[p] || '失败' }); });
   const html = `${previewTable(items)}
     <div class="hint">成功 ${okCount(items)} 个，失败 ${items.length - okCount(items)} 个。剪除记录见 /api/trim/log；裁剪后的文件会自动重算指纹并重新参与查重。</div>
+    ${skippedSectionHtml(r)}
     <div class="pm-actions"><button class="btn primary" data-act="modal-cancel">关闭</button></div>`;
   setModal('剪除结果', html, null);
   await refreshStatus();
@@ -1701,9 +1721,10 @@ async function doTrash(paths, groupKey){
       closeModal();
       const items = resultItemsFrom(r, 'moved');
       const fails = items.filter(x => !x.ok);
-      if (fails.length) {
-        showResultModal('移入隔离区结果：部分失败', items);
-        toast('移入完成：成功 ' + (r.moved || []).length + ' 个，失败 ' + fails.length + ' 个', 'err');
+      const sk = skippedHardlinks(r);
+      if (fails.length || sk.length) {
+        showResultModal(fails.length ? '移入隔离区结果：部分失败' : '移入隔离区结果：有硬链接被跳过', items, r.skipped);
+        toast('移入完成：成功 ' + (r.moved || []).length + ' 个，失败 ' + fails.length + ' 个' + skippedNote(r), fails.length ? 'err' : 'warn');
       } else toast('已移入隔离区 ' + (r.moved || []).length + ' 个文件', 'ok');
       // v3.10.5：对账有差异时，直接把不一致的路径和下一步建议摆在完成页上。
       showReconcile(r.reconcile);
@@ -1872,6 +1893,8 @@ async function saveSettings(){
   }
   const body = {
     min_size: Math.round(Number($('sMin').value || 0) * 1024),
+    // v4.6.0：硬链接策略（skip 默认 / allow），与状态接口的 config.hardlink_policy 对应。
+    hardlink_policy: ($('sHardlinkPolicy') ? $('sHardlinkPolicy').value : 'skip'),
     hash_workers: Number($('sWorkers').value || 4),
     video_workers: Number($('sVWorkers').value || 2),
     intro_enabled: $('sIntro').checked,
@@ -1987,9 +2010,10 @@ async function deleteIDs(ids){
       closeModal();
       const items = resultItemsFrom(r, 'moved');
       const fails = items.filter(x => !x.ok);
-      if (fails.length) {
-        showResultModal('永久删除结果：部分失败', items);
-        toast('永久删除完成：成功 ' + (r.moved || []).length + ' 个，失败 ' + fails.length + ' 个', 'err');
+      const sk = skippedHardlinks(r);
+      if (fails.length || sk.length) {
+        showResultModal(fails.length ? '永久删除结果：部分失败' : '永久删除结果：有硬链接被跳过', items, r.skipped);
+        toast('永久删除完成：成功 ' + (r.moved || []).length + ' 个，失败 ' + fails.length + ' 个' + skippedNote(r), fails.length ? 'err' : 'warn');
       } else toast('已永久删除 ' + (r.moved || []).length + ' 个文件', 'ok');
       // v3.10.5：永久删除后必须核对「预期消失的文件是否真的没了」。
       showReconcile(r.reconcile);

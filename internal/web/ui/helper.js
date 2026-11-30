@@ -101,6 +101,22 @@ function operableFiles(g){
   return ((g && g.files) || []).filter(f => !badName(f));
 }
 
+// v4.6.0：硬链接文件（nlink>1）。默认不进批量/自动选择集——隔离/删除/移动/改名
+// 它们都不释放空间，后端也会按 hardlink_policy（默认 skip）跳过。用户手动勾选仍允许，
+// 由后端按 allow_hardlink 兜底，这里只负责「默认不选」。
+function isHardlink(f){
+  return !!(f && (Number(f.nlink) || 1) > 1);
+}
+
+// withoutHardlinks 从路径集合里剔除本组内的硬链接路径（批量标记用）。
+function withoutHardlinks(set, files){
+  const hl = new Set(((files) || []).filter(isHardlink).map(f => f.path));
+  if (!hl.size || !set) return set;
+  const out = new Set();
+  set.forEach(p => { if (!hl.has(p)) out.add(p); });
+  return out;
+}
+
 function cloneSel(){
   const out = {};
   Object.keys(S.sel).forEach(k => { out[k] = new Set(S.sel[k]); });
@@ -262,6 +278,32 @@ function toast(msg, type, duration){
   setTimeout(() => { t.style.opacity = '0'; t.style.transition = 'opacity .3s'; setTimeout(() => t.remove(), 320); }, duration || 3200);
 }
 
+// ---- v4.6.0：批量写操作的「跳过的硬链接」展示 ----
+// 写接口在 hardlink_policy=skip 时把 nlink>1 的文件放进响应 skipped（可能缺省）。
+// 约定：skipped 单独成段，绝不并入「失败」统计。
+function skippedHardlinks(res){
+  if (Array.isArray(res)) return res;
+  return (res && Array.isArray(res.skipped)) ? res.skipped : [];
+}
+
+// skippedNote 拼在 toast 末尾：有跳过项时返回「；跳过硬链接 N 个」，否则空串。
+function skippedNote(res){
+  const n = skippedHardlinks(res).length;
+  return n ? `；跳过硬链接 ${n} 个（不释放空间，可在设置里改成允许）` : '';
+}
+
+// skippedSectionHtml 结果弹窗里单列的「跳过的硬链接」区块；无跳过项时返回空串。
+function skippedSectionHtml(res){
+  const list = skippedHardlinks(res).filter(Boolean);
+  if (!list.length) return '';
+  const shown = list.slice(0, 100);
+  return `<div class="warnbox" style="margin-top:10px">
+    <div><b>跳过的硬链接 ${list.length} 个</b>（这些文件有多个硬链接，删除/移动/改名都不释放空间，已按「硬链接文件：跳过」策略跳过；要照常处理可到 设置 → 扫描与性能 → 硬链接文件 改成「允许」）</div>
+    <div class="preview-list" style="max-height:180px;overflow:auto;margin-top:6px"><table><tbody>${shown.map(p => `<tr><td class="fpath" title="${esc(p)}">${esc(p)}</td></tr>`).join('')}</tbody></table></div>
+    ${list.length > shown.length ? `<div class="hint">仅列出前 ${shown.length} 条，其余 ${list.length - shown.length} 条见操作记录</div>` : ''}
+  </div>`;
+}
+
 // ---- v3.10.5：写操作守卫（置灰）+ 操作后对账展示 ----
 
 // 扫描 / 健康检测进行中不能执行的写操作。后端对这些接口会回 409，
@@ -420,7 +462,7 @@ async function runBatchedOp(cfg){
   const size = cfg.batchSize || 500;
   const op = Object.assign({
     total: (cfg.items || []).length, processed: 0, done: 0, failed: 0,
-    items: [], running: true, cancelled: false, startedAt: Date.now(),
+    items: [], skipped: [], running: true, cancelled: false, startedAt: Date.now(),
     paused: false, cancelRequested: false, resumeWait: null
   }, cfg.op || {});
   op.id = cfg.id || '';
@@ -447,6 +489,8 @@ async function runBatchedOp(cfg){
       else op.processed += r.processed || 0;
       op.done += r.done || 0;
       op.failed += r.failed || 0;
+      // v4.6.0：跳过项单独累计，不并入 failed（skip 不是失败）。
+      if (r.skipped && r.skipped.length) op.skipped.push(...r.skipped);
       if (r.items && r.items.length) op.items.push(...r.items);
       progress();
       if (r.stop) break;
@@ -538,6 +582,8 @@ function refreshOpCardFor(id){
 // 失败项只显示数量，逐条路径与原因导出 CSV 核对，避免几百条把弹窗撑成一张长表。
 function showBatchedOpDone(op, extraHtml, exportName){
   const failed = (op.items || []).filter(it => it.error || it.ok === false);
+  // v4.6.0：跳过的硬链接单独成段，不计入失败。
+  const skipped = skippedHardlinks(op.skipped);
   // v4.1.2：取消时 processed 只算已跑的批次，total-done-failed 是「未处理」条目。
   // 旧实现明明中止了却还输出「全部成功，没有失败项」，用户以为做完了不会补跑。
   const unprocessed = Math.max(0, (op.total || 0) - (op.done || 0) - (op.failed || 0));
@@ -547,17 +593,18 @@ function showBatchedOpDone(op, extraHtml, exportName){
           <button class="btn ghost" data-act="op-export-failures" data-op="${esc(op.id || '')}" data-name="${esc(exportName || '失败明细')}">导出失败明细（CSV）</button>
         </div>` : ''}
        ${op.cancelled && unprocessed > 0 ? `<div class="hint" style="margin:6px 0">另有 <b>${unprocessed}</b> 个未处理（ cancelled 时剩余批次未执行），这些文件保持原状，需要时请重新操作。</div>` : ''}`
-    : '<div class="okbox">全部成功，没有失败项。</div>';
+    : (skipped.length ? '' : '<div class="okbox">全部成功，没有失败项。</div>');
   const title = (op.label || '批量操作') + (op.cancelled ? '已中止' : '完成');
   const cancelHint = op.cancelled
     ? `<div class="hint" style="margin:6px 0">操作在中间中断${op.error ? '：' + esc(op.error) : ''}，已完成的部分保持生效；继续之前建议先重新检测，避免对旧路径重复处理。</div>`
     : '';
   setModal(title,
     `<div class="hint" style="margin-bottom:8px">
-       共 ${op.total} 个 · 成功 <b>${op.done}</b> 个 · 失败 <b>${op.failed}</b> 个${op.elapsed ? ' · 用时 ' + op.elapsed + ' 秒' : ''}
+       共 ${op.total} 个 · 成功 <b>${op.done}</b> 个 · 失败 <b>${op.failed}</b> 个${skipped.length ? ' · 跳过硬链接 <b>' + skipped.length + '</b> 个' : ''}${op.elapsed ? ' · 用时 ' + op.elapsed + ' 秒' : ''}
      </div>
      ${cancelHint}
      ${extraHtml || ''}
+     ${skippedSectionHtml(op.skipped)}
      ${failHtml}
      <div class="form-actions"><button class="btn primary" data-act="modal-cancel">完成</button></div>`, null);
 }

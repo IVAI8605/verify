@@ -554,10 +554,10 @@ function unifiedGroupCardHtml(g, gi){
           <button class="btn ghost" data-act="tc-enqueue" data-path="${esc(f.path)}" ${locked ? `disabled title="${BAD_NAME_TIP}"` : 'title="加入视频转码队列"'}>转码</button>
         </td>`
       : '';
-    return `<tr data-path="${esc(f.path)}" class="${S.rowSel.has(f.path)?'rowsel':''}${locked?' badrow':''}">
+    return `<tr data-path="${esc(f.path)}" data-nlink="${(Number(f.nlink)||1)}" class="${S.rowSel.has(f.path)?'rowsel':''}${locked?' badrow':''}">
       <td class="sel"><input type="checkbox" data-act="check" data-key="${esc(g.key)}" data-path="${esc(f.path)}" ${checked ? 'checked' : ''}${locked ? ` disabled title="${BAD_NAME_TIP}"` : ''}></td>
       ${thumbCell}
-      <td class="fname${isProtectedPath(f.path) ? ' is-protected' : ''}">${esc(f.name)}${locked ? ` <span class="badge del" title="${BAD_NAME_TIP}">编码异常</span>` : ''}${isProtectedPath(f.path) ? ' <span class="badge">保护</span>' : ''}${f.peer ? ` <span class="badge keep">另一设备也有</span>` : ''}</td>
+      <td class="fname${isProtectedPath(f.path) ? ' is-protected' : ''}">${esc(f.name)}${locked ? ` <span class="badge del" title="${BAD_NAME_TIP}">编码异常</span>` : ''}${isProtectedPath(f.path) ? ' <span class="badge">保护</span>' : ''}${f.peer ? ` <span class="badge keep">另一设备也有</span>` : ''}${(Number(f.nlink)||1) > 1 ? ` <span class="badge warn" title="硬链接文件（链接数 ${f.nlink}），去重时不释放空间">硬链接 ×${f.nlink}</span>` : ''}</td>
       <td class="fpath" title="${esc(f.path)}">${esc(f.path)}</td>
       <td class="num">${fmtB(f.size)}</td>
       <td class="meta">${mediaKind && f.duration ? fmtDur(f.duration) : (meta !== '—' ? meta : fmtT(f.mtime))}</td>
