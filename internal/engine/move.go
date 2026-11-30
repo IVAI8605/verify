@@ -126,9 +126,16 @@ func (e *Engine) MoveFiles(ctx context.Context, targetDir string, paths []string
 		}
 		return res
 	}
-	taskID, err := e.st.NewAuditTaskID(ctx)
+	taskID, err := e.st.NewAuditTaskID(wctx)
 	if err != nil {
-		applog.Warn("获取审计任务号失败：%v", err)
+		// E6：取号失败必须中止。旧实现只 Warn 后继续搬文件并写 TaskID:0 的审计行，
+		// 前端拿到 task_id=0，这批移动再也撤销不了。
+		for _, p := range paths {
+			res.Failed = append(res.Failed, p)
+			res.Errors[p] = "无法分配操作号，已取消移动：" + err.Error()
+		}
+		applog.Warn("批量移动中止：无法分配操作号（%v）", err)
+		return res
 	}
 	for _, src := range paths {
 		src = filepath.Clean(src)

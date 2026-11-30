@@ -76,7 +76,14 @@ func (e *Engine) RenameGroupTo(ctx context.Context, basePath string, targets []s
 
 	taskID, err := e.st.NewAuditTaskID(wctx)
 	if err != nil {
-		applog.Warn("获取审计任务号失败：%v", err)
+		// E6：取号失败必须中止。旧实现只 Warn 然后继续改名并写 TaskID:0 的审计行，
+		// 前端拿到 task_id=0，这批改名再也撤销不了。
+		for _, t := range targets {
+			res.Failed = append(res.Failed, t)
+			res.Errors[t] = "无法分配操作号，已取消改名：" + err.Error()
+		}
+		applog.Warn("组内统一命名中止：无法分配操作号（%v）", err)
+		return res
 	}
 	// v3.10.5：组内统一改名是批量写操作，先按本次目标路径拍快照。
 	snap := e.beginOpSnapshot(ctx, "group_rename", targets)
@@ -217,6 +224,14 @@ func (e *Engine) RenameOne(ctx context.Context, path, newName string, opts ...Op
 	})
 	unlock := e.lockWrites()
 	defer unlock()
+	// E6：取号必须在改名之前。旧实现先 rename 再 `taskID, _ :=`，取号失败时
+	// 文件已经改了名，却只能写 TaskID:0 的审计行，前端拿到 task_id=0 无法撤销。
+	wctx, cancel := detachCtx(ctx)
+	defer cancel()
+	taskID, terr := e.st.NewAuditTaskID(wctx)
+	if terr != nil {
+		return "", "", fmt.Errorf("无法分配操作号，已取消改名：%s", terr.Error())
+	}
 	if err := renameNoOverwrite(path, newPath); err != nil {
 		// v3.25.1：与撤销/规则改名同一口径。UniquePath 只保证「检查那一刻不存在」，
 		// 到 rename 之间外部进程（SMB、其他应用）仍可能抢占同名文件；
@@ -224,9 +239,6 @@ func (e *Engine) RenameOne(ctx context.Context, path, newName string, opts ...Op
 		return "", "", fmt.Errorf("%s", renameFailText(err))
 	}
 	// v3.10.10（第五轮 P1-3）：磁盘已改名，审计与索引必须写完。
-	wctx, cancel := detachCtx(ctx)
-	defer cancel()
-	taskID, _ := e.st.NewAuditTaskID(wctx)
 	if err := e.st.AddAudit(wctx, store.AuditEntry{TaskID: taskID, Operation: "rename", OriginalPath: path, NewPath: newPath}); err != nil {
 		applog.Warn("改名已完成，但操作记录写入失败：%s → %s（%v）", path, newPath, err)
 	}

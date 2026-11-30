@@ -197,7 +197,12 @@ func (e *Engine) MoveDir(ctx context.Context, srcDir, dstDir string, opts ...OpO
 	if n, herr := e.st.RewriteHealthDirPrefix(wctx, srcDir, dstDir); herr == nil {
 		res.Health = n
 	} else {
+		// E5：健康前缀改写失败必须上报。旧实现只 Warn、res.Health=0 且 res.Error 为空，
+		// 接口报「移动成功」，health_results 里却留着旧前缀的死行，健康页指向已不存在的路径。
+		// 目录与 files 索引都已经改好，所以不走「移动失败」分支：照常收尾对账与刷新，
+		// 只把 Error 填上，让调用方知道这一半没做完。
 		applog.Warn("健康结论前缀改写失败（%s → %s）：%v", srcDir, dstDir, herr)
+		res.Error = "目录已移动、索引已改写，但健康结论前缀改写失败（请重新做一次健康检测或撤销移动）：" + herr.Error()
 	}
 
 	_ = e.finishOpSnapshot(snap)
@@ -243,12 +248,17 @@ func (e *Engine) UndoMoveDir(ctx context.Context, taskID int64) (done, failed in
 			failed++
 			continue
 		}
-		// 索引改回原前缀
+		// 索引改回原前缀。E4：任一索引改写失败都算这条撤销失败——以前只 Warn 然后
+		// 无条件 done++，接口报「撤销成功」但索引仍指旧前缀，文件会从结果页消失到下次扫描。
 		if _, rerr := e.st.RewriteDirPrefix(wctx, a.NewPath, a.OriginalPath); rerr != nil {
 			applog.Warn("撤销目录移动后索引改写失败（%s → %s）：%v", a.NewPath, a.OriginalPath, rerr)
+			failed++
+			continue
 		}
 		if _, herr := e.st.RewriteHealthDirPrefix(wctx, a.NewPath, a.OriginalPath); herr != nil {
-			applog.Warn("撤销目录移动后健康结论改写失败：%v", herr)
+			applog.Warn("撤销目录移动后健康结论改写失败（%s → %s）：%v", a.NewPath, a.OriginalPath, herr)
+			failed++
+			continue
 		}
 		done++
 	}
