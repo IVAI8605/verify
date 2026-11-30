@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# 按类别门禁（Category Gates）
+#
+# 设计依据：docs/开发门禁-按类别.md。
+# 核心思想（借鉴通传的质量评估）：开放式「找 bug」是启发式抽样、长尾无穷；
+# 能收敛的是把「已发现的缺陷类别」固化成可自动判定的门禁 + 回归测试，让同类缺陷
+# 不再复现，指标只降不升。
+#
+# 本脚本只做「读代码就能判定」的类别检查，需要联网/真机/产品判断的不在此范围。
+# 任何一条 FAIL 都以非 0 退出，CI / quick-check 直接卡住。
+#
+# 用法：
+#   bash scripts/check-gates-category.sh                  # 跑全部门禁
+#   bash scripts/check-gates-category.sh --update-baseline # 更新指标基线（只降不升时一般不需要）
+set -uo pipefail
+
+cd "$(dirname "$0")/.." || exit 1
+
+BUILD=internal/web
+BASELINE=scripts/gate-baseline.env
+UPDATE=0
+[ "${1:-}" = "--update-baseline" ] && UPDATE=1
+
+fail=0
+pass=0
+ok()   { printf '  PASS  %s\n' "$1"; pass=$((pass + 1)); }
+bad()  { printf '  FAIL  %s\n' "$1"; fail=$((fail + 1)); }
+skip() { printf '  SKIP  %s\n' "$1"; }
+
+# 读基线值：KEY=数字
+baseline_of() {
+	[ -f "$BASELINE" ] || { echo ""; return; }
+	awk -F= -v k="$1" '$1==k{print $2; exit}' "$BASELINE"
+}
+write_baseline() {
+	if [ "$UPDATE" -eq 1 ]; then
+		printf '# 按类别门禁基线（只降不升）。用 bash scripts/check-gates-category.sh --update-baseline 更新。\n' >"$BASELINE"
+		printf 'GO_SWALLOW_DISCARDS=%s\n' "$1" >>"$BASELINE"
+		printf 'JS_EMPTY_CATCH=%s\n' "$2" >>"$BASELINE"
+		printf '  INFO  已更新基线：GO_SWALLOW_DISCARDS=%s JS_EMPTY_CATCH=%s\n' "$1" "$2"
+	fi
+}
+
+printf '[类别门禁 G1 契约·响应体具名 struct]\n'
+# v4.0.0 规则：writeJSON 的第三个参数（响应体）必须是具名 struct，
+# 不能直接塞 map[...] / []byte / []T 字面量——否则字段名只有字面量知道，编译器查不出来。
+# 只匹配「第三个参数以 map[ 或 [ 开头」，字段内部的 map 不算。
+g1=$(grep -rnE "writeJSON\([^,]+,[^,]+,[[:space:]]*(map\[|\[\])" "$BUILD" --include='*.go' 2>/dev/null | grep -v '_test.go' || true)
+if [ -z "$g1" ]; then
+	ok "writeJSON 响应体全部为具名 struct"
+else
+	bad "有 writeJSON 直接用 map/切片字面量当响应体（应改为 contracts*.go 里的具名 struct）："
+	printf '%s\n' "$g1" | head -10
+fi
+
+printf '[类别门禁 G2 契约·解码错误文案统一]\n'
+# 请求体解码错误必须走 friendlyDecodeError(err)（字段级「字段 'x' 类型不对，期望 布尔值」）。
+# 禁止沿用笼统的「请求体解析失败」字面量——它会让 AGENTS.md 接口契约表的精确文案变成空话。
+# 历史：v4.6.0 终审发现 /api/health/rename 与 /api/health/trash 仍用笼统文案，与文档不符。
+g2=$(grep -rn '请求体解析失败' internal --include='*.go' 2>/dev/null | grep -v '_test.go' || true)
+if [ -z "$g2" ]; then
+	ok "所有请求体解码错误统一用 friendlyDecodeError"
+else
+	bad "仍有解码错误用笼统文案（改用 friendlyDecodeError(err)）："
+	printf '%s\n' "$g2" | head -10
+fi
+
+printf '[类别门禁 G3 吞错·Go 丢弃返回值指标（只降不升）]\n'
+# `_ = expr` 会静默丢弃错误/返回值。历史上「吞错」「错误当成功」是最反复的一类。
+# 不逐条判定（许多 `_ =` 是刻意的，如 `_ = st.Close()`），改为数字基线：只降不升。
+# 需要新增一个合理 `_ =` 时，跑 --update-baseline 更新并在提交说明里写原因。
+go_swallow=$(grep -rn '_ = ' internal --include='*.go' 2>/dev/null | grep -v '_test.go' | wc -l | tr -d ' ')
+go_base=$(baseline_of GO_SWALLOW_DISCARDS)
+if [ -z "$go_base" ]; then
+	skip "未找到 G3 基线（先跑 --update-baseline）；当前 GO_SWALLOW_DISCARDS=$go_swallow"
+elif [ "$go_swallow" -le "$go_base" ]; then
+	ok "Go 丢弃返回值 $go_swallow ≤ 基线 $go_base"
+else
+	bad "Go 丢弃返回值由 $go_base 升到 $go_swallow（只降不升；确属必要的请 --update-baseline 并说明）"
+fi
+
+printf '[类别门禁 G4 吞错·JS 空 catch 指标（只降不升）]\n'
+# 空 catch / .catch(()=>{}) 等于把前端错误吞掉；历史同类缺陷会造成「界面无反应/假成功」。
+js_catch=$(grep -rE "catch[[:space:]]*\([^)]*\)[[:space:]]*\{[[:space:]]*\}|\.catch\([[:space:]]*\([[:space:]]*\)[[:space:]]*=>[[:space:]]*\{[[:space:]]*\}[[:space:]]*\)" "$BUILD"/ui/*.js 2>/dev/null | wc -l | tr -d ' ')
+js_base=$(baseline_of JS_EMPTY_CATCH)
+if [ -z "$js_base" ]; then
+	skip "未找到 G4 基线（先跑 --update-baseline）；当前 JS_EMPTY_CATCH=$js_catch"
+elif [ "$js_catch" -le "$js_base" ]; then
+	ok "JS 空 catch $js_catch ≤ 基线 $js_base"
+else
+	bad "JS 空 catch 由 $js_base 升到 $js_catch（只降不升；确属必要的请 --update-baseline 并说明）"
+fi
+
+write_baseline "$go_swallow" "$js_catch"
+
+printf '[类别门禁 G5 配置·状态视图覆盖全部字段]\n'
+# 新增 Config 字段却忘了在 /api/status 的 config view 里下发 → 设置页回显为空、保存回环断。
+# 历史：v4.6.0 的 HardlinkPolicy 漏进 config view 直接让既有测试变红。
+if ! command -v go >/dev/null 2>&1; then
+	skip "未找到 go，配置字段覆盖未检查"
+elif out=$(GOCACHE="${GOCACHE:-/tmp/gocache-verify}" TMPDIR="${TMPDIR:-/tmp}" GOOS=linux go test ./internal/web -run '^TestStatusConfigViewCoversConfig$' -count=1 2>&1); then
+	ok "Config 每个字段都在 /api/status config view 中（TestStatusConfigViewCoversConfig）"
+else
+	bad "配置字段未全部暴露到 /api/status config view："
+	printf '%s\n' "$out" | tail -10
+fi
+
+printf '[类别门禁 G6 并发·数据竞争]\n'
+# 长任务/并发读写竞态交给 CI 的 go test -race 覆盖（本机未装 race 依赖时不重复跑，避免拖慢 quick-check）。
+skip "数据竞争由 CI 的 go test -race 覆盖（本地 quick-check 不重复跑）"
+
+printf '[类别门禁 G7 版本·五处一致]\n'
+v_server=$(sed -n 's/^const Version = "\([0-9][0-9.]*\)".*/\1/p' internal/web/server.go | head -1)
+v_manifest=$(sed -n 's/^version=//p' packaging/fpk/manifest | head -1)
+v_index=$(sed -n 's/.*id="ver">v\([0-9][0-9.]*\)<.*/\1/p' internal/web/ui/index.html | head -1)
+v_readme=$(sed -n 's/.*当前版本 \*\*v\([0-9][0-9.]*\)\*\*.*/\1/p' README.md | head -1)
+v_changelog=$(awk '/^## v[0-9]/{gsub(/^## v/,"");gsub(/（.*/,"");gsub(/[[:space:]]/,"");print;exit}' CHANGELOG.md)
+vs="$v_server $v_manifest $v_index $v_readme $v_changelog"
+uniq=$(printf '%s\n' $vs | sort -u | wc -l | tr -d ' ')
+if [ -z "$v_server" ] || [ "$uniq" != "1" ]; then
+	bad "版本号五处不一致：server=$v_server manifest=$v_manifest index=$v_index readme=$v_readme changelog=$v_changelog"
+else
+	ok "版本号五处一致：v$v_server"
+fi
+
+printf '\n按类别门禁：%d 项通过，%d 项失败\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]

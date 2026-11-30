@@ -189,5 +189,24 @@ else
 	bad 'packaging 下发现 FFmpeg/ffprobe 二进制，与复用系统 FFmpeg 的约定不符'
 fi
 
+section "按类别门禁的接线"
+# 防止「按类别门禁」被删或从 quick-check 摘掉——它本身就是防缺陷回潮的护栏，
+# 自己也得有人看着（门禁的门禁）。
+if [ -f scripts/check-gates-category.sh ]; then
+	ok "存在按类别门禁脚本 scripts/check-gates-category.sh"
+else
+	bad "缺少 scripts/check-gates-category.sh（按类别门禁脚本）"
+fi
+if [ -f scripts/gate-baseline.env ]; then
+	ok "存在门禁指标基线 scripts/gate-baseline.env"
+else
+	bad "缺少 scripts/gate-baseline.env（吞错指标基线）"
+fi
+if grep -q 'check-gates-category.sh' scripts/quick-check.sh; then
+	ok "quick-check 已接入按类别门禁"
+else
+	bad "quick-check 未接入 scripts/check-gates-category.sh"
+fi
+
 printf '\n结果：%d 项通过，%d 项失败\n' "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1

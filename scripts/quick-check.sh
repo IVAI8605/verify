@@ -129,6 +129,18 @@ else
 	fi
 fi
 
+echo "[按类别门禁]"
+# 把已发现的缺陷类别固化成自动检查（契约具名 struct、解码错误统一、吞错指标只降不升、
+# 配置字段状态视图覆盖、版本五处一致）。设计见 docs/开发门禁-按类别.md。
+if ! [ -f scripts/check-gates-category.sh ]; then
+	echo "  SKIP  未找到 scripts/check-gates-category.sh"
+elif g_out=$(bash scripts/check-gates-category.sh 2>&1); then
+	ok "$(printf '%s\n' "$g_out" | tail -1)"
+else
+	bad "按类别门禁失败"
+	printf '%s\n' "$g_out" | grep -E 'FAIL|类别门禁：' | head -20
+fi
+
 echo "[单元测试]"
 pkgs=()
 if [ "${1:-}" = "--all" ]; then

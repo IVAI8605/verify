@@ -42,6 +42,11 @@ jobs:
       - name: Public safety
         run: bash scripts/check-public-safety.sh --tree
 
+      # 按类别门禁：把已发现的缺陷类别固化成自动检查（契约/吞错指标/配置覆盖/版本一致），
+      # 让同类缺陷不再回潮。设计见 docs/开发门禁-按类别.md。
+      - name: Category gates
+        run: bash scripts/check-gates-category.sh
+
       - name: Vet
         run: go vet ./...
 
