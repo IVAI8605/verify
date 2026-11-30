@@ -238,12 +238,15 @@ func toEmptyDirResultResp(src *engine.EmptyDirResult) emptyDirResultResp {
 }
 
 // cleanupRunResultResp 是 /api/cleanup/run 的响应（对应 engine.CleanupRunResult）。
+// E3：failed 与 skipped 分开统计，failed 是无条件键（不加 omitempty），
+// 前端可以直接按数字比较，不会因为 0 值缺键而拿到 undefined。
 type cleanupRunResultResp struct {
 	PlanID  int64    `json:"plan_id"`
 	Groups  int      `json:"groups"`
 	Trashed int      `json:"trashed"`
 	Freed   int64    `json:"freed"`
 	Skipped int      `json:"skipped"`
+	Failed  int      `json:"failed"`
 	Errors  []string `json:"errors,omitempty"`
 }
 
@@ -255,6 +258,7 @@ func toCleanupRunResultResp(src *engine.CleanupRunResult) cleanupRunResultResp {
 	}
 	out.PlanID, out.Groups, out.Trashed = src.PlanID, src.Groups, src.Trashed
 	out.Freed, out.Skipped = src.Freed, src.Skipped
+	out.Failed = src.Failed
 	out.Errors = append(out.Errors, src.Errors...)
 	return out
 }

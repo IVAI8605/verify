@@ -29,12 +29,15 @@ import (
 
 // CleanupRunResult 是一次计划执行的结果摘要。
 type CleanupRunResult struct {
-	PlanID  int64    `json:"plan_id"`
-	Groups  int      `json:"groups"`
-	Trashed int      `json:"trashed"`
-	Freed   int64    `json:"freed"` // 移入隔离区的文件总大小，不是真正释放
-	Skipped int      `json:"skipped"`
-	Errors  []string `json:"errors,omitempty"`
+	PlanID  int64 `json:"plan_id"`
+	Groups  int   `json:"groups"`
+	Trashed int   `json:"trashed"`
+	Freed   int64 `json:"freed"` // 移入隔离区的文件总大小，不是真正释放
+	Skipped int   `json:"skipped"`
+	// Failed 是真正移入隔离区失败的文件数（E3：与 Skipped 分开统计，
+	// 以前把 tr.Failed 并进 Skipped，定时执行失败会被当成「跳过」甚至「成功」）。
+	Failed int      `json:"failed"`
+	Errors []string `json:"errors,omitempty"`
 }
 
 // ValidateCleanupSchedule 供设置页保存前校验时间表达式（web 层不重复实现解析）。
@@ -214,11 +217,24 @@ func (e *Engine) RunCleanupPlan(ctx context.Context, id int64) (*CleanupRunResul
 	res, runErr := e.executeCleanupPlan(ctx, p)
 	now := time.Now().Unix()
 	result := fmt.Sprintf("移入隔离区 %d 个文件，可回收 %s", res.Trashed, cleanupSize(res.Freed))
+	// E3：executeCleanupPlan 恒返回 nil，但单组失败会体现在 res.Failed/res.Errors 里。
+	// 旧实现只看 runErr，于是「全部失败」也被写成「移入隔离区 0 个文件」的成功记录，
+	// 定时任务在计划页显示成功、实际一个文件都没清。
+	if res.Failed > 0 {
+		result += fmt.Sprintf("，失败 %d 个", res.Failed)
+	}
 	errText := ""
 	if runErr != nil {
 		result = "执行失败"
 		errText = runErr.Error()
 		applog.Warn("清理计划「%s」失败：%s", p.Name, runErr.Error())
+	} else if res.Failed > 0 {
+		// 部分失败也算未完成：写入 errText，让计划页能看到失败原因而不是「成功」。
+		errText = fmt.Sprintf("%d 个文件移入隔离区失败", res.Failed)
+		if len(res.Errors) > 0 {
+			errText += "：" + strings.Join(res.Errors, "；")
+		}
+		applog.Warn("清理计划「%s」部分失败：%s", p.Name, errText)
 	}
 	if err := e.st.UpdateCleanupPlanResult(ctx, id, now, result, errText); err != nil {
 		applog.Warn("写入清理计划结果失败：%s", err.Error())
@@ -298,6 +314,9 @@ func (e *Engine) executeCleanupPlan(ctx context.Context, p *store.CleanupPlan) (
 		// v4.6.0：清理计划继承配置里的硬链接策略（allow 时放行，否则默认跳过）。
 		tr, terr := e.trashFilesLocked(ctx, paths, []TrashGroup{{Key: g.Key, Members: members}}, e.opOptions(nil).AllowHardlink)
 		if terr != nil {
+			// E3：整组失败必须落日志，而不是只往 Errors 里塞一条就完事（否则定时执行
+			// 失败在 verify.log 里完全看不到）。
+			applog.Warn("清理计划「%s」移入隔离区失败（组 %s）：%v", p.Name, g.Key, terr)
 			res.Errors = append(res.Errors, terr.Error())
 			continue
 		}
@@ -307,16 +326,25 @@ func (e *Engine) executeCleanupPlan(ctx context.Context, p *store.CleanupPlan) (
 			success[moved] = true
 			planned[moved] = true
 		}
+		groupTrashed := 0
 		for _, f := range g.Files {
 			if success[f.Path] {
 				res.Trashed++
 				res.Freed += f.Size
+				groupTrashed++
 			}
 		}
-		res.Skipped += len(tr.Failed)
-		// v4.6.0：硬链接被跳过的条目也计入可见的 Skipped 统计。
+		// E3：失败计入 Failed（不再并进 Skipped）；跳过只算 tr.Skipped（硬链接等策略跳过）。
+		res.Failed += len(tr.Failed)
 		res.Skipped += len(tr.Skipped)
-		res.Groups++
+		if len(tr.Errors) > 0 {
+			applog.Warn("清理计划「%s」组 %s 有 %d 个文件移入隔离区失败：%s",
+				p.Name, g.Key, len(tr.Failed), strings.Join(tr.Errors, "；"))
+		}
+		// E3：只有本组真的移走至少一个文件才计入 Groups，全失败组不算「处理过的分组」。
+		if groupTrashed > 0 {
+			res.Groups++
+		}
 		res.Errors = append(res.Errors, tr.Errors...)
 	}
 	return res, nil

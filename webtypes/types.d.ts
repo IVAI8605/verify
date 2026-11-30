@@ -138,13 +138,14 @@ interface CleanupPlansResp {
   plans: any;
 }
 
-/** 后端 cleanupRunResultResp（6 个字段）。 */
+/** 后端 cleanupRunResultResp（7 个字段）。 */
 interface CleanupRunResultResp {
   plan_id: number;
   groups: number;
   trashed: number;
   freed: number;
   skipped: number;
+  failed: number;
   errors?: string[];
 }
 

@@ -65,3 +65,31 @@ func TestRelinkResultRespNilItems(t *testing.T) {
 		t.Errorf("reason 为空时应省略，实际: %v", item)
 	}
 }
+
+// TestCleanupRunResultRespJSONShape 锁死清理计划执行响应的键集合（E3）。
+//
+// E3 之前没有 failed 键：真失败被并进 skipped，前端只看 skipped/trashed 就会把
+// 「全部移入隔离区失败」显示成「成功移入 0 个」。现在 failed 必须是无条件键——
+// 即使值是 0 也要出现在 JSON 里（不能加 omitempty），否则前端 number 判断会踩空。
+func TestCleanupRunResultRespJSONShape(t *testing.T) {
+	got := jsonOf(t, toCleanupRunResultResp(&engine.CleanupRunResult{
+		PlanID: 7, Groups: 1, Trashed: 2, Freed: 4096, Skipped: 1, Failed: 3,
+		Errors: []string{"boom"},
+	}))
+	for _, key := range []string{"plan_id", "groups", "trashed", "freed", "skipped", "failed", "errors"} {
+		if _, ok := got[key]; !ok {
+			t.Errorf("响应缺少键 %q，实际: %v", key, got)
+		}
+	}
+	if got["failed"].(float64) != 3 {
+		t.Errorf("failed 应为 3，实际 %v", got["failed"])
+	}
+	// 零值也必须写出 failed 键（无条件键）。
+	zero := jsonOf(t, toCleanupRunResultResp(&engine.CleanupRunResult{PlanID: 1}))
+	if _, ok := zero["failed"]; !ok {
+		t.Errorf("failed 必须是无条件键（0 值也要出现），实际: %v", zero)
+	}
+	if zero["failed"].(float64) != 0 {
+		t.Errorf("零值 failed 应为 0，实际 %v", zero["failed"])
+	}
+}
