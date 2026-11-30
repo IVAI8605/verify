@@ -11,7 +11,16 @@
 # 此时真正起作用的检查是 [前端语法] 的 node --check 与 [文档断言]。
 set -uo pipefail
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
+
+# 保证 Go 构建缓存/TMPDIR 落在本机大盘（AI/_tool），绝不落到 32G 系统盘 /tmp。
+# DSH 会话已由 BASH_ENV 加载 env.sh；此处兜底「裸 shell / 直接调用」的情况。CI 由 setup-go 设 GOCACHE，不受影响。
+if [ -z "${GOCACHE:-}" ]; then
+	for _e in "${AI_TOOL:+$AI_TOOL/env.sh}" "$(pwd)/../_tool/env.sh" "$(pwd)/../../_tool/env.sh"; do
+		if [ -n "$_e" ] && [ -f "$_e" ]; then . "$_e"; break; fi
+	done
+	unset _e
+fi
 
 pass=0
 fail=0
@@ -119,7 +128,7 @@ elif [ ! -f tools/gen_types.py ]; then
 	echo "  SKIP  未找到 tools/gen_types.py"
 else
 	# 临时日志放系统盘外（2026-11-20：/tmp 所在系统盘仅 32G）
-	GENTYPES_LOG="${TMPDIR:-/tmp}/verify-gen-types.log"
+	GENTYPES_LOG="${TMPDIR:-$(pwd)/cache}/verify-gen-types.log"
 	if python3 tools/gen_types.py --check >"$GENTYPES_LOG" 2>&1; then
 		ok "webtypes/types.d.ts 与后端响应契约一致"
 	else

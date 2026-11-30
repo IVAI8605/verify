@@ -16,6 +16,15 @@ set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 1
 
+# 保证 Go 构建缓存/TMPDIR 落在本机大盘（AI/_tool），绝不落到 32G 系统盘 /tmp。
+# DSH 会话已由 BASH_ENV 加载 env.sh；此处兜底「裸 shell / 直接调用」的情况。CI 由 setup-go 设 GOCACHE，不受影响。
+if [ -z "${GOCACHE:-}" ]; then
+	for _e in "${AI_TOOL:+$AI_TOOL/env.sh}" "$(pwd)/../_tool/env.sh" "$(pwd)/../../_tool/env.sh"; do
+		if [ -n "$_e" ] && [ -f "$_e" ]; then . "$_e"; break; fi
+	done
+	unset _e
+fi
+
 BUILD="${BUILD:-internal/web}"
 BASELINE=scripts/gate-baseline.env
 UPDATE=0
@@ -105,7 +114,7 @@ printf '[类别门禁 G5 配置·状态视图覆盖全部字段]\n'
 # 历史：v4.6.0 的 HardlinkPolicy 漏进 config view 直接让既有测试变红。
 if ! command -v go >/dev/null 2>&1; then
 	skip "未找到 go，配置字段覆盖未检查"
-elif out=$(GOCACHE="${GOCACHE:-/tmp/gocache-verify}" TMPDIR="${TMPDIR:-/tmp}" GOOS=linux go test ./internal/web -run '^TestStatusConfigViewCoversConfig$' -count=1 2>&1); then
+elif out=$(GOOS=linux go test ./internal/web -run '^TestStatusConfigViewCoversConfig$' -count=1 2>&1); then
 	ok "Config 每个字段都在 /api/status config view 中（TestStatusConfigViewCoversConfig）"
 else
 	bad "配置字段未全部暴露到 /api/status config view："
