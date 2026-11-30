@@ -114,24 +114,50 @@ func (s *Store) RewriteDirPrefix(ctx context.Context, oldDir, newDir string) (*D
 //
 // substr/length 都按字符数计数：目录名含中文时 Go 的 len() 是字节数，
 // 直接把数字算好传进去会算错起点，所以把前缀交给 SQLite 自己量。
-// 新前缀补上结尾分隔符：substr 从「前缀 + 1」起取，剥掉的正是旧分隔符。
+//
+// 必须拆成两条 UPDATE：
+//  1. path 恰好等于 oldDir 的那一行（kind='empty_dir' 的空目录结论就是这种），
+//     旧实现统一按「剥掉 oldPrefix 再拼 newPrefix」处理，substr 取到空串，
+//     路径被改写成 newDir+"/"——带尾斜杠的目录路径，界面上点不开也匹配不上；
+//  2. oldDir 下的其余行按 newPrefix || substr(path, length(oldPrefix)+1) 改写。
+//
+// 两条 UPDATE 与前面的 DELETE 必须在同一事务里：中途失败只删不搬，
+// 健康页会丢掉这批结论却又留着旧路径的空档。
 func (s *Store) RewriteHealthDirPrefix(ctx context.Context, oldDir, newDir string) (int64, error) {
 	sep := string(filepath.Separator)
 	oldPrefix := oldDir + sep
 	newPrefix := newDir + sep
-	if _, err := s.db.ExecContext(ctx,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM health_results WHERE path = ? OR substr(path, 1, length(?)) = ?`,
 		newDir, newPrefix, newPrefix); err != nil {
 		return 0, err
 	}
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE health_results SET path = ? || substr(path, length(?) + 1)
-		 WHERE path = ? OR substr(path, 1, length(?)) = ?`,
-		newPrefix, oldPrefix, oldDir, oldPrefix, oldPrefix)
+	// 目录自身：直接设成 newDir，不带尾斜杠。
+	res, err := tx.ExecContext(ctx, `UPDATE health_results SET path = ? WHERE path = ?`, newDir, oldDir)
 	if err != nil {
 		return 0, err
 	}
-	return res.RowsAffected()
+	n, _ := res.RowsAffected()
+	// 子项：剥掉旧前缀再拼新前缀。
+	res, err = tx.ExecContext(ctx,
+		`UPDATE health_results SET path = ? || substr(path, length(?) + 1)
+		 WHERE substr(path, 1, length(?)) = ?`,
+		newPrefix, oldPrefix, oldPrefix, oldPrefix)
+	if err != nil {
+		return 0, err
+	}
+	if sub, err := res.RowsAffected(); err == nil {
+		n += sub
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return n, nil
 }
 
 // DropHealthUnderPrefix 删除位于 root（含子目录）下的健康结论。

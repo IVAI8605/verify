@@ -1079,6 +1079,12 @@ func (s *Store) DeleteMissing(ctx context.Context, gen int64) (int64, error) {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM probe_cache WHERE path IN (SELECT path FROM files WHERE last_seen < ?)`, gen-1); err != nil {
 		return 0, err
 	}
+	// v4.6.2：健康结论也是派生数据，同样会变成幽灵路径——文件被删后健康页仍列着
+	// 该路径的结论，点「隔离/改名」必然失败。DeleteByPath 与 DeleteGhostPaths 都清了，
+	// 这里此前漏了。必须在删 files 之前取 path 子查询。
+	if _, err := tx.ExecContext(ctx, `DELETE FROM health_results WHERE path IN (SELECT path FROM files WHERE last_seen < ?)`, gen-1); err != nil {
+		return 0, err
+	}
 	res, err := tx.ExecContext(ctx, `DELETE FROM files WHERE last_seen < ?`, gen-1)
 	if err != nil {
 		return 0, err

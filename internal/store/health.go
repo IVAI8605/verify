@@ -527,18 +527,38 @@ func (s *Store) AddHealthIgnore(ctx context.Context, it HealthIgnore) error {
 }
 
 // RemoveHealthIgnore 取消若干路径的忽略标记。
+//
+// 必须整体成功或整体失败：旧实现逐条 Exec 无事务，第 2 条失败时第 1 条已经删掉，
+// 接口却按「全部失败」上报——用户重试时第 1 条已不在忽略列表里，界面上那一条
+// 会突然「取消不了」（v4.6.2）。包进一个事务 + 预编译语句。
 func (s *Store) RemoveHealthIgnore(ctx context.Context, paths []string) (int64, error) {
 	if len(paths) == 0 {
 		return 0, nil
 	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	stmt, err := tx.PrepareContext(ctx, `DELETE FROM health_ignored WHERE path=?`)
+	if err != nil {
+		return 0, err
+	}
 	var total int64
 	for _, p := range paths {
-		res, err := s.db.ExecContext(ctx, `DELETE FROM health_ignored WHERE path=?`, p)
+		res, err := stmt.ExecContext(ctx, p)
 		if err != nil {
-			return total, err
+			_ = stmt.Close()
+			return 0, err
 		}
 		n, _ := res.RowsAffected()
 		total += n
+	}
+	if err := stmt.Close(); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
 	}
 	return total, nil
 }
