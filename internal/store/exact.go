@@ -11,6 +11,7 @@ package store
 
 import (
 	"context"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -186,10 +187,14 @@ func (q GroupQuery) rootCondition(where string, args []any) (string, []any) {
 		if root == "" {
 			continue
 		}
-		// LIKE 里的通配符需要转义，否则路径中的 % 或 _ 会扩大匹配范围。
-		escaped := EscapeLike(root)
-		parts = append(parts, `(path = ? OR path LIKE ? ESCAPE '\')`)
-		args = append(args, root, escaped+"/%")
+		// 不能用 LIKE 做前缀比较：SQLite 的 LIKE 对 ASCII 默认不区分大小写，
+		// 扫描根配成 /vol1/Video 时 /vol1/video/b.mkv 也会被算进结果。
+		// 这里改用 substr 按字符截取（列默认 BINARY 排序，等价于按字节精确比较），
+		// 与 CountUnderPrefix / ListPathsUnderPrefix / DeleteUnderPrefix 同一口径；
+		// 顺带也不需要再转义 % 与 _ 了。
+		prefix := root + string(filepath.Separator)
+		parts = append(parts, `(path = ? OR substr(path, 1, length(?)) = ?)`)
+		args = append(args, root, prefix, prefix)
 	}
 	if len(parts) == 0 {
 		return where, args
@@ -316,6 +321,11 @@ func (s *Store) ExactGroups(ctx context.Context, q GroupQuery) ([]Group, int64, 
 	// 同时套用与组头相同的筛选条件（v3.10.10，P2-1），保证计数与展开列表一致。
 	loadWhere, loadArgs := q.rootCondition(`hash IN (`+ph+`)`, args)
 	loadWhere, loadArgs = q.filterCondition(loadWhere, loadArgs)
+	// 与组头 WHERE 保持同一口径（上面的 `size>=?`），同 NameGroups 的处理：
+	// 少了它，启用「最小体积」筛选时低于阈值的小文件仍会被塞进组里，
+	// 而 RecomputeStats 又按含它的集合重算 Count/TotalSize/Waste，界面数字自相矛盾。
+	loadWhere += ` AND size>=?`
+	loadArgs = append(loadArgs, q.minGroupSize())
 	// 保持与分组相同的顺序
 	fs, err := s.filesWhere(ctx, loadWhere, loadArgs)
 	if err != nil {
