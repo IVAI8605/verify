@@ -586,12 +586,14 @@ func (e *Engine) TranscodeStartEx(paths []string, quality, maxRes string, opts .
 					}
 				}
 				if skippedMsg != "" {
-					// E7b：跳过硬链接时新文件已成孤儿，删不删都有风险（可能已被引用），
-					// 这里保留并把路径打进日志，交用户/后续残留清理判断。
+					// E7b：跳过硬链接时新文件已成孤儿，删不删都有风险（可能已被引用）。
+					// M6：把新文件路径同时写进任务状态文案，而不是只在日志里 Warn——界面要能直接看到去哪找。
 					if out := e.taskOutput(t); out != "" {
 						applog.Warn("转码已跳过替换，新文件保留在：%s（原文件 %s 未动）", out, t.Path)
+						e.setStatus(t, "skipped", skippedMsg+"（新文件："+out+"）")
+					} else {
+						e.setStatus(t, "skipped", skippedMsg)
 					}
-					e.setStatus(t, "skipped", skippedMsg)
 					applog.Info("转码跳过：%s（%s）", t.Path, skippedMsg)
 					continue
 				}

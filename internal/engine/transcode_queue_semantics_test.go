@@ -186,6 +186,13 @@ func TestTranscodeHardlinkSkipIsNotFailure(t *testing.T) {
 	if !strings.Contains(got.Error, "已跳过") || !strings.Contains(got.Error, "硬链接") {
 		t.Fatalf("跳过原因应说明是硬链接，实际 %q", got.Error)
 	}
+	// M6：跳过文案必须带上新文件路径，不能只藏在日志里。
+	if !strings.Contains(got.Error, "新文件") {
+		t.Fatalf("跳过文案应提到新文件去向，实际 %q", got.Error)
+	}
+	if got.Output == "" || !strings.Contains(got.Error, got.Output) {
+		t.Fatalf("跳过文案应包含新文件路径 %q，实际 %q", got.Output, got.Error)
+	}
 	// 原文件必须还在原位（跳过 = 什么都不做）。
 	if _, err := os.Stat(src); err != nil {
 		t.Fatalf("跳过后原文件应保留：%v", err)

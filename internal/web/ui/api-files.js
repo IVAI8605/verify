@@ -351,7 +351,7 @@ async function loadMoreSearch(){
     const seen = new Set(st.items.map(x => x.path));
     r.items.forEach(it => { if (!seen.has(it.path)) { seen.add(it.path); st.items.push(it); } });
     st.nextCursor = r.next_cursor || '';
-    st.total = Number(r.total || st.total);
+    st.total = totalOr(st.total, r.total);
     st.took = Number(r.took_ms || st.took);
   } catch(e) {
     if (st.reqId === reqId) { toast('加载更多失败：' + (e && e.message || e), 'err'); st.nextCursor = ''; }

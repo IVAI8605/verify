@@ -102,3 +102,16 @@ func TestExportPostDecodeError400(t *testing.T) {
 		t.Fatalf("错误应点名字段 min_size，实际 %s", rec.Body.String())
 	}
 }
+
+// TestExportPostEmptyBody200 M4：POST /api/export 空 body 不应 400——对齐仓库惯例
+// （err != nil && !errors.Is(err, io.EOF)），空 body 走既有 query 兼容路径。
+func TestExportPostEmptyBody200(t *testing.T) {
+	s := newFixServer(t)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/export", strings.NewReader(""))
+	req.Header.Set("Content-Type", "application/json")
+	s.handleExport(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("空 body 应 200（走 query 兼容路径），实际 %d（%s）", rec.Code, rec.Body.String())
+	}
+}

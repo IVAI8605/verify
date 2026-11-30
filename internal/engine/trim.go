@@ -335,7 +335,8 @@ func (e *Engine) trimOne(ctx context.Context, j TrimJob) (*TrimDone, string) {
 		}
 		tr, terr := e.trashFilesLocked(ctx, []string{j.Path}, nil, j.AllowHardlink)
 		if terr != nil || len(tr.Moved) == 0 {
-			msg := "原文件隔离失败，替换中止（新文件已生成）"
+			// M5：失败文案必须带新文件路径，否则用户只看到「新文件已生成」却不知道去哪找。
+			msg := fmt.Sprintf("原文件隔离失败，替换中止（新文件：%s）", out)
 			entry.Status, entry.ErrorMessage = "replace_failed", msg
 			// E1：替换模式下隔离失败必须让该条进 Failed/Errors（失败原因可见），
 			// 不能返回 done——否则 TrimIntros 只判 d!=nil 就把它算进 Done，警告被丢弃。

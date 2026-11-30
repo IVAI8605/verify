@@ -2443,7 +2443,9 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 		N       int      `json:"n"`
 	}
 	if r.Method == http.MethodPost {
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		// M4：空 body 不算错误——沿用仓库惯例放行 io.EOF，走下面的 query 兼容路径；
+		// 只有真正的解码失败（类型不符/语法错误）才 400。
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
 			writeJSON(w, 400, errorResponse{Error: friendlyDecodeError(err)})
 			return
 		}

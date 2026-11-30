@@ -522,7 +522,9 @@ async function runCleanupPlan(id){
   if (!confirm('立即执行「' + p.name + '」？\n\n只会把多余文件移入隔离区，不会永久删除；每组至少保留一个。')) return;
   try {
     const r = await postJSON('/api/cleanup/run', { id });
-    toast('执行完成：移入 ' + (r.trashed || 0) + ' 个文件，可回收 ' + fmtB(r.freed || 0), 'ok', 5000);
+    // M2：有失败时必须提示，否则「移入 0 个文件」看着像成功。
+    const failTip = (r.failed || 0) > 0 ? '，失败 ' + r.failed + ' 个' : '';
+    toast('执行完成：移入 ' + (r.trashed || 0) + ' 个文件' + failTip + '，可回收 ' + fmtB(r.freed || 0), 'ok', 5000);
     await loadCleanupPlans();
     await refreshStatus();
   } catch(e) { toast('执行失败：' + (e && e.message || e), 'err'); }
@@ -1763,7 +1765,9 @@ function validCleanupSchedule(v){
   const fields = String(v == null ? '' : v).trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (fields.length < 2) return false;
   const hhmm = (s) => {
-    const m = /^(\d{1,2}):(\d{2})$/.exec(s || '');
+    // M3：与后端 parseHHMM 的 strconv.Atoi 同口径，分钟也允许一位数（3:5 合法），
+    // 只靠 0–23 / 0–59 的范围校验兜底。
+    const m = /^(\d{1,2}):(\d{1,2})$/.exec(s || '');
     if (!m) return false;
     const h = Number(m[1]), mi = Number(m[2]);
     return h >= 0 && h <= 23 && mi >= 0 && mi <= 59;
