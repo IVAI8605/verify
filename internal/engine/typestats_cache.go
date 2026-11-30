@@ -61,12 +61,9 @@ func writeTypeStats(dataDir string, types []TypeStat, at int64) (int64, error) {
 		return 0, err
 	}
 	path := typeStatsPath(dataDir)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return 0, err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
+	// E11：统一走 atomicWriteFile——固定 .tmp 名会与并发调用互相踩，且没有 fsync，
+	// 断电后可能留下空文件被当成有效缓存。
+	if err := atomicWriteFile(path, b, 0o600); err != nil {
 		return 0, err
 	}
 	return at, nil

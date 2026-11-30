@@ -262,7 +262,10 @@ func (e *Engine) writeProbeMark() {
 	if err != nil {
 		return
 	}
-	_ = os.WriteFile(p, b, 0o600)
+	// E11：改用原子写（唯一临时名 + fsync + rename），避免断电后留下半截标记文件。
+	if err := atomicWriteFile(p, b, 0o600); err != nil {
+		applog.Warn("写入巡检标记文件失败（%s）：%v", p, err)
+	}
 }
 
 // clearProbeMark 在正常结束时删除标记。
@@ -287,7 +290,13 @@ func (e *Engine) cleanStaleProbeMark() {
 		return
 	}
 	var mk probeMark
-	_ = json.Unmarshal(b, &mk)
+	// E11：解析失败说明标记文件已损坏（断电写了半截），不能把零值当结论——
+	// 旧实现 `_ = json.Unmarshal` 后照常打「pid=0 异常中断」，日志里出现假的 pid。
+	if err := json.Unmarshal(b, &mk); err != nil {
+		applog.Warn("巡检标记文件损坏，已删除（%s）：%v", p, err)
+		_ = os.Remove(p)
+		return
+	}
 	applog.Info("检测到上次巡检异常中断的标记（pid=%d），已清理", mk.PID)
 	_ = os.Remove(p)
 }
