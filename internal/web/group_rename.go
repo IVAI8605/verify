@@ -6,6 +6,8 @@ package web
 import (
 	"encoding/json"
 	"net/http"
+
+	"verify/internal/engine"
 )
 
 // handleGroupRename 组内统一命名（v1.15）：POST /api/groups/rename {base, paths}。
@@ -17,6 +19,8 @@ func (s *Server) handleGroupRename(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Base  string   `json:"base"`
 		Paths []string `json:"paths"`
+		// AllowHardlink 为 true 时本次组内改名放行硬链接文件（v4.6.0），默认跳过。
+		AllowHardlink bool `json:"allow_hardlink"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSON(w, 400, errorResponse{Error: friendlyDecodeError(err)})
@@ -29,7 +33,11 @@ func (s *Server) handleGroupRename(w http.ResponseWriter, r *http.Request) {
 	if s.scanBusy(w) {
 		return
 	}
-	writeJSON(w, 200, toRenameResultResp(s.e.RenameGroupTo(r.Context(), body.Base, body.Paths)))
+	var opts []engine.OpOption
+	if body.AllowHardlink {
+		opts = append(opts, engine.WithAllowHardlink())
+	}
+	writeJSON(w, 200, toRenameResultResp(s.e.RenameGroupTo(r.Context(), body.Base, body.Paths, opts...)))
 }
 
 // handleFileRename 单文件改名（v1.15）：POST /api/file/rename {path, name}。
@@ -41,6 +49,8 @@ func (s *Server) handleFileRename(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Path string `json:"path"`
 		Name string `json:"name"`
+		// AllowHardlink 为 true 时本次单文件改名放行硬链接文件（v4.6.0），默认跳过。
+		AllowHardlink bool `json:"allow_hardlink"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSON(w, 400, errorResponse{Error: friendlyDecodeError(err)})
@@ -49,7 +59,11 @@ func (s *Server) handleFileRename(w http.ResponseWriter, r *http.Request) {
 	if s.scanBusy(w) {
 		return
 	}
-	newPath, taskID, err := s.e.RenameOne(r.Context(), body.Path, body.Name)
+	var opts []engine.OpOption
+	if body.AllowHardlink {
+		opts = append(opts, engine.WithAllowHardlink())
+	}
+	newPath, taskID, err := s.e.RenameOne(r.Context(), body.Path, body.Name, opts...)
 	if err != nil {
 		writeJSON(w, 400, errorResponse{Error: err.Error()})
 		return

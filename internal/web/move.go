@@ -6,11 +6,15 @@ package web
 import (
 	"encoding/json"
 	"net/http"
+
+	"verify/internal/engine"
 )
 
 type moveReq struct {
 	Target string   `json:"target"`
 	Paths  []string `json:"paths"`
+	// AllowHardlink 为 true 时本次移动放行硬链接文件（v4.6.0），默认跳过。
+	AllowHardlink bool `json:"allow_hardlink"`
 }
 
 func (r *moveReq) validate() string {
@@ -60,7 +64,11 @@ func (s *Server) handleMove(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, errorResponse{Error: msg})
 		return
 	}
-	writeJSON(w, 200, toMoveFilesResultResp(s.e.MoveFiles(r.Context(), body.Target, body.Paths)))
+	var opts []engine.OpOption
+	if body.AllowHardlink {
+		opts = append(opts, engine.WithAllowHardlink())
+	}
+	writeJSON(w, 200, toMoveFilesResultResp(s.e.MoveFiles(r.Context(), body.Target, body.Paths, opts...)))
 }
 
 // handleMoveUndo 撤销一次移动任务（审计逆序 rename 回原位）。
@@ -93,6 +101,8 @@ func (s *Server) handleMoveUndo(w http.ResponseWriter, r *http.Request) {
 type moveDirReq struct {
 	Src string `json:"src"`
 	Dst string `json:"dst"`
+	// AllowHardlink 为 true 时本次目录移动放行含硬链接成员的目录（v4.6.0）。
+	AllowHardlink bool `json:"allow_hardlink"`
 }
 
 func (r *moveDirReq) validate() string {
@@ -142,7 +152,11 @@ func (s *Server) handleMoveDir(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, errorResponse{Error: msg})
 		return
 	}
-	writeJSON(w, 200, toMoveDirResultResp(s.e.MoveDir(r.Context(), body.Src, body.Dst)))
+	var opts []engine.OpOption
+	if body.AllowHardlink {
+		opts = append(opts, engine.WithAllowHardlink())
+	}
+	writeJSON(w, 200, toMoveDirResultResp(s.e.MoveDir(r.Context(), body.Src, body.Dst, opts...)))
 }
 
 // handleMoveDirUndo 撤销一次目录移动（rename 回原位 + 索引前缀改回）。

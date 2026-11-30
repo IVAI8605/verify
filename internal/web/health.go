@@ -164,6 +164,8 @@ type healthPathsRequest struct {
 	// Reason 非空时只处理命中该原因的条目。
 	All    bool   `json:"all"`
 	Reason string `json:"reason"`
+	// AllowHardlink 为 true 时本次改名放行硬链接文件（v4.6.0），默认跳过。
+	AllowHardlink bool `json:"allow_hardlink"`
 }
 
 // handleHealthRename 批量修正扩展名或文件名。
@@ -196,7 +198,7 @@ func (s *Server) handleHealthRename(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	opt := health.NameOptions{RestrictCharset: body.RestrictCharset, NonCJKNonASCII: body.NonCJK}
-	extra := engine.HealthRenameExtra{Force: body.Force, ForceExt: body.ForceExt}
+	extra := engine.HealthRenameExtra{Force: body.Force, ForceExt: body.ForceExt, AllowHardlink: body.AllowHardlink}
 	if body.DryRun {
 		if body.All {
 			writeJSON(w, 200, toHealthOpResultResp(s.e.DryRunRenameAllHealth(r.Context(), kind, body.Reason, opt, body.OnlyUppercase, extra)))
@@ -260,6 +262,8 @@ func (s *Server) handleHealthTrash(w http.ResponseWriter, r *http.Request) {
 	// 通过校验进引擎空循环，返回 200 done=0 的假成功。
 	var body struct {
 		Paths []string `json:"paths"`
+		// AllowHardlink 为 true 时本次移入隔离区放行硬链接文件（v4.6.0），默认跳过。
+		AllowHardlink bool `json:"allow_hardlink"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "请求体解析失败"})
@@ -269,7 +273,11 @@ func (s *Server) handleHealthTrash(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "未选择文件"})
 		return
 	}
-	writeJSON(w, 200, toHealthOpResultResp(s.e.TrashHealthFiles(r.Context(), body.Paths)))
+	var opts []engine.OpOption
+	if body.AllowHardlink {
+		opts = append(opts, engine.WithAllowHardlink())
+	}
+	writeJSON(w, 200, toHealthOpResultResp(s.e.TrashHealthFiles(r.Context(), body.Paths, opts...)))
 }
 
 // handleHealthUndo 按任务号撤销批量重命名。

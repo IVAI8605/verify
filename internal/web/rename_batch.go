@@ -40,6 +40,8 @@ type renameReq struct {
 	Rules    renameRules           `json:"rules"`
 	Methods  []engine.RenameMethod `json:"methods"`
 	PresetID int64                 `json:"preset_id"`
+	// AllowHardlink 为 true 时直接指定新名的改名放行硬链接文件（v4.6.0），默认跳过。
+	AllowHardlink bool `json:"allow_hardlink"`
 }
 
 // applyRenameRules 按最小规则集生成新文件名；扩展名保持不变。
@@ -199,6 +201,12 @@ func (s *Server) handleRenameExecute(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]store.RenameBatchItem, 0, len(req.Files))
 	done, failed := 0, 0
+	// v4.6.0：直接指定新名的改名支持放行硬链接；硬链接未放行时 RenameOne 返回错误文案，
+	// 由下面逐条记为 per-item 失败（这里不额外汇总 Skipped 计数）。
+	var directOpts []engine.OpOption
+	if req.AllowHardlink {
+		directOpts = append(directOpts, engine.WithAllowHardlink())
+	}
 	// v3.10.5：直接指定新名的批量改名不经过 ExecuteRenamePlan，这里单独拍快照并对账。
 	origPaths := make([]string, 0, len(req.Files))
 	for _, f := range req.Files {
@@ -219,7 +227,7 @@ func (s *Server) handleRenameExecute(w http.ResponseWriter, r *http.Request) {
 			items = append(items, it)
 			continue
 		}
-		newPath, taskIDStr, err := s.e.RenameOne(r.Context(), f.Path, target)
+		newPath, taskIDStr, err := s.e.RenameOne(r.Context(), f.Path, target, directOpts...)
 		if err != nil {
 			it.Error = err.Error()
 			snap.Skip(f.Path, err.Error())

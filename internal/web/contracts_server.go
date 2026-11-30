@@ -34,6 +34,7 @@ type trashResultResp struct {
 	Moved       []string             `json:"moved"`
 	Failed      []string             `json:"failed"`
 	Errors      []string             `json:"errors"`
+	Skipped     []string             `json:"skipped,omitempty"`
 	Unprocessed int                  `json:"unprocessed,omitempty"`
 	Conflict    string               `json:"conflict,omitempty"`
 	Reconcile   *reconcileReportResp `json:"reconcile,omitempty"`
@@ -52,6 +53,8 @@ func toTrashResultResp(src *engine.TrashResult) trashResultResp {
 	out.Failed = append(out.Failed, src.Failed...)
 	out.Errors = make([]string, 0, len(src.Errors))
 	out.Errors = append(out.Errors, src.Errors...)
+	// Skipped 用 omitempty：为空时整键省略，非空时给数组，前端可安全读 .length。
+	out.Skipped = append(out.Skipped, src.Skipped...)
 	out.Unprocessed, out.Conflict = src.Unprocessed, src.Conflict
 	if src.Reconcile != nil {
 		rc := toReconcileReportResp(src.Reconcile)

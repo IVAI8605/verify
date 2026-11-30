@@ -1070,6 +1070,8 @@ func statusConfigView(cfg *config.Config) map[string]any {
 		"op_log_retention_days": cfg.OpLogRetentionDays,
 		"op_log_reads":          cfg.OpLogReads,
 		"op_log_detail_limit":   cfg.OpLogDetailLimit,
+		// v4.6.0：硬链接策略下发给设置页回显（skip/allow）。
+		"hardlink_policy": cfg.HardlinkPolicy,
 	}
 }
 
@@ -1638,12 +1640,18 @@ func (s *Server) handleTrash(w http.ResponseWriter, r *http.Request) {
 		Paths     []string `json:"paths"`
 		GroupKey  string   `json:"group_key"`
 		GroupKeys []string `json:"group_keys"`
+		// AllowHardlink 为 true 时本次隔离放行硬链接文件（v4.6.0），默认跳过。
+		AllowHardlink bool `json:"allow_hardlink"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSON(w, 400, errorResponse{Error: friendlyDecodeError(err)})
 		return
 	}
-	res, err := s.e.TrashFiles(r.Context(), body.Paths, s.trashGroups(body.GroupKey, body.GroupKeys))
+	var opts []engine.OpOption
+	if body.AllowHardlink {
+		opts = append(opts, engine.WithAllowHardlink())
+	}
+	res, err := s.e.TrashFiles(r.Context(), body.Paths, s.trashGroups(body.GroupKey, body.GroupKeys), opts...)
 	if err != nil {
 		// v3.25.0（P1-1）：被闸门拒绝是「稍后再试」的冲突，不是参数错误。
 		var ce *taskguard.ConflictError
@@ -1806,6 +1814,8 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		IDs     []int64 `json:"ids"`
 		Confirm bool    `json:"confirm"`
+		// AllowHardlink 为 true 时本次永久删除放行硬链接文件（v4.6.0），默认跳过。
+		AllowHardlink bool `json:"allow_hardlink"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSON(w, 400, errorResponse{Error: friendlyDecodeError(err)})
@@ -1819,7 +1829,11 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	if s.scanBusy(w) {
 		return
 	}
-	res := s.e.DeletePermanent(r.Context(), body.IDs)
+	var opts []engine.OpOption
+	if body.AllowHardlink {
+		opts = append(opts, engine.WithAllowHardlink())
+	}
+	res := s.e.DeletePermanent(r.Context(), body.IDs, opts...)
 	if res.Conflict != "" {
 		writeJSON(w, http.StatusConflict, errorResponse{Error: res.Conflict})
 		return

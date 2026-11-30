@@ -24,6 +24,8 @@ func (s *Server) handleTrim(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Jobs []engine.TrimJob `json:"jobs"`
+		// AllowHardlink 为 true 时本次剪除放行硬链接文件（v4.6.0），默认跳过。
+		AllowHardlink bool `json:"allow_hardlink"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSON(w, 400, errorResponse{Error: friendlyDecodeError(err)})
@@ -38,7 +40,11 @@ func (s *Server) handleTrim(w http.ResponseWriter, r *http.Request) {
 			body.Jobs[i].Mode = "fast"
 		}
 	}
-	writeJSON(w, 200, toTrimResultResp(s.e.TrimIntros(r.Context(), body.Jobs)))
+	var opts []engine.OpOption
+	if body.AllowHardlink {
+		opts = append(opts, engine.WithAllowHardlink())
+	}
+	writeJSON(w, 200, toTrimResultResp(s.e.TrimIntros(r.Context(), body.Jobs, opts...)))
 }
 
 // handleTrimLog 剪除记录：GET /api/trim/log?limit=100。

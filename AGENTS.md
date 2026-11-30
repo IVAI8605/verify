@@ -234,6 +234,11 @@ bash scripts/build-fpk.sh
 | `POST /api/trim/probe` | `group_key` + `paths`（不是 jobs） | 边界探测入参与 trim 不同，传 jobs 结构 → 「缺少分组或成员不足」 | - | `internal/web/trim.go:54` |
 | `POST /api/cleanup/plans` | `match_mode` 枚举 `all/exact/name/video/audio` | **不是** `same_hash`；same_hash 概念对应 `exact` | 传 `same_hash` → 400「匹配模式只能是 all / exact / name / video / audio」 | `internal/web/cleanup.go:45` |
 | `POST /api/retain/score` | `groups` | 非空分组数组 | 传 `[]` → 400「未选择分组」；超限 → 400「分组数量超限（最多 200 组）」 | `internal/web/retain.go:36` |
+| `POST /api/trash`、`POST /api/trash/delete` | `allow_hardlink` | **bool**，默认 false，为 true 时允许对硬链接执行本操作（v4.6.0） | 传 `"yes"` → 400「字段 'allow_hardlink' 类型不对，期望 布尔值（true/false）」 | `internal/web/server.go` handleTrash / handleDelete |
+| `POST /api/move`、`POST /api/move/dir` | `allow_hardlink` | **bool**，默认 false，为 true 时允许对硬链接执行本操作 | 同上 | `internal/web/move.go` |
+| `POST /api/groups/rename`、`POST /api/file/rename` | `allow_hardlink` | **bool**，默认 false，为 true 时允许对硬链接执行本操作；单文件改名未放行时以逐条错误呈现 | 同上 | `internal/web/group_rename.go` |
+| `POST /api/health/rename`、`POST /api/health/trash` | `allow_hardlink` | **bool**，默认 false，为 true 时允许对硬链接执行本操作 | 同上 | `internal/web/health.go` |
+| `POST /api/transcode`、`POST /api/trim` | `allow_hardlink` | **bool**，默认 false，为 true 时允许对硬链接执行本操作，未放行的硬链接进响应 `skipped` | 同上 | `internal/web/transcode.go`、`internal/web/trim.go` |
 
 **撤销能力说明**（v3.9.8 F-02 修正）：`/api/health/undo` 只回放改名类任务（修正扩展名、繁简改名）；移入隔离区的清理（`/api/health/trash`、`/api/emptydir/clean`）请到隔离区页恢复——恢复入口 `POST /api/trash/restore` 由 `checkTrashRowPath` 做路径复核，不得绕过。
 

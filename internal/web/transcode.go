@@ -24,6 +24,8 @@ func (s *Server) handleTranscode(w http.ResponseWriter, r *http.Request) {
 		Paths   []string `json:"paths"`
 		Quality string   `json:"quality"`
 		MaxRes  string   `json:"max_res"`
+		// AllowHardlink 为 true 时本次转码入队放行硬链接文件（v4.6.0），默认跳过。
+		AllowHardlink bool `json:"allow_hardlink"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSON(w, 400, errorResponse{Error: friendlyDecodeError(err)})
@@ -37,12 +39,16 @@ func (s *Server) handleTranscode(w http.ResponseWriter, r *http.Request) {
 	if s.scanBusy(w) {
 		return
 	}
-	n, err := s.e.TranscodeStart(body.Paths, body.Quality, body.MaxRes)
+	var opts []engine.OpOption
+	if body.AllowHardlink {
+		opts = append(opts, engine.WithAllowHardlink())
+	}
+	res, err := s.e.TranscodeStartEx(body.Paths, body.Quality, body.MaxRes, opts...)
 	if err != nil {
 		writeJSON(w, 400, errorResponse{Error: err.Error()})
 		return
 	}
-	writeJSON(w, 200, transcodeStatusResponse{Queued: n, Encoder: s.e.TranscodeEncoder()})
+	writeJSON(w, 200, transcodeStartResponse{Queued: res.Queued, Encoder: s.e.TranscodeEncoder(), Skipped: res.Skipped})
 }
 
 // handleTranscodeStatus 队列快照：GET /api/transcode/status。

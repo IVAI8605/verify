@@ -44,6 +44,7 @@ type healthOpResultResp struct {
 	Done      int                  `json:"done"`
 	Failed    int                  `json:"failed"`
 	Items     []healthOpItemResp   `json:"items"`
+	Skipped   []string             `json:"skipped,omitempty"`
 	Reconcile *reconcileReportResp `json:"reconcile,omitempty"`
 }
 
@@ -61,6 +62,8 @@ func toHealthOpResultResp(src *engine.HealthOpResult) healthOpResultResp {
 			Path: it.Path, NewPath: it.NewPath, Error: it.Error, Class: it.Class,
 		})
 	}
+	// Skipped 用 omitempty：为空时整键省略，非空时给数组。
+	out.Skipped = append(out.Skipped, src.Skipped...)
 	if src.Reconcile != nil {
 		rc := toReconcileReportResp(src.Reconcile)
 		out.Reconcile = &rc

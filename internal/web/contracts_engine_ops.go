@@ -109,6 +109,7 @@ type renameResultResp struct {
 	Done      []renameDoneResp     `json:"done"`
 	Failed    []string             `json:"failed"`
 	Errors    map[string]string    `json:"errors"`
+	Skipped   []string             `json:"skipped,omitempty"`
 	Reconcile *reconcileReportResp `json:"reconcile,omitempty"`
 }
 
@@ -129,6 +130,8 @@ func toRenameResultResp(src *engine.RenameResult) renameResultResp {
 	for k, v := range src.Errors {
 		out.Errors[k] = v
 	}
+	// Skipped 用 omitempty：为空时整键省略。
+	out.Skipped = append(out.Skipped, src.Skipped...)
 	if src.Reconcile != nil {
 		rc := toReconcileReportResp(src.Reconcile)
 		out.Reconcile = &rc
@@ -151,6 +154,8 @@ type moveFilesResultResp struct {
 	Done   []moveDoneResp    `json:"done"`
 	Failed []string          `json:"failed"`
 	Errors map[string]string `json:"errors"`
+	// Skipped 是因硬链接策略跳过的条目（v4.6.0），为空时整键省略。
+	Skipped []string `json:"skipped,omitempty"`
 	// CrossVol 是走跨卷复制+校验的条数（v4.2.0，omitempty 与 engine 侧一致）。
 	CrossVol int `json:"cross_vol,omitempty"`
 }
@@ -173,6 +178,8 @@ func toMoveFilesResultResp(src *engine.MoveResult) moveFilesResultResp {
 	for k, v := range src.Errors {
 		out.Errors[k] = v
 	}
+	// Skipped 用 omitempty：为空时整键省略。
+	out.Skipped = append(out.Skipped, src.Skipped...)
 	return out
 }
 
@@ -185,7 +192,9 @@ type moveDirResultResp struct {
 	Files   int    `json:"files"`
 	Health  int64  `json:"health"`
 	Missing int    `json:"missing"`
-	Error   string `json:"error,omitempty"`
+	// Skipped 是整目录含硬链接成员而拒绝搬动时列出的命中路径（v4.6.0），为空时整键省略。
+	Skipped []string `json:"skipped,omitempty"`
+	Error   string   `json:"error,omitempty"`
 }
 
 // toMoveDirResultResp 把 engine 结果转成契约 struct。
@@ -196,6 +205,7 @@ func toMoveDirResultResp(src *engine.MoveDirResult) moveDirResultResp {
 	}
 	out.TaskID, out.From, out.To = src.TaskID, src.From, src.To
 	out.Files, out.Health, out.Missing, out.Error = src.Files, src.Health, src.Missing, src.Error
+	out.Skipped = append(out.Skipped, src.Skipped...)
 	return out
 }
 
@@ -209,9 +219,10 @@ type trimDoneResp struct {
 
 // trimResultResp 是 /api/trim 的响应（对应 engine.TrimResult）。
 type trimResultResp struct {
-	Done   []trimDoneResp    `json:"done"`
-	Failed []string          `json:"failed"`
-	Errors map[string]string `json:"errors"`
+	Done    []trimDoneResp    `json:"done"`
+	Failed  []string          `json:"failed"`
+	Errors  map[string]string `json:"errors"`
+	Skipped []string          `json:"skipped,omitempty"`
 }
 
 // toTrimResultResp 把 engine 结果转成契约 struct，nil 时返回带空切片的零值。
@@ -232,5 +243,7 @@ func toTrimResultResp(src *engine.TrimResult) trimResultResp {
 	for k, v := range src.Errors {
 		out.Errors[k] = v
 	}
+	// Skipped 用 omitempty：为空时整键省略。
+	out.Skipped = append(out.Skipped, src.Skipped...)
 	return out
 }

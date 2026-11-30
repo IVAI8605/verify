@@ -341,12 +341,13 @@ interface HealthOpItemResp {
   class?: string;
 }
 
-/** 后端 healthOpResultResp（5 个字段）。 */
+/** 后端 healthOpResultResp（6 个字段）。 */
 interface HealthOpResultResp {
   task_id: number;
   done: number;
   failed: number;
   items: HealthOpItemResp[];
+  skipped?: string[];
   reconcile?: any;
 }
 
@@ -463,7 +464,7 @@ interface ModeResp {
   mode: string;
 }
 
-/** 后端 moveDirResultResp（7 个字段）。 */
+/** 后端 moveDirResultResp（8 个字段）。 */
 interface MoveDirResultResp {
   task_id?: number;
   from: string;
@@ -471,6 +472,7 @@ interface MoveDirResultResp {
   files: number;
   health: number;
   missing: number;
+  skipped?: string[];
   error?: string;
 }
 
@@ -480,12 +482,13 @@ interface MoveDoneResp {
   to: string;
 }
 
-/** 后端 moveFilesResultResp（5 个字段）。 */
+/** 后端 moveFilesResultResp（6 个字段）。 */
 interface MoveFilesResultResp {
   task_id?: number;
   done: MoveDoneResp[];
   failed: string[];
   errors: any;
+  skipped?: string[];
   cross_vol?: number;
 }
 
@@ -745,12 +748,13 @@ interface RenamePresetsResp {
   presets: any;
 }
 
-/** 后端 renameResultResp（5 个字段）。 */
+/** 后端 renameResultResp（6 个字段）。 */
 interface RenameResultResp {
   task_id?: number;
   done: RenameDoneResp[];
   failed: string[];
   errors: any;
+  skipped?: string[];
   reconcile?: any;
 }
 
@@ -980,6 +984,13 @@ interface TranscodeResidueResp {
   scanned_dirs: number;
 }
 
+/** 后端 transcodeStartResponse（3 个字段）。 */
+interface TranscodeStartResp {
+  queued: number;
+  encoder: string;
+  skipped?: string[];
+}
+
 /** 后端 transcodeStatusResponse（2 个字段）。 */
 interface TranscodeStatusResp {
   queued: number;
@@ -1013,11 +1024,12 @@ interface TrashRemovedResp {
   errors: any;
 }
 
-/** 后端 trashResultResp（6 个字段）。 */
+/** 后端 trashResultResp（7 个字段）。 */
 interface TrashResultResp {
   moved: string[];
   failed: string[];
   errors: string[];
+  skipped?: string[];
   unprocessed?: number;
   conflict?: string;
   reconcile?: any;
@@ -1043,11 +1055,12 @@ interface TrimProbeResp {
   cached: boolean;
 }
 
-/** 后端 trimResultResp（3 个字段）。 */
+/** 后端 trimResultResp（4 个字段）。 */
 interface TrimResultResp {
   done: TrimDoneResp[];
   failed: string[];
   errors: any;
+  skipped?: string[];
 }
 
 /** 后端 unauthStateResponse（2 个字段）。 */
