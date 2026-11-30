@@ -194,14 +194,14 @@ func TestValidateHardlinkPolicy(t *testing.T) {
 	if c.HardlinkPolicy != "skip" {
 		t.Fatalf("空值应回退 skip，实际 %q", c.HardlinkPolicy)
 	}
-	// 非法值严格模式必须报错，且提示含 hardlink_policy。
+	// 非法值严格模式必须报错，且文案锁定为完整提示（前端/测试按此文案判断）。
 	c = Config{HardlinkPolicy: "nope"}
 	err := validateConfig(&c, true)
 	if err == nil {
 		t.Fatal("非法值严格模式应报错")
 	}
-	if !strings.Contains(err.Error(), "hardlink_policy") {
-		t.Fatalf("错误提示应含 hardlink_policy，实际 %q", err.Error())
+	if got, want := err.Error(), "hardlink_policy 只能是 skip 或 allow"; got != want {
+		t.Fatalf("错误文案 = %q，期望 %q", got, want)
 	}
 	// 宽松模式（Load）不拒载，只回退 skip。
 	c = Config{HardlinkPolicy: "nope"}
@@ -210,6 +210,25 @@ func TestValidateHardlinkPolicy(t *testing.T) {
 	}
 	if c.HardlinkPolicy != "skip" {
 		t.Fatalf("宽松模式应回退 skip，实际 %q", c.HardlinkPolicy)
+	}
+}
+
+// TestHardlinkPolicyJSONKey 序列化/反序列化往返后键名必须是 hardlink_policy
+// （json tag 是前后端字段名的唯一真相源，键名写错前端就读不到）。
+func TestHardlinkPolicyJSONKey(t *testing.T) {
+	b, err := json.Marshal(Default(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"hardlink_policy":"skip"`) {
+		t.Fatalf("默认配置 JSON 应含 \"hardlink_policy\":\"skip\"，实际 %s", b)
+	}
+	var rt Config
+	if err := json.Unmarshal(b, &rt); err != nil {
+		t.Fatal(err)
+	}
+	if rt.HardlinkPolicy != "skip" {
+		t.Fatalf("反序列化后 hardlink_policy = %q，期望 skip", rt.HardlinkPolicy)
 	}
 }
 
