@@ -156,6 +156,19 @@ func validateConfig(c *Config, strict bool) error {
 	default:
 		c.VideoDensity = "medium"
 	}
+	// v4.6.0：硬链接策略只接受 skip / allow，空值按默认 skip 处理。
+	// 严格模式（设置页保存）对非法值直接报错；宽松模式（Load）只回退 skip，
+	// 不因一条旧配置拒绝启动。
+	switch c.HardlinkPolicy {
+	case "":
+		c.HardlinkPolicy = "skip"
+	case "skip", "allow":
+	default:
+		if strict {
+			return fmt.Errorf("hardlink_policy 只能是 skip 或 allow")
+		}
+		c.HardlinkPolicy = "skip"
+	}
 	// v3.3.0：AI 连接器只接受 http/https 地址；非法地址直接清空并关闭，
 	// 避免保存后在请求时才发现不可用。模型名留空回退默认值。
 	c.AIEndpoint = strings.TrimRight(strings.TrimSpace(c.AIEndpoint), "/")

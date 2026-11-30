@@ -154,6 +154,10 @@ type Config struct {
 	// UnifyExt 同族扩展名归一开关（10.7）：off 不归一（默认）；jpg 统一为 .jpg；
 	// jpeg 统一为 .jpeg。仅影响「改名安全」的族，是偏好不是错误。
 	UnifyExt string `json:"unify_ext"`
+	// HardlinkPolicy 硬链接策略（v4.6.0，默认 skip）：skip 表示隔离/删除/移动/改名/
+	// 转码/剪除遇到 nlink>1 的硬链接文件一律跳过并单独列出；allow 表示照常执行。
+	// 单次请求的 allow_hardlink 优先级高于本配置。
+	HardlinkPolicy string `json:"hardlink_policy"`
 	// 片头比较长度（秒），允许 1–300
 	IntroSeconds int `json:"intro_seconds"`
 	// TaskGuardEnabled 全局任务闸门（v3.18.0）：长任务启动前声明资源，
@@ -293,6 +297,7 @@ func Default(dataDir string) *Config {
 		AudioEnabled:       true,
 		AudioWindowSeconds: 15,
 		UnifyExt:           "off",
+		HardlinkPolicy:     "skip",
 	}
 }
 

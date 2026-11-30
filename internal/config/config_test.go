@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -163,6 +164,52 @@ func TestReplacePersistsMatchMode(t *testing.T) {
 	}
 	if raw["match_mode"] != MatchModeSimilar {
 		t.Fatalf("config.json 中 match_mode = %v，want %q", raw["match_mode"], MatchModeSimilar)
+	}
+}
+
+// TestDefaultHardlinkPolicyIsSkip 硬链接策略默认 skip：不主动建硬链接，最保守。
+func TestDefaultHardlinkPolicyIsSkip(t *testing.T) {
+	if c := Default(t.TempDir()); c.HardlinkPolicy != "skip" {
+		t.Fatalf("默认 hardlink_policy 应为 skip，实际 %q", c.HardlinkPolicy)
+	}
+}
+
+// TestValidateHardlinkPolicy 只接受 skip / allow；空值按默认 skip 处理；
+// 其它值严格模式报错，宽松模式回退 skip。错误提示必须含 hardlink_policy。
+func TestValidateHardlinkPolicy(t *testing.T) {
+	for _, ok := range []string{"skip", "allow"} {
+		c := Config{HardlinkPolicy: ok}
+		if err := validateConfig(&c, true); err != nil {
+			t.Fatalf("%q 应合法：%v", ok, err)
+		}
+		if c.HardlinkPolicy != ok {
+			t.Fatalf("%q 不应被改写，实际 %q", ok, c.HardlinkPolicy)
+		}
+	}
+	// 空值按默认处理为 skip。
+	c := Config{HardlinkPolicy: ""}
+	if err := validateConfig(&c, true); err != nil {
+		t.Fatalf("空值应合法：%v", err)
+	}
+	if c.HardlinkPolicy != "skip" {
+		t.Fatalf("空值应回退 skip，实际 %q", c.HardlinkPolicy)
+	}
+	// 非法值严格模式必须报错，且提示含 hardlink_policy。
+	c = Config{HardlinkPolicy: "nope"}
+	err := validateConfig(&c, true)
+	if err == nil {
+		t.Fatal("非法值严格模式应报错")
+	}
+	if !strings.Contains(err.Error(), "hardlink_policy") {
+		t.Fatalf("错误提示应含 hardlink_policy，实际 %q", err.Error())
+	}
+	// 宽松模式（Load）不拒载，只回退 skip。
+	c = Config{HardlinkPolicy: "nope"}
+	if err := validateConfig(&c, false); err != nil {
+		t.Fatalf("宽松模式不应报错：%v", err)
+	}
+	if c.HardlinkPolicy != "skip" {
+		t.Fatalf("宽松模式应回退 skip，实际 %q", c.HardlinkPolicy)
 	}
 }
 
