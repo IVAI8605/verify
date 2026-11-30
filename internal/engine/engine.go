@@ -817,6 +817,28 @@ func (e *Engine) StartScanMode(mode ScanMode) error {
 	}
 	go func() {
 		defer doneGuard("done")
+		// E10：扫描跑在独立 goroutine 里，一次 panic 会直接崩掉整个进程（连带正在跑的
+		// 转码/健康检测全部丢失）。这里兜住 panic，并把状态复位成 idle，
+		// 让界面不再卡在「扫描中」，用户可以重试。doneGuard 仍由外层 defer 释放。
+		defer func() {
+			if r := recover(); r != nil {
+				applog.Error("扫描协程异常退出（已复位为 idle）：%v", r)
+				e.mu.Lock()
+				e.running = false
+				e.cancel = nil
+				e.state.Running = false
+				e.state.Phase = "idle"
+				e.state.Current = ""
+				e.state.Message = "扫描异常中断，请重试"
+				e.state.FinishedAt = time.Now().Unix()
+				e.mu.Unlock()
+				// 冻结的概览缓存必须解冻，否则界面数字会一直停在旧值。
+				e.st.SetCountsFrozen(false)
+				e.bumpVersion()
+				e.publishProgress(true)
+				e.Bus.Publish(Event{Type: "update"})
+			}
+		}()
 		e.runScan(ctx, mode)
 	}()
 	return nil
@@ -956,6 +978,11 @@ func (e *Engine) runScan(ctx context.Context, mode ScanMode) {
 			e.updateState(func(s *State) { s.LastError = apperr.Format(err) })
 		}
 		batch = nil
+		if testScanFlushHook != nil {
+			// 仅测试：在每批入库后调用，回归用例借此在第 N 批注入 panic，
+			// 验证扫描 goroutine 的 recover 能把状态复位成 idle 而不是崩进程。
+			testScanFlushHook()
+		}
 	}
 
 	// v3.10.2：按物理卷并行枚举。不同硬盘各自一个 goroutine，同盘上的多个
@@ -2294,3 +2321,8 @@ func (e *Engine) ScheduleFullRescan(ctx context.Context) {
 func (e *Engine) TrashRoot(vol string) string {
 	return filepath.Join(vol, ".verify-trash")
 }
+
+// testScanFlushHook 是仅测试使用的钩子：runScan 在每批枚举结果入库后调用。
+// 生产运行时为 nil。回归用例用它在中途 panic，验证扫描 goroutine 的 recover
+// 能把 running/Phase/计数冻结一起复位，而不是让整个进程崩掉。
+var testScanFlushHook func()

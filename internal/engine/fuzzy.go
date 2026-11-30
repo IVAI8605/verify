@@ -29,7 +29,7 @@ type fuzzyCache struct {
 func (e *Engine) FuzzyGroups(ctx context.Context, near bool) ([]store.Group, error) {
 	e.fz.mu.Lock()
 	if e.fz.ok && e.fz.near == near {
-		g := e.fz.groups
+		g := copyGroups(e.fz.groups)
 		e.fz.mu.Unlock()
 		return g, nil
 	}
@@ -98,7 +98,8 @@ func (e *Engine) FuzzyGroups(ctx context.Context, near bool) ([]store.Group, err
 	e.fz.near = near
 	e.fz.ok = true
 	e.fz.mu.Unlock()
-	return groups, nil
+	// E8：首次计算也返回副本，保证缓存本体永远不被上层排序/打标改写。
+	return copyGroups(groups), nil
 }
 
 // exactGroups 仅按键精确分组（近似匹配关闭时）。

@@ -26,7 +26,7 @@ type semanticCache struct {
 func (e *Engine) SemanticGroups(ctx context.Context) ([]store.Group, error) {
 	e.sm.mu.Lock()
 	if e.sm.ok {
-		g := e.sm.groups
+		g := copyGroups(e.sm.groups)
 		e.sm.mu.Unlock()
 		return g, nil
 	}
@@ -84,7 +84,8 @@ func (e *Engine) SemanticGroups(ctx context.Context) ([]store.Group, error) {
 	e.sm.groups = groups
 	e.sm.ok = true
 	e.sm.mu.Unlock()
-	return groups, nil
+	// E8：首次计算也返回副本，缓存本体不被上层排序/打标改写。
+	return copyGroups(groups), nil
 }
 
 // exactGroupsOf 按 keys 对 idxs 内的下标做精确键分组（返回含单元素组）。

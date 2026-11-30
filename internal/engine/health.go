@@ -188,6 +188,24 @@ func (e *Engine) StartHealth(kind health.Kind, opt HealthOptions) error {
 	go func() {
 		defer cancel()
 		defer doneGuard("done")
+		// E10：健康检测同样跑在独立 goroutine 里，panic 会崩掉整个进程。
+		// 兜住后把进度复位成 idle，避免界面永远显示「检测中」且无法再次启动。
+		defer func() {
+			if r := recover(); r != nil {
+				applog.Error("健康检测协程异常退出（已复位）：%v", r)
+				e.hs.mu.Lock()
+				if e.hs.progress.TaskID == taskID {
+					e.hs.progress.Status = HealthIdle
+					e.hs.progress.Current = ""
+					e.hs.progress.Message = "检测异常中断，请重试"
+					e.hs.progress.UpdatedAt = time.Now().Unix()
+				}
+				e.hs.cancel = nil
+				e.hs.mu.Unlock()
+				e.pushHealth()
+				e.Bus.Publish(Event{Type: "update"})
+			}
+		}()
 		if health.IsAll(kind) {
 			e.runHealthAll(ctx, taskID, opt)
 			return
@@ -199,6 +217,10 @@ func (e *Engine) StartHealth(kind health.Kind, opt HealthOptions) error {
 
 // runHealth 是检测主流程：遍历 → 并发判定 → 落库 → 推送完成事件。
 func (e *Engine) runHealth(ctx context.Context, kind health.Kind, taskID int64, opt HealthOptions) {
+	if testHealthRunPanicHook != nil {
+		// 仅测试：在本 goroutine 内注入 panic，验证 StartHealth 的 recover 能复位状态。
+		testHealthRunPanicHook()
+	}
 	workers := opt.Workers
 	if workers <= 0 {
 		workers = healthWorkerLimit()
@@ -378,7 +400,14 @@ func (e *Engine) runHealth(ctx context.Context, kind health.Kind, taskID int64, 
 		e.pushHealth()
 	}
 
-	// flush 把已收集的结果成批写入；写库放在锁外，避免阻塞其它 worker
+	// flush 把已收集的结果成批写入；收集与推送在 mu 内，落库在锁外避免阻塞其它 worker。
+	// E9：但「锁外」不等于可以并发写库——多个 worker 同时 flush 会让多个事务并发打
+	// SQLite，慢盘上直接 database is locked，该批静默丢失。这里与 health_all.go 同口径
+	// 用一把写互斥串行化两个落库调用（锁粒度只覆盖写库，不含收集与推送）。
+	var writeMu sync.Mutex
+	// healthWriteHook 只在测试里被赋值：在落库临界区内调用，用来验证「同一时刻只有
+	// 一个写库调用」。生产运行时为 nil，开销是一次 nil 判断。
+	healthWriteHook := testHealthWriteHook
 	flush := func() {
 		mu.Lock()
 		batch := results
@@ -388,16 +417,26 @@ func (e *Engine) runHealth(ctx context.Context, kind health.Kind, taskID int64, 
 		mu.Unlock()
 
 		if len(batch) > 0 {
+			writeMu.Lock()
+			if healthWriteHook != nil {
+				healthWriteHook()
+			}
 			if err := e.st.AppendHealthResults(context.Background(), string(kind), batch); err != nil {
 				atomic.AddInt64(&errCnt, 1)
 				applog.Warn("分批写入文件健康结果失败（%s）: %v", kind.Label(), err)
 			}
+			writeMu.Unlock()
 		}
 		if len(cacheBatch) > 0 {
+			writeMu.Lock()
+			if healthWriteHook != nil {
+				healthWriteHook()
+			}
 			if err := e.st.SaveProbeCache(context.Background(), cacheBatch); err != nil {
 				atomic.AddInt64(&errCnt, 1)
 				applog.Warn("写入视频探测缓存失败: %v", err)
 			}
+			writeMu.Unlock()
 		}
 	}
 
@@ -828,3 +867,12 @@ func (e *Engine) finishHealth(kind health.Kind, taskID int64, status string, tot
 func (e *Engine) pushHealth() {
 	e.Bus.Publish(Event{Type: "health", Data: e.HealthState()})
 }
+
+// testHealthWriteHook 是仅测试使用的钩子：runHealth 在「落库临界区内」调用它。
+// 生产运行时为 nil。存在的意义是让回归用例能观测到「多个 worker 是否同时在写库」——
+// 没有这个观测点，E9 的并发写竞争只能靠日志里偶发的 database is locked 撞运气。
+var testHealthWriteHook func()
+
+// testHealthRunPanicHook 是仅测试使用的钩子：runHealth 一进入就调用它。
+// 生产为 nil。回归用例注入 panic，验证 StartHealth 的 recover 会复位进度而非崩进程。
+var testHealthRunPanicHook func()
