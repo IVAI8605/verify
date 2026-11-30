@@ -24,6 +24,8 @@ type MoveResult struct {
 	// CrossVol 是其中走「跨卷复制+校验+删源」的条数（v4.2.0）。
 	// 跨卷比同卷 rename 慢很多，界面据此提示用户耐心等待。
 	CrossVol int `json:"cross_vol,omitempty"`
+	// Skipped 是硬链接等按策略跳过、未处理也未失败的条目（v4.6.0），格式「路径：原因」。
+	Skipped []string `json:"skipped,omitempty"`
 }
 
 // MoveDone 是一个成功移动的条目。
@@ -99,9 +101,10 @@ func (e *Engine) MovePreview(ctx context.Context, targetDir string, paths []stri
 // MoveFiles 批量移动文件到指定目录（设计文档 10.4，第一版仅同卷 os.Rename）：
 // 冲突追加 _1/_2 绝不覆盖（复用 UniquePath）；audit_log 按 task 可撤销（逆序 rename 回原位）；
 // 落库同步走 syncMovedIndex（只改 path/name/ext，不删行——删行会丢掉用户打标与媒体指纹）。
-func (e *Engine) MoveFiles(ctx context.Context, targetDir string, paths []string) *MoveResult {
+func (e *Engine) MoveFiles(ctx context.Context, targetDir string, paths []string, opts ...OpOption) *MoveResult {
 	unlock := e.lockWrites()
 	defer unlock()
+	o := e.opOptions(opts)
 	// v3.10.10（第五轮 P1-3）：同批移动共用一份脱离请求取消的上下文。
 	wctx, cancel := detachCtx(ctx)
 	defer cancel()
@@ -132,6 +135,12 @@ func (e *Engine) MoveFiles(ctx context.Context, targetDir string, paths []string
 		if reason := e.moveCheck(src, targetDir); reason != "" {
 			res.Failed = append(res.Failed, src)
 			res.Errors[src] = reason
+			continue
+		}
+		// v4.6.0：硬链接文件默认跳过，不搬也不报失败；此判定必须走在唯一名计算与
+		// moveFileAcross（含跨卷复制+删源）之前，否则会先把硬链接复制/搬走再谈跳过。
+		if r := hardlinkBlocked(src, o.AllowHardlink); r != "" {
+			res.Skipped = append(res.Skipped, src+"："+r)
 			continue
 		}
 		// 冲突：目标同名存在 → 追加 _1、_2，绝不覆盖（设计文档 10.4.3）

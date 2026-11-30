@@ -37,6 +37,8 @@ type MoveDirResult struct {
 	Health  int64  `json:"health"`  // 健康结论同步改写数
 	Missing int    `json:"missing"` // 索引里没有、也没随移动补录的文件（移动前就不在库）
 	Error   string `json:"error,omitempty"`
+	// Skipped 是整目录因含硬链接成员而拒绝搬动时，逐个列出的命中路径（v4.6.0），格式「路径：原因」。
+	Skipped []string `json:"skipped,omitempty"`
 }
 
 // moveDirCheck 目录移动预检，返回空串表示通过。
@@ -103,9 +105,10 @@ func (e *Engine) MoveDirPreview(ctx context.Context, srcDir, dstDir string) *Mov
 // MoveDir 把 srcDir 整体移动为 dstDir（同卷 rename）。
 // 顺序：预检 → 审计 → 快照 → rename → 索引前缀改写 → 快照对账。
 // 审计写不进就不动手：目录移动影响面大，没有撤销依据的操作不能执行。
-func (e *Engine) MoveDir(ctx context.Context, srcDir, dstDir string) *MoveDirResult {
+func (e *Engine) MoveDir(ctx context.Context, srcDir, dstDir string, opts ...OpOption) *MoveDirResult {
 	srcDir, dstDir = filepath.Clean(srcDir), filepath.Clean(dstDir)
 	res := &MoveDirResult{From: srcDir, To: dstDir}
+	o := e.opOptions(opts)
 	// v3.25.0（P1-1）：目录移动是 io-exclusive 的长任务，此前只拿写锁没登记闸门，
 	// 扫描或隔离在跑时仍可启动。这里补上，冲突时直接拒绝并说明占用者。
 	done, gerr := e.acquireTask(taskguard.KindRename, "目录移动", taskguard.GroupIO, taskguard.ResDiskIO)
@@ -117,6 +120,30 @@ func (e *Engine) MoveDir(ctx context.Context, srcDir, dstDir string) *MoveDirRes
 	if msg := e.moveDirCheck(srcDir, dstDir); msg != "" {
 		res.Error = msg
 		return res
+	}
+	// v4.6.0：目录只做一次整棵子树 rename，无法只挑成员搬走。放行前先走一遍子树，
+	// 只要发现硬链接成员且未放行，就整个目录不动：把每个命中路径记进 Skipped，
+	// Files=0、Error 空（跳过不是失败）。此判定必须在写审计与 rename 之前，
+	// 拒绝时不能留下一条指向没发生的移动的审计行。
+	if !o.AllowHardlink {
+		var blocked []string
+		_ = filepath.WalkDir(srcDir, func(path string, d os.DirEntry, werr error) error {
+			if werr != nil {
+				// 读不到的项交给后续 rename 去报错，这里不拦
+				return nil
+			}
+			if d.IsDir() {
+				return nil
+			}
+			if r := hardlinkBlocked(path, false); r != "" {
+				blocked = append(blocked, path+"："+r)
+			}
+			return nil
+		})
+		if len(blocked) > 0 {
+			res.Skipped = blocked
+			return res
+		}
 	}
 	unlock := e.lockWrites()
 	defer unlock()
