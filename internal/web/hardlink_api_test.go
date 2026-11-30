@@ -115,3 +115,39 @@ func TestTrashAllowHardlinkTypeError(t *testing.T) {
 		t.Fatalf("错误提示应含 allow_hardlink 与「布尔值」，实际 %s", raw)
 	}
 }
+
+// postWebHandler 直接调某个 handler，返回状态码与原响应文本（跳过鉴权中间件）。
+func postWebHandler(t *testing.T, s *Server, h http.HandlerFunc, target, body string) (int, string) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h(rec, httptest.NewRequest(http.MethodPost, target, strings.NewReader(body)))
+	return rec.Code, rec.Body.String()
+}
+
+// TestHealthRenameAllowHardlinkTypeError 健康改名把 allow_hardlink 传成字符串 → 400，
+// 错误走 friendlyDecodeError，提示含字段名与「布尔值」。
+func TestHealthRenameAllowHardlinkTypeError(t *testing.T) {
+	s, _, _ := newTrashAPIServer(t)
+	code, raw := postWebHandler(t, s, s.handleHealthRename, "/api/health/rename",
+		`{"kind":"ext","paths":["/vol1/x.mkv"],"allow_hardlink":"yes"}`)
+	if code != http.StatusBadRequest {
+		t.Fatalf("类型错误应返回 400，实际 %d（%s）", code, raw)
+	}
+	if !strings.Contains(raw, "allow_hardlink") || !strings.Contains(raw, "布尔值") {
+		t.Fatalf("错误提示应含 allow_hardlink 与「布尔值」，实际 %s", raw)
+	}
+}
+
+// TestHealthTrashAllowHardlinkTypeError 健康隔离把 allow_hardlink 传成字符串 → 400，
+// 错误走 friendlyDecodeError，提示含字段名与「布尔值」。
+func TestHealthTrashAllowHardlinkTypeError(t *testing.T) {
+	s, _, _ := newTrashAPIServer(t)
+	code, raw := postWebHandler(t, s, s.handleHealthTrash, "/api/health/trash",
+		`{"paths":["/vol1/x.mkv"],"allow_hardlink":"yes"}`)
+	if code != http.StatusBadRequest {
+		t.Fatalf("类型错误应返回 400，实际 %d（%s）", code, raw)
+	}
+	if !strings.Contains(raw, "allow_hardlink") || !strings.Contains(raw, "布尔值") {
+		t.Fatalf("错误提示应含 allow_hardlink 与「布尔值」，实际 %s", raw)
+	}
+}

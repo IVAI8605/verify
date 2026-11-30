@@ -176,7 +176,7 @@ func (s *Server) handleHealthRename(w http.ResponseWriter, r *http.Request) {
 	}
 	var body healthPathsRequest
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "请求体解析失败"})
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: friendlyDecodeError(err)})
 		return
 	}
 	kind := health.Kind(body.Kind)
@@ -266,7 +266,7 @@ func (s *Server) handleHealthTrash(w http.ResponseWriter, r *http.Request) {
 		AllowHardlink bool `json:"allow_hardlink"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "请求体解析失败"})
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: friendlyDecodeError(err)})
 		return
 	}
 	if len(body.Paths) == 0 {
