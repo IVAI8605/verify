@@ -44,6 +44,17 @@ type TranscodeTask struct {
 	// FinalPath 告诉界面实际路径，RenamedExt 让文案明确「已转为 .mp4」。
 	FinalPath  string `json:"final_path,omitempty"`
 	RenamedExt bool   `json:"renamed_ext"`
+	// AllowHardlink 是入队时快照的硬链接放行决定（v4.6.0）。替换原文件时
+	// 传给 trashFilesLocked，避免放行过的硬链接转码在替换阶段被误判失败。不对外暴露。
+	AllowHardlink bool `json:"-"`
+}
+
+// TranscodeQueueResult 是转码入队结果（v4.6.0）。
+// Queued 是当前队列任务总数（与旧 TranscodeStart 返回值一致）；
+// Skipped 是硬链接等按策略跳过、未入队的条目，格式「路径：原因」。
+type TranscodeQueueResult struct {
+	Queued  int      `json:"queued"`
+	Skipped []string `json:"skipped,omitempty"`
 }
 
 // TranscodeQueue 是进程内转码队列（设计文档 17.5.3：不持久化，重启未完成任务自然消失）。
@@ -327,20 +338,33 @@ func (e *Engine) decodeSegment(ctx context.Context, path string, at float64) err
 }
 
 // TranscodeStart 建队列并开始执行（设计文档 17.5.3：任务状态存内存）。
+// v4.6.0：保留为薄包装，实际逻辑在 TranscodeStartEx，向后兼容 web 层调用。
 func (e *Engine) TranscodeStart(paths []string, quality, maxRes string) (queued int, err error) {
+	res, err := e.TranscodeStartEx(paths, quality, maxRes)
+	return res.Queued, err
+}
+
+// TranscodeStartEx 是 TranscodeStart 的带选项版本（v4.6.0）：
+// 硬链接文件默认跳过、不入队（写进 Skipped），放行时随任务记录 AllowHardlink 供替换阶段使用。
+func (e *Engine) TranscodeStartEx(paths []string, quality, maxRes string, opts ...OpOption) (TranscodeQueueResult, error) {
+	res := TranscodeQueueResult{}
 	if len(paths) == 0 {
-		return 0, fmt.Errorf("未选择文件")
+		return res, fmt.Errorf("未选择文件")
 	}
-	encoder := e.TranscodeEncoder()
-	if encoder == "none" {
-		return 0, fmt.Errorf("无可用的 H.265 编码器（hevc_qsv 与 libx265 均不可用）")
-	}
+	// 本次操作是否放行硬链接（请求 WithAllowHardlink 或配置 allow）。
+	allow := e.opOptions(opts).AllowHardlink
 	// v1.30.1 安全修复：入队前三步防线（Clean+软链接解析+卷前缀重判）。
 	// 此前只做 filepath.Clean，卷内软链接指向卷外文件时 ffmpeg 会读卷外任意文件。
 	valid := make([]string, 0, len(paths))
 	var rejectReason string
 	for _, p := range paths {
 		p = filepath.Clean(p)
+		// v4.6.0：硬链接文件默认跳过，不入队也不报失败；放行时 allow 为 true。
+		if r := hardlinkBlocked(p, allow); r != "" {
+			applog.Warn("转码入队跳过（硬链接）：%s", p)
+			res.Skipped = append(res.Skipped, p+"："+r)
+			continue
+		}
 		if !e.ValidPath(p) {
 			applog.Warn("转码入队拒绝（不在受管卷内或路径无法解析）：%s", p)
 			rejectReason = "所选文件不在受管卷内（或路径无法解析）"
@@ -356,20 +380,29 @@ func (e *Engine) TranscodeStart(paths []string, quality, maxRes string) (queued 
 		valid = append(valid, p)
 	}
 	if len(valid) == 0 {
+		// 全部按硬链接策略跳过，没有可入队的视频，这不算错误。
+		if len(res.Skipped) > 0 && rejectReason == "" {
+			return res, nil
+		}
 		if rejectReason == "" {
 			rejectReason = "所选文件不在受管卷内（或路径无法解析），已全部拒绝"
 		}
-		return 0, fmt.Errorf("没有可转码的视频：%s", rejectReason)
+		return res, fmt.Errorf("没有可转码的视频：%s", rejectReason)
+	}
+	encoder := e.TranscodeEncoder()
+	if encoder == "none" {
+		return res, fmt.Errorf("无可用的 H.265 编码器（hevc_qsv 与 libx265 均不可用）")
 	}
 	e.tq.mu.Lock()
 	for _, p := range valid {
 		e.tq.nextID++
-		e.tq.tasks = append(e.tq.tasks, &TranscodeTask{ID: e.tq.nextID, Path: p, Name: filepath.Base(p), Status: "waiting"})
+		e.tq.tasks = append(e.tq.tasks, &TranscodeTask{ID: e.tq.nextID, Path: p, Name: filepath.Base(p), Status: "waiting", AllowHardlink: allow})
 	}
 	if e.tq.running {
 		n := len(e.tq.tasks)
 		e.tq.mu.Unlock()
-		return n, nil // 已有批次在跑，新任务排队等待当前批结束后的下一轮
+		res.Queued = n
+		return res, nil // 已有批次在跑，新任务排队等待当前批结束后的下一轮
 	}
 	e.tq.running = true
 	ctx, cancel := context.WithCancel(context.Background())
@@ -391,7 +424,7 @@ func (e *Engine) TranscodeStart(paths []string, quality, maxRes string) (queued 
 		}
 		e.tq.mu.Unlock()
 		cancel()
-		return 0, gerr
+		return res, gerr
 	}
 
 	go func() {
@@ -493,7 +526,7 @@ func (e *Engine) TranscodeStart(paths []string, quality, maxRes string) (queued 
 				replaceErr := ""
 				if reason := e.protectedReasonResolved(t.Path); reason != "" {
 					replaceErr = "原文件受保护，未替换（" + reason + "）"
-				} else if tr, terr := e.trashFilesLocked(ctx, []string{t.Path}, nil, false); terr != nil {
+				} else if tr, terr := e.trashFilesLocked(ctx, []string{t.Path}, nil, t.AllowHardlink); terr != nil {
 					replaceErr = "原文件移入隔离区失败，未替换：" + terr.Error()
 				} else if len(tr.Moved) == 0 {
 					replaceErr = "原文件移入隔离区失败，未替换"
@@ -557,7 +590,8 @@ func (e *Engine) TranscodeStart(paths []string, quality, maxRes string) (queued 
 			return
 		}
 	}()
-	return len(e.tq.tasks), nil
+	res.Queued = len(e.tq.tasks)
+	return res, nil
 }
 
 // hasWaiting 判断队列里是否还有待执行任务；调用方需持有 tq.mu。

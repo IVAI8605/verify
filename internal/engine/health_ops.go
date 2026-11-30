@@ -24,6 +24,8 @@ import (
 type HealthRenameExtra struct {
 	Force    bool
 	ForceExt string
+	// AllowHardlink 本次批量改名放行硬链接（v4.6.0）。默认 false 时硬链接进 Skipped。
+	AllowHardlink bool
 }
 
 // HealthOpItem 是单条文件操作的结果。
@@ -51,6 +53,8 @@ type HealthOpResult struct {
 	Done   int            `json:"done"`
 	Failed int            `json:"failed"`
 	Items  []HealthOpItem `json:"items"`
+	// Skipped 是硬链接等按策略跳过、未处理也未失败的条目（v4.6.0），格式「路径：原因」。
+	Skipped []string `json:"skipped,omitempty"`
 	// Reconcile 是操作后对账结果（v3.10.5）：有差异时前端列路径并给出下一步建议。
 	Reconcile *ReconcileReport `json:"reconcile,omitempty"`
 }
@@ -132,7 +136,26 @@ func (e *Engine) RenameHealthFiles(ctx context.Context, kind health.Kind, paths 
 		if end > len(paths) {
 			end = len(paths)
 		}
-		jobs := e.planHealthRenames(paths[start:end], kind, opt, onlyUppercase, workers, ex)
+		batch := paths[start:end]
+		// v4.6.0：未放行硬链接时，先把本批硬链接挑出来跳过——不改名、不算失败，
+		// 记入 res.Skipped 并 snap.Skip，避免对账把它们误报成不一致。
+		if !ex.AllowHardlink {
+			filtered := make([]string, 0, len(batch))
+			for _, p := range batch {
+				p = filepath.Clean(p)
+				if r := hardlinkBlocked(p, false); r != "" {
+					snap.Skip(p, r)
+					res.Skipped = append(res.Skipped, p+"："+r)
+					continue
+				}
+				filtered = append(filtered, p)
+			}
+			batch = filtered
+		}
+		if len(batch) == 0 {
+			continue
+		}
+		jobs := e.planHealthRenames(batch, kind, opt, onlyUppercase, workers, ex)
 		e.execHealthRenames(ctx, jobs, workers)
 
 		ok := make([]*healthRenameJob, 0, len(jobs))
@@ -444,8 +467,10 @@ func (e *Engine) DryRunHealthRename(ctx context.Context, kind health.Kind, paths
 }
 
 // TrashHealthFiles 把文件移入隔离区（不永久删除），并记一条审计。
-func (e *Engine) TrashHealthFiles(ctx context.Context, paths []string) *HealthOpResult {
+// v4.6.0：硬链接默认跳过（写进 res.Skipped，不算失败），WithAllowHardlink 才放行。
+func (e *Engine) TrashHealthFiles(ctx context.Context, paths []string, opts ...OpOption) *HealthOpResult {
 	res := &HealthOpResult{Items: []HealthOpItem{}}
+	allow := e.opOptions(opts).AllowHardlink
 	rel, gerr := e.acquireTask(taskguard.KindTrash, "健康页批量隔离", taskguard.GroupIO, taskguard.ResDiskIO)
 	if gerr != nil {
 		res.Failed = 1
@@ -471,6 +496,12 @@ func (e *Engine) TrashHealthFiles(ctx context.Context, paths []string) *HealthOp
 	now := time.Now()
 	for _, p := range paths {
 		p = filepath.Clean(p)
+		// v4.6.0：硬链接默认跳过，不搬不删也不算失败；放行时 allow 为 true。
+		if r := hardlinkBlocked(p, allow); r != "" {
+			snap.Skip(p, r)
+			res.Skipped = append(res.Skipped, p+"："+r)
+			continue
+		}
 		if !e.ValidPath(p) {
 			snap.Skip(p, "路径不在允许的扫描范围内")
 			res.Failed++

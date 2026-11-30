@@ -22,6 +22,8 @@ type RenameResult struct {
 	Done   []RenameDone      `json:"done"`
 	Failed []string          `json:"failed"`
 	Errors map[string]string `json:"errors"`
+	// Skipped 是硬链接等按策略跳过、未处理也未失败的条目（v4.6.0），格式「路径：原因」。
+	Skipped []string `json:"skipped,omitempty"`
 	// Reconcile 是操作后对账结果（v3.10.5）：有差异时前端列路径并给出下一步建议。
 	Reconcile *ReconcileReport `json:"reconcile,omitempty"`
 }
@@ -36,8 +38,10 @@ type RenameDone struct {
 // 组内其他文件改名为主名 + 各自扩展名（决策 A1：扩展名不跟标杆走，避免容器错配）。
 // 前置校验逐项给原因（设计文档 15.4.2）；冲突追加 _1 绝不覆盖（决策 A3）；
 // audit_log 记 operation='group_rename'，可按任务整体撤销；索引走 UpdatePath 同步。
-func (e *Engine) RenameGroupTo(ctx context.Context, basePath string, targets []string) *RenameResult {
+func (e *Engine) RenameGroupTo(ctx context.Context, basePath string, targets []string, opts ...OpOption) *RenameResult {
 	res := &RenameResult{Errors: map[string]string{}}
+	// v4.6.0：本次操作是否放行硬链接（请求 WithAllowHardlink 或配置 allow）。
+	allow := e.opOptions(opts).AllowHardlink
 	// v3.25.0（P1-1）：组内批量改名纳入闸门，与扫描/隔离/转码互斥。
 	done, gerr := e.acquireTask(taskguard.KindRename, "组内统一命名", taskguard.GroupIO, taskguard.ResDiskIO)
 	if gerr != nil {
@@ -79,6 +83,12 @@ func (e *Engine) RenameGroupTo(ctx context.Context, basePath string, targets []s
 	used := map[string]bool{} // 组内同批次冲突追踪（同目录双目标）
 	for _, t := range targets {
 		t = filepath.Clean(t)
+		// v4.6.0：硬链接目标默认跳过——不校验、不改名、不算失败；放行时 allow 为 true。
+		if reason := hardlinkBlocked(t, allow); reason != "" {
+			snap.Skip(t, reason)
+			res.Skipped = append(res.Skipped, t+"："+reason)
+			continue
+		}
 		if reason := e.groupRenameCheck(t, basePath, baseDir); reason != "" {
 			snap.Skip(t, reason)
 			res.Failed = append(res.Failed, t)
@@ -164,13 +174,17 @@ func (e *Engine) groupRenameCheck(t, basePath, baseDir string) string {
 
 // RenameOne 单文件改名（设计文档 15.4.5）：newName 只含文件名（可含扩展名）。
 // 服务端校验非法字符；与现存文件冲突追加序号；audit operation='rename'。
-func (e *Engine) RenameOne(ctx context.Context, path, newName string) (string, string, error) {
+func (e *Engine) RenameOne(ctx context.Context, path, newName string, opts ...OpOption) (string, string, error) {
 	rel, gerr := e.acquireTask(taskguard.KindRename, "单文件改名", taskguard.GroupIO, taskguard.ResDiskIO)
 	if gerr != nil {
 		return "", "", gerr
 	}
 	defer rel("done")
 	path = filepath.Clean(path)
+	// v4.6.0：硬链接默认跳过。单文件操作没有 Skipped 通道，直接把跳过原因作为错误返回。
+	if reason := hardlinkBlocked(path, e.opOptions(opts).AllowHardlink); reason != "" {
+		return "", "", fmt.Errorf("%s", reason)
+	}
 	newName = strings.TrimSpace(newName)
 	if newName == "" {
 		return "", "", fmt.Errorf("新文件名不能为空")

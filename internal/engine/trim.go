@@ -35,6 +35,9 @@ type TrimJob struct {
 	Mode     string  `json:"mode"`    // fast|precise
 	Replace  bool    `json:"replace"` // 替换原文件（默认关）
 	Duration float64 `json:"duration"`
+	// AllowHardlink 是本次任务是否放行硬链接（v4.6.0）。替换原文件时传给
+	// trashFilesLocked，避免放行过的硬链接剪除在替换阶段被误判失败。不对外暴露。
+	AllowHardlink bool `json:"-"`
 }
 
 // TrimResult 是一批剪除的结果。
@@ -42,6 +45,8 @@ type TrimResult struct {
 	Done   []TrimDone        `json:"done"`
 	Failed []string          `json:"failed"`
 	Errors map[string]string `json:"errors"`
+	// Skipped 是硬链接等按策略跳过、未处理也未失败的条目（v4.6.0），格式「路径：原因」。
+	Skipped []string `json:"skipped,omitempty"`
 }
 
 // TrimDone 是一个完成的条目。
@@ -123,8 +128,11 @@ func (e *Engine) validateTrim(ctx context.Context, out string, expectDuration fl
 }
 
 // TrimIntros 批量剪除（设计文档 16.5.2）：并发 2，逐项独立（单失败不影响其余）。
-func (e *Engine) TrimIntros(ctx context.Context, jobs []TrimJob) *TrimResult {
+// v4.6.0：硬链接任务默认跳过（写进 Skipped，不算失败），放行时随任务记录 AllowHardlink。
+func (e *Engine) TrimIntros(ctx context.Context, jobs []TrimJob, opts ...OpOption) *TrimResult {
 	res := &TrimResult{Errors: map[string]string{}}
+	// 本次操作是否放行硬链接（请求 WithAllowHardlink 或配置 allow）。
+	allow := e.opOptions(opts).AllowHardlink
 	// v3.18.0：剪除要调 ffmpeg，与扫描 / 转码 / 健康检测互斥。
 	doneGuard, gerr := e.acquireTask(taskguard.KindTrim, "", taskguard.GroupFFmpeg,
 		taskguard.ResCPU, taskguard.ResDiskIO, taskguard.ResFFmpeg, taskguard.ResDBWrite)
@@ -150,6 +158,23 @@ func (e *Engine) TrimIntros(ctx context.Context, jobs []TrimJob) *TrimResult {
 			applog.Warn("剪除任务含 %d 条重复路径，已去重", len(jobs)-len(uniq))
 		}
 		jobs = uniq
+	}
+	// v4.6.0：硬链接任务默认跳过（不处理、不算失败）；放行时随任务带 AllowHardlink 供替换用。
+	if len(jobs) > 0 {
+		kept := make([]TrimJob, 0, len(jobs))
+		for _, j := range jobs {
+			if r := hardlinkBlocked(filepath.Clean(j.Path), allow); r != "" {
+				res.Skipped = append(res.Skipped, j.Path+"："+r)
+				continue
+			}
+			j.AllowHardlink = allow
+			kept = append(kept, j)
+		}
+		jobs = kept
+	}
+	// 全部按硬链接策略跳过，没有要处理的任务（不算错误）。
+	if len(jobs) == 0 {
+		return res
 	}
 	if !e.RunnerAvailable() {
 		for _, j := range jobs {
@@ -308,7 +333,7 @@ func (e *Engine) trimOne(ctx context.Context, j TrimJob) (*TrimDone, string) {
 			// 决策 B1：保护目录禁止替换，保留 _trimmed 新文件（不算失败）
 			return done, ""
 		}
-		tr, terr := e.trashFilesLocked(ctx, []string{j.Path}, nil, false)
+		tr, terr := e.trashFilesLocked(ctx, []string{j.Path}, nil, j.AllowHardlink)
 		if terr != nil || len(tr.Moved) == 0 {
 			msg := "原文件隔离失败，替换中止（新文件已生成）"
 			entry.Status, entry.ErrorMessage = "replace_failed", msg
