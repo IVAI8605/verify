@@ -547,28 +547,33 @@ func splitBySimilarName(groups []store.Group, pct int) []store.Group {
 		for _, f := range g.Files {
 			stem := fname.Stem(f.Name)
 			if !fname.HasLetters(stem) {
-				// 纯数字/符号名不参与相似判断，单独保留在原组里。
+				// 纯数字/符号名不参与相似判断，稍后兜底原样保留（I6）。
 				items = append(items, item{f: f, stem: ""})
 				continue
 			}
 			items = append(items, item{f: f, stem: strings.ToLower(stem)})
 		}
-		clusters := make([][]int, 0, len(items))
 		// 先按拼音键首字符 + 长度区间分桶，避免超大组两两比较。
 		buckets := map[string][]int{}
-		for i, it := range items {
-			if it.stem == "" {
+		numeric := make([]int, 0)
+		for i := range items {
+			if items[i].stem == "" {
+				numeric = append(numeric, i)
 				continue
 			}
-			key := fname.PinyinKey(it.stem)
+			key := fname.PinyinKey(items[i].stem)
 			first := "?"
 			if r := []rune(key); len(r) > 0 {
 				first = string(r[0])
 			}
-			bk := fmt.Sprintf("%s|%d", first, len([]rune(it.stem))/4)
+			bk := fmt.Sprintf("%s|%d", first, len([]rune(items[i].stem))/4)
 			buckets[bk] = append(buckets[bk], i)
 		}
+		// 每个桶独立聚类：clusters 必须建在桶循环内，否则跨桶相似度会把本该
+		// 隔离的桶又合并到一起（与 FuzzyGroups 每桶独立保持一致）。
+		simIdx := 0
 		for _, idxs := range buckets {
+			clusters := make([][]int, 0, len(idxs))
 			for _, i := range idxs {
 				placed := false
 				for ci := range clusters {
@@ -582,18 +587,34 @@ func splitBySimilarName(groups []store.Group, pct int) []store.Group {
 					clusters = append(clusters, []int{i})
 				}
 			}
-		}
-		for ci, c := range clusters {
-			if len(c) < 2 {
-				continue
+			for _, c := range clusters {
+				if len(c) < 2 {
+					continue
+				}
+				fs := make([]store.FileRow, len(c))
+				for j, i := range c {
+					fs[j] = items[i].f
+				}
+				ng := makeGroup(g.Kind, fmt.Sprintf("%s|sim%d", g.Key, simIdx), fs)
+				simIdx++
+				// 相似度取簇内最小值，而不是只拿前两个成员代表整簇。
+				minSim := 100
+				for a := 1; a < len(c); a++ {
+					if s := Similarity(items[c[0]].stem, items[c[a]].stem); s < minSim {
+						minSim = s
+					}
+				}
+				ng.Similarity = float64(minSim) / 100
+				out = append(out, ng)
 			}
-			fs := make([]store.FileRow, len(c))
-			for j, i := range c {
+		}
+		// 纯数字/符号主名的文件兜底成一组原样保留，不能因为不参与相似判断就消失。
+		if len(numeric) > 0 {
+			fs := make([]store.FileRow, len(numeric))
+			for j, i := range numeric {
 				fs[j] = items[i].f
 			}
-			ng := makeGroup(g.Kind, fmt.Sprintf("%s|sim%d", g.Key, ci), fs)
-			ng.Similarity = float64(Similarity(items[c[0]].stem, items[c[1]].stem)) / 100
-			out = append(out, ng)
+			out = append(out, makeGroup(g.Kind, fmt.Sprintf("%s|noname", g.Key), fs))
 		}
 	}
 	return out

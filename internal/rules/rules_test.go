@@ -5,6 +5,7 @@ package rules
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"verify/internal/config"
@@ -171,5 +172,53 @@ func TestSimilarity(t *testing.T) {
 	}
 	if got := Similarity("abcd", "abce"); got != 75 {
 		t.Fatalf("abcd/abce 期望 75，实际 %d", got)
+	}
+}
+
+// TestSplitBySimilarNameKeepsNumeric 回归 I6：开「相似文件名」后，主名不含字母的
+// 纯数字文件（001.mkv）不能从结果里消失。2 个纯数字 + 2 个相似名同组，Files 总数应为 4。
+func TestSplitBySimilarNameKeepsNumeric(t *testing.T) {
+	g := store.Group{Key: "k", Kind: "name", Files: []store.FileRow{
+		mkFile("/v/001.mkv", "001.mkv", 10, "", 0),
+		mkFile("/v/002.mkv", "002.mkv", 10, "", 0),
+		mkFile("/v/vacation2024.mp4", "vacation2024.mp4", 10, "", 0),
+		mkFile("/v/vacation2025.mp4", "vacation2025.mp4", 10, "", 0),
+	}}
+	out := splitBySimilarName([]store.Group{g}, 90)
+	total := 0
+	for _, gr := range out {
+		total += len(gr.Files)
+	}
+	if total != 4 {
+		t.Fatalf("纯数字名不能丢失，Files 总数应为 4，实际 %d（组=%v）", total, out)
+	}
+}
+
+// TestSplitBySimilarNamePerBucket 回归 Minor：clusters 必须建在每个桶内，
+// 跨桶相似度高也不能把两个桶合并。两桶各 2 文件、跨桶相似度 95%，应输出 2 个簇。
+func TestSplitBySimilarNamePerBucket(t *testing.T) {
+	// 首字母不同 → 不同桶；只差 1 个字符 → 相似度 95%（20 字符取 19/20）。
+	a1 := "a" + strings.Repeat("b", 19)
+	a2 := "a" + strings.Repeat("b", 18) + "d"
+	b1 := "c" + strings.Repeat("b", 19)
+	b2 := "c" + strings.Repeat("b", 18) + "d"
+	// 自检前提：跨桶相似度确实 >= 阈值，桶内也 >= 阈值。
+	if Similarity(a1, b1) < 90 || Similarity(a1, a2) < 90 {
+		t.Fatalf("测试构造的相似度不满足前提：ab=%d aa=%d", Similarity(a1, b1), Similarity(a1, a2))
+	}
+	g := store.Group{Key: "k", Kind: "name", Files: []store.FileRow{
+		mkFile("/v/"+a1+".mp4", a1+".mp4", 10, "", 0),
+		mkFile("/v/"+a2+".mp4", a2+".mp4", 10, "", 0),
+		mkFile("/v/"+b1+".mp4", b1+".mp4", 10, "", 0),
+		mkFile("/v/"+b2+".mp4", b2+".mp4", 10, "", 0),
+	}}
+	out := splitBySimilarName([]store.Group{g}, 90)
+	if len(out) != 2 {
+		t.Fatalf("分桶应输出 2 个独立簇，实际 %d 个：%v", len(out), out)
+	}
+	for _, gr := range out {
+		if len(gr.Files) != 2 {
+			t.Fatalf("每个桶应 2 个文件，实际 %d：%v", len(gr.Files), gr.Files)
+		}
 	}
 }
