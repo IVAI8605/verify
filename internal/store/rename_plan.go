@@ -13,7 +13,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
+
+	"verify/internal/applog"
 )
 
 // RenamePlanItemRow 是计划表里的一行。
@@ -46,7 +49,10 @@ const renamePlanKeepDays = 7
 // CreateRenamePlan 建一份计划头，返回 plan_id，并顺手清理过旧计划。
 func (s *Store) CreateRenamePlan(ctx context.Context, total int) (int64, error) {
 	cutoff := time.Now().AddDate(0, 0, -renamePlanKeepDays).Unix()
-	s.purgeStaleRenamePlans(ctx, cutoff)
+	// 清理失败不该拖累新建计划（用户正要改名），但必须留痕而不是静默吞掉。
+	if err := s.purgeStaleRenamePlans(ctx, cutoff); err != nil {
+		applog.Warn("清理过期改名计划失败：%v", err)
+	}
 	res, err := s.db.ExecContext(ctx,
 		`INSERT INTO rename_plans(created_at, total, status) VALUES(?,?,'planned')`,
 		time.Now().Unix(), total)
@@ -62,36 +68,51 @@ func (s *Store) CreateRenamePlan(ctx context.Context, total int) (int64, error) 
 // 用户暂停超过 7 天的计划会被下一次新建计划连头带明细删掉，续跑接口随即报
 // 「计划不存在」，与上面的保留语义（不影响需要续跑的计划）相反。
 // 先按条件选出候选 ID 再逐条删除，避免「先删明细」破坏 NOT EXISTS 判定。
-func (s *Store) purgeStaleRenamePlans(ctx context.Context, cutoff int64) {
+// 失败一律返回 error，由调用方决定记日志还是忽略：旧实现查询失败直接 return、
+// Exec 与 Commit 都是 `_, _ =`、也没有 rows.Err()，清理失败完全静默——
+// 用户看到「计划表越来越大」却没有任何线索（v4.6.2）。
+func (s *Store) purgeStaleRenamePlans(ctx context.Context, cutoff int64) error {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT p.id FROM rename_plans p
 		  WHERE p.created_at < ?
 		    AND NOT EXISTS (SELECT 1 FROM rename_plan_items i
 		                     WHERE i.plan_id = p.id AND i.state = 'pending')`, cutoff)
 	if err != nil {
-		return
+		return fmt.Errorf("查询过期改名计划（%v）", err)
 	}
 	var ids []int64
 	for rows.Next() {
 		var id int64
-		if rows.Scan(&id) == nil {
-			ids = append(ids, id)
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("读取过期改名计划（%v）", err)
 		}
+		ids = append(ids, id)
 	}
-	_ = rows.Close()
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return fmt.Errorf("读取过期改名计划（%v）", err)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("关闭过期改名计划结果集（%v）", err)
+	}
 	if len(ids) == 0 {
-		return
+		return nil
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return
+		return err
 	}
 	defer func() { _ = tx.Rollback() }()
 	for _, id := range ids {
-		_, _ = tx.ExecContext(ctx, `DELETE FROM rename_plan_items WHERE plan_id=?`, id)
-		_, _ = tx.ExecContext(ctx, `DELETE FROM rename_plans WHERE id=?`, id)
+		if _, err := tx.ExecContext(ctx, `DELETE FROM rename_plan_items WHERE plan_id=?`, id); err != nil {
+			return fmt.Errorf("删除过期改名明细（%v）", err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM rename_plans WHERE id=?`, id); err != nil {
+			return fmt.Errorf("删除过期改名计划（%v）", err)
+		}
 	}
-	_ = tx.Commit()
+	return tx.Commit()
 }
 
 // AddRenamePlanItems 分批写入计划明细；每 1000 条一个事务。

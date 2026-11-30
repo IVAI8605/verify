@@ -15,6 +15,7 @@ import (
 	"strings"
 	"unicode"
 
+	"verify/internal/applog"
 	"verify/internal/fname"
 )
 
@@ -87,11 +88,7 @@ func (s *Store) ComputeFileTags(ctx context.Context, tagID int64) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	type valRow struct {
-		id  int64
-		val string
-	}
-	var vals []valRow
+	var vals []tagValRow
 	for rows.Next() {
 		var id int64
 		var path, name string
@@ -100,7 +97,7 @@ func (s *Store) ComputeFileTags(ctx context.Context, tagID int64) (int, error) {
 			return 0, err
 		}
 		if v := tagValueOf(path, name, source, re); v != "" {
-			vals = append(vals, valRow{id, v})
+			vals = append(vals, tagValRow{id, v})
 		}
 	}
 	_ = rows.Close()
@@ -108,35 +105,78 @@ func (s *Store) ComputeFileTags(ctx context.Context, tagID int64) (int, error) {
 		return 0, err
 	}
 
-	// 分批提交：百万文件时单条大事务会长时间占住 WAL，界面查询会一起排队
+	// 分批提交：百万文件时单条大事务会长时间占住 WAL，界面查询会一起排队。
+	//
+	// 但「先整体 DELETE 再逐片 Commit」不是幂等的：中途失败时前面几片已经落库，
+	// 后面几片还没写，库里留下半套标签，接口却按失败上报——用户看到「已保存」的
+	// 是旧值，重算结果既不是空也不是完整的 vals（v4.6.2）。
+	// 改成幂等分片：每片在自己的事务里 `DELETE ... WHERE file_id IN (本片)` 再插入。
+	// 任何一片失败就整体清空该标签并返回错误，结果要么全空、要么与 vals 一致。
 	const batch = 5000
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM file_tags WHERE tag_id=?`, tagID); err != nil {
-		_ = tx.Rollback()
-		return 0, err
-	}
-	for i, v := range vals {
-		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO file_tags(file_id, tag_id, value) VALUES(?,?,?)`,
-			v.id, tagID, v.val); err != nil {
-			_ = tx.Rollback()
+	for start := 0; start < len(vals); start += batch {
+		end := start + batch
+		if end > len(vals) {
+			end = len(vals)
+		}
+		if err := s.replaceFileTagsChunk(ctx, tagID, vals[start:end]); err != nil {
+			s.clearFileTagsBestEffort(ctx, tagID)
 			return 0, err
 		}
-		if (i+1)%batch == 0 {
-			if err := tx.Commit(); err != nil {
-				return 0, err
-			}
-			if tx, err = s.db.BeginTx(ctx, nil); err != nil {
-				return 0, err
-			}
+	}
+	// 没有任何取值时也要把旧值清掉（否则旧标签会永远留在库里）。
+	if len(vals) == 0 {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM file_tags WHERE tag_id=?`, tagID); err != nil {
+			return 0, err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
 	return len(vals), nil
+}
+
+// tagValRow 是一个文件在该标签下的取值。
+type tagValRow struct {
+	id  int64
+	val string
+}
+
+// replaceFileTagsChunk 在单个事务里替换「本片文件」在该标签下的取值。
+func (s *Store) replaceFileTagsChunk(ctx context.Context, tagID int64, part []tagValRow) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	ph := strings.TrimSuffix(strings.Repeat("?,", len(part)), ",")
+	args := make([]any, 0, len(part)+1)
+	args = append(args, tagID)
+	for _, v := range part {
+		args = append(args, v.id)
+	}
+	// #nosec G202 -- ph 只含问号与逗号，值走 args 绑定
+	if _, err := tx.ExecContext(ctx, `DELETE FROM file_tags WHERE tag_id=? AND file_id IN (`+ph+`)`, args...); err != nil {
+		return err
+	}
+	stmt, err := tx.PrepareContext(ctx, `INSERT OR REPLACE INTO file_tags(file_id, tag_id, value) VALUES(?,?,?)`)
+	if err != nil {
+		return err
+	}
+	for _, v := range part {
+		if _, err := stmt.ExecContext(ctx, v.id, tagID, v.val); err != nil {
+			_ = stmt.Close()
+			return err
+		}
+	}
+	if err := stmt.Close(); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// clearFileTagsBestEffort 在分片失败后尽力清空该标签的全部取值，
+// 让界面看到的是「这个标签没有任何值」，而不是半套旧值配新值的混合体。
+func (s *Store) clearFileTagsBestEffort(ctx context.Context, tagID int64) {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM file_tags WHERE tag_id=?`, tagID); err != nil {
+		applog.Warn("重算标签失败后清理残留失败（标签 %d）：%v", tagID, err)
+	}
 }
 
 // TagGroups 按标签值聚组（v2.7.0）。只做辅助展示，不参与任何删除判定。

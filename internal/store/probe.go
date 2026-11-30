@@ -169,7 +169,28 @@ func (s *Store) ProbeStats(ctx context.Context) (total int64, broken int64, err 
 // 与 RenameFilePathsBatch 同口径：先删目标路径上的残留行再 UPDATE，否则 path 主键
 // 冲突会让整批回滚。探测结论（ffmpeg 健康检查）很贵，跟着文件走比重新探测划算；
 // 目标路径上的残留是旧行留下的幽灵缓存，删掉正是它该去的地方。
+//
+// 分片（v4.6.2）：整批一个事务时，几千个文件的目录移动会把 WAL 顶满，
+// 中途失败还要整批回滚；按 1000 条一片提交，与 RenameFilePathsBatch 同口径。
 func (s *Store) UpdateProbePathsBatch(ctx context.Context, pairs [][2]string) error {
+	const chunk = 1000
+	for start := 0; start < len(pairs); start += chunk {
+		end := start + chunk
+		if end > len(pairs) {
+			end = len(pairs)
+		}
+		if err := s.updateProbePathsChunk(ctx, pairs[start:end]); err != nil {
+			return err
+		}
+	}
+	if len(pairs) > 0 {
+		s.dataVersion.Add(1)
+	}
+	return nil
+}
+
+// updateProbePathsChunk 是 UpdateProbePathsBatch 的单片实现（一个事务）。
+func (s *Store) updateProbePathsChunk(ctx context.Context, pairs [][2]string) error {
 	if len(pairs) == 0 {
 		return nil
 	}
@@ -196,9 +217,5 @@ func (s *Store) UpdateProbePathsBatch(ctx context.Context, pairs [][2]string) er
 			return err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	s.dataVersion.Add(1)
-	return nil
+	return tx.Commit()
 }

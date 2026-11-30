@@ -93,6 +93,9 @@ CREATE TABLE IF NOT EXISTS quarantine (
   exported_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_quarantine_time ON quarantine(deleted_at);
+-- v4.6.2：LatestTrashByOrig 按 orig_path 取最近一条（trim/transcode 替换路径每文件一次）。
+-- 没有索引时是全表扫，隔离区几万行时替换阶段明显卡顿。
+CREATE INDEX IF NOT EXISTS idx_quarantine_orig ON quarantine(orig_path);
 
 -- v3.2.0：预设清理计划（设计文档 §3）。只描述策略，执行只移入隔离区。
 CREATE TABLE IF NOT EXISTS cleanup_plans (
@@ -911,16 +914,15 @@ func (s *Store) UpsertVideoTag(ctx context.Context, name, matchMode, valueSource
 	if joinGroup {
 		jg = 1
 	}
-	res, err := s.db.ExecContext(ctx, `INSERT INTO video_tags(name, match_mode, join_group, sort_order, value_source, value_pattern) VALUES(?,?,?,?,?,?)
+	// 冲突走 UPDATE 分支时 LastInsertId 不更新，返回的是**该连接上一次 INSERT 的 rowid**，
+	// 可能是 files / audit_log 的——不是 0，而是别的表的行号（v4.6.2）。
+	// 调用方拿它去 ComputeFileTags 会报「标签不存在」或重算了别人的标签，
+	// 编辑后的规则永不生效。所以这里根本不取 LastInsertId，无条件回查 name 拿准 ID。
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO video_tags(name, match_mode, join_group, sort_order, value_source, value_pattern) VALUES(?,?,?,?,?,?)
 		ON CONFLICT(name) DO UPDATE SET match_mode=excluded.match_mode, join_group=excluded.join_group, sort_order=excluded.sort_order,
 		value_source=excluded.value_source, value_pattern=excluded.value_pattern`,
-		name, matchMode, jg, sortOrder, valueSource, valuePattern)
-	if err != nil {
+		name, matchMode, jg, sortOrder, valueSource, valuePattern); err != nil {
 		return 0, err
-	}
-	// 冲突走 UPDATE 分支时 LastInsertId 不可靠（可能返回 0），统一回查 name 拿准 ID
-	if id, lerr := res.LastInsertId(); lerr == nil && id > 0 {
-		return id, nil
 	}
 	var id int64
 	if err := s.db.QueryRowContext(ctx, `SELECT id FROM video_tags WHERE name=?`, name).Scan(&id); err != nil {
@@ -2173,17 +2175,32 @@ func (s *Store) ResetVideoAnalysis(ctx context.Context, ids []int64) (int64, err
 		}
 		return res.RowsAffected()
 	}
-	args := make([]any, len(ids))
-	ph := make([]string, len(ids))
-	for i, id := range ids {
-		args[i] = id
-		ph[i] = "?"
+	// 按 1000 条一片：失败数可能上万，一次绑定全部 ID 会撞上 SQLite 的变量数上限
+	//（too many SQL variables），接口回 409 把英文 SQL 错误甩给用户、且一条都没清。
+	// 分片口径与 DeleteHealthByIDs / FilterActivePaths / DeleteGhostPaths 一致。
+	const chunk = 1000
+	var total int64
+	for start := 0; start < len(ids); start += chunk {
+		end := start + chunk
+		if end > len(ids) {
+			end = len(ids)
+		}
+		part := ids[start:end]
+		args := make([]any, len(part))
+		ph := make([]string, len(part))
+		for i, id := range part {
+			args[i] = id
+			ph[i] = "?"
+		}
+		// #nosec G202 -- ph 只含问号与逗号，ID 值走 args 绑定
+		res, err := s.db.ExecContext(ctx, base+` AND id IN (`+strings.Join(ph, ",")+`)`, args...)
+		if err != nil {
+			return total, err
+		}
+		n, _ := res.RowsAffected()
+		total += n
 	}
-	res, err := s.db.ExecContext(ctx, base+` AND id IN (`+strings.Join(ph, ",")+`)`, args...)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
+	return total, nil
 }
 
 // ---- 回收站 ----
