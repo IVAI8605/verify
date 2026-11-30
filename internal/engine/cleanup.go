@@ -295,7 +295,7 @@ func (e *Engine) executeCleanupPlan(ctx context.Context, p *store.CleanupPlan) (
 		for i := range g.Files {
 			members = append(members, g.Files[i].Path)
 		}
-		tr, terr := e.trashFilesLocked(ctx, paths, []TrashGroup{{Key: g.Key, Members: members}})
+		tr, terr := e.trashFilesLocked(ctx, paths, []TrashGroup{{Key: g.Key, Members: members}}, false)
 		if terr != nil {
 			res.Errors = append(res.Errors, terr.Error())
 			continue

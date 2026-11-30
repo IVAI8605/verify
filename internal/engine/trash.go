@@ -41,6 +41,8 @@ type TrashResult struct {
 	Moved  []string `json:"moved"`
 	Failed []string `json:"failed"`
 	Errors []string `json:"errors"`
+	// Skipped 是硬链接等按策略跳过、未处理也未失败的条目（v4.6.0），格式「路径：原因」。
+	Skipped []string `json:"skipped,omitempty"`
 	// Unprocessed 是因请求取消而未处理到的条目数（v4.0.1 安全审查 问题2）：
 	// 这些条目既没动过、也不算失败，单独计数，避免被误报成「索引中不存在」。
 	Unprocessed int `json:"unprocessed,omitempty"`
@@ -250,7 +252,7 @@ func removableReason(path string) string {
 }
 
 // TrashFiles 把选中文件移入各卷的隔离区。
-func (e *Engine) TrashFiles(ctx context.Context, paths []string, groups []TrashGroup) (*TrashResult, error) {
+func (e *Engine) TrashFiles(ctx context.Context, paths []string, groups []TrashGroup, opts ...OpOption) (*TrashResult, error) {
 	// v3.25.0（P1-1）：批量隔离会校验、移动文件并写库，原先完全绕过闸门，
 	// 扫描或转码在跑时照样能并发搬文件。接入后与长任务互斥。
 	// 清理计划、转码替换、剪除片头这些内部调用已持有别的资源组，
@@ -260,11 +262,13 @@ func (e *Engine) TrashFiles(ctx context.Context, paths []string, groups []TrashG
 		return nil, err
 	}
 	defer done("done")
-	return e.trashFilesLocked(ctx, paths, groups)
+	o := e.opOptions(opts)
+	return e.trashFilesLocked(ctx, paths, groups, o.AllowHardlink)
 }
 
 // trashFilesLocked 是 TrashFiles 的实际实现，不加闸门，供已持有任务的内部流程复用。
-func (e *Engine) trashFilesLocked(ctx context.Context, paths []string, groups []TrashGroup) (*TrashResult, error) {
+// allowHardlink 为 true 时放行硬链接文件（v4.6.0）。
+func (e *Engine) trashFilesLocked(ctx context.Context, paths []string, groups []TrashGroup, allowHardlink bool) (*TrashResult, error) {
 	start := time.Now()
 	if len(paths) == 0 {
 		return nil, fmt.Errorf("未选择文件")
@@ -291,6 +295,12 @@ func (e *Engine) trashFilesLocked(ctx context.Context, paths []string, groups []
 			break
 		}
 		p = filepath.Clean(p)
+		// v4.6.0：硬链接文件默认跳过，不搬也不报失败（放行时 allowHardlink 为 true）。
+		if r := hardlinkBlocked(p, allowHardlink); r != "" {
+			snap.Skip(p, r)
+			res.Skipped = append(res.Skipped, p+"："+r)
+			continue
+		}
 		if reason := e.protectedReasonResolved(p); reason != "" {
 			// 预检之后配置可能变化，执行前必须再拦一次
 			snap.Skip(p, reason)
@@ -838,7 +848,8 @@ func alternateNameAt(p string, now time.Time) (string, error) {
 // DeletePermanent 永久删除隔离区文件。
 // 不可逆操作：审计行必须独立提交成功，才允许碰文件（fail-closed）。
 // 审计里存的是获准删除的完整清单；隔离区记录随后被清掉，靠审计行还原「删过什么」。
-func (e *Engine) DeletePermanent(ctx context.Context, ids []int64) *TrashResult {
+func (e *Engine) DeletePermanent(ctx context.Context, ids []int64, opts ...OpOption) *TrashResult {
+	o := e.opOptions(opts)
 	// v3.25.2（P3-5）：永久删除是磁盘写 + 审计写，与扫描 / 转码互斥。
 	done, gerr := e.acquireTask(taskguard.KindTrash, "永久删除隔离文件", taskguard.GroupIO, taskguard.ResDiskIO)
 	if gerr != nil {
@@ -861,6 +872,11 @@ func (e *Engine) DeletePermanent(ctx context.Context, ids []int64) *TrashResult 
 	for _, id := range ids {
 		t, err := e.st.GetTrash(ctx, id)
 		if err != nil || t == nil {
+			continue
+		}
+		// v4.6.0：隔离区里的硬链接文件默认跳过，不删也不报失败（放行时 o.AllowHardlink 为 true）。
+		if r := hardlinkBlocked(t.TrashPath, o.AllowHardlink); r != "" {
+			res.Skipped = append(res.Skipped, t.TrashPath+"："+r)
 			continue
 		}
 		if reason := e.protectedReasonResolved(t.OrigPath); reason != "" {

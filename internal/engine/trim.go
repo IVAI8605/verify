@@ -308,7 +308,7 @@ func (e *Engine) trimOne(ctx context.Context, j TrimJob) (*TrimDone, string) {
 			// 决策 B1：保护目录禁止替换，保留 _trimmed 新文件（不算失败）
 			return done, ""
 		}
-		tr, terr := e.trashFilesLocked(ctx, []string{j.Path}, nil)
+		tr, terr := e.trashFilesLocked(ctx, []string{j.Path}, nil, false)
 		if terr != nil || len(tr.Moved) == 0 {
 			msg := "原文件隔离失败，替换中止（新文件已生成）"
 			entry.Status, entry.ErrorMessage = "replace_failed", msg

@@ -493,7 +493,7 @@ func (e *Engine) TranscodeStart(paths []string, quality, maxRes string) (queued 
 				replaceErr := ""
 				if reason := e.protectedReasonResolved(t.Path); reason != "" {
 					replaceErr = "原文件受保护，未替换（" + reason + "）"
-				} else if tr, terr := e.trashFilesLocked(ctx, []string{t.Path}, nil); terr != nil {
+				} else if tr, terr := e.trashFilesLocked(ctx, []string{t.Path}, nil, false); terr != nil {
 					replaceErr = "原文件移入隔离区失败，未替换：" + terr.Error()
 				} else if len(tr.Moved) == 0 {
 					replaceErr = "原文件移入隔离区失败，未替换"

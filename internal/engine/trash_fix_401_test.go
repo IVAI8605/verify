@@ -146,7 +146,7 @@ func TestTrashFilesCanceledReportsUnprocessed(t *testing.T) {
 	cancel()
 
 	paths := []string{filepath.Join(root, "a.mkv"), filepath.Join(root, "b.mkv")}
-	res, err := e.trashFilesLocked(ctx, paths, nil)
+	res, err := e.trashFilesLocked(ctx, paths, nil, false)
 	if err != nil {
 		t.Fatalf("取消不应返回错误：%v", err)
 	}
