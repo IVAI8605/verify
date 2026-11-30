@@ -122,12 +122,15 @@ v_manifest=$(sed -n 's/^version=//p' packaging/fpk/manifest | head -1)
 v_index=$(sed -n 's/.*id="ver">v\([0-9][0-9.]*\)<.*/\1/p' internal/web/ui/index.html | head -1)
 v_readme=$(sed -n 's/.*当前版本 \*\*v\([0-9][0-9.]*\)\*\*.*/\1/p' README.md | head -1)
 v_changelog=$(awk '/^## v[0-9]/{gsub(/^## v/,"");gsub(/（.*/,"");gsub(/[[:space:]]/,"");print;exit}' CHANGELOG.md)
-vs="$v_server $v_manifest $v_index $v_readme $v_changelog"
+# manifest 的 changelog=vX.Y.Z 前缀必须与版本同步：应用中心「本次更新」直接读这里，
+# 前缀落后会让用户看到旧版本文案（I9 同类缺陷）。
+v_manifest_changelog=$(sed -n 's/^changelog=v\([0-9][0-9.]*\).*/\1/p' packaging/fpk/manifest | head -1)
+vs="$v_server $v_manifest $v_index $v_readme $v_changelog $v_manifest_changelog"
 uniq=$(printf '%s\n' $vs | sort -u | wc -l | tr -d ' ')
 if [ -z "$v_server" ] || [ "$uniq" != "1" ]; then
-	bad "版本号五处不一致：server=$v_server manifest=$v_manifest index=$v_index readme=$v_readme changelog=$v_changelog"
+	bad "版本号不一致：server=$v_server manifest=$v_manifest index=$v_index readme=$v_readme changelog=$v_changelog manifest.changelog=$v_manifest_changelog"
 else
-	ok "版本号五处一致：v$v_server"
+	ok "版本号多处一致：v$v_server（含 manifest.changelog 前缀）"
 fi
 
 printf '[类别门禁 G8 契约·api() 返回值误用]\n'

@@ -18,17 +18,22 @@ if [ "${wizard_enable_guc}" != "true" ]; then
     exit 0
 fi
 
-if [ ! -d /sys/module/i915 ]; then
+# 下列路径允许用环境变量覆盖（仅供回归脚本注入假的 i915/渲染节点/grub），生产默认值与原来一致。
+I915_MODULE_DIR="${I915_MODULE_DIR:-/sys/module/i915}"
+DRI_DIR="${DRI_DIR:-/dev/dri}"
+I915_GUC_PARAM="${I915_GUC_PARAM:-/sys/module/i915/parameters/enable_guc}"
+
+if [ ! -d "${I915_MODULE_DIR}" ]; then
     log_msg "未检测到 Intel i915 驱动，跳过 GuC/HuC 配置"
     exit 0
 fi
 
-if [ ! -e /dev/dri/renderD128 ] && [ ! -e /dev/dri/renderD129 ]; then
+if [ ! -e "${DRI_DIR}/renderD128" ] && [ ! -e "${DRI_DIR}/renderD129" ]; then
     log_msg "未检测到 /dev/dri 渲染节点，跳过 GuC/HuC 配置"
     exit 0
 fi
 
-cur=$(cat /sys/module/i915/parameters/enable_guc 2>/dev/null | tr -d '[:space:]')
+cur=$(cat "${I915_GUC_PARAM}" 2>/dev/null | tr -d '[:space:]')
 log_msg "当前 i915.enable_guc=${cur:-未知}"
 if [ "${cur}" = "3" ]; then
     log_msg "GuC/HuC 已启用，无需修改"
@@ -36,7 +41,7 @@ if [ "${cur}" = "3" ]; then
 fi
 
 # v1.30.1：备份已存在则不覆盖——避免上一次的好备份被这次覆盖掉
-GRUB_FILE=/etc/default/grub
+GRUB_FILE="${GRUB_FILE:-/etc/default/grub}"
 if [ ! -f "${GRUB_FILE}" ]; then
     log_msg "未找到 ${GRUB_FILE}，跳过 GuC/HuC 配置"
     exit 0
@@ -64,14 +69,39 @@ else
 fi
 
 if ! grep -q "i915.enable_guc=3" "${GRUB_FILE}"; then
-    # 兜底：GRUB_CMDLINE_LINUX_DEFAULT 行缺失或格式异常
-    echo 'GRUB_CMDLINE_LINUX_DEFAULT="i915.enable_guc=3"' >> "${GRUB_FILE}"
+    # 兜底：上面的标准双引号 sed 没命中（该行用了单引号 / 无引号等异常格式，或整行缺失）。
+    if grep -q '^GRUB_CMDLINE_LINUX_DEFAULT=' "${GRUB_FILE}"; then
+        # 已有该变量但格式不是标准双引号：用 sed 把 i915.enable_guc=3 追加进已有值，
+        # 保留用户原有的 quiet / console 等参数；绝不能新增第二个同名变量把它们覆盖掉。
+        SQ="'"
+        sed -i -E \
+            -e 's|^(GRUB_CMDLINE_LINUX_DEFAULT="[^"]*)"|\1 i915.enable_guc=3"|' \
+            -e "s|^(GRUB_CMDLINE_LINUX_DEFAULT=${SQ}[^${SQ}]*)${SQ}|\1 i915.enable_guc=3${SQ}|" \
+            -e "s|^(GRUB_CMDLINE_LINUX_DEFAULT=[^[:space:]\"${SQ}]+)\$|\1 i915.enable_guc=3|" \
+            "${GRUB_FILE}"
+    else
+        echo 'GRUB_CMDLINE_LINUX_DEFAULT="i915.enable_guc=3"' >> "${GRUB_FILE}"
+    fi
 fi
 
+# 写入结果复核：写 GRUB 失败（只读文件系统、权限不足、磁盘满等）必须判失败，
+# 不能写不进去还假报「已生效」。
+if ! grep -q "i915.enable_guc=3" "${GRUB_FILE}"; then
+    log_msg "写入 GRUB 失败：未能把 i915.enable_guc=3 写入 ${GRUB_FILE}"
+    exit 1
+fi
+
+# 更新 GRUB 配置：退出码非 0 视为失败（配置没真正生效就不报「已生效」）。
 if command -v update-grub >/dev/null 2>&1; then
-    update-grub >> "${LOG_FILE}" 2>&1
+    if ! update-grub >> "${LOG_FILE}" 2>&1; then
+        log_msg "更新 GRUB 失败：update-grub 退出码非 0，内核参数已写入但需手动执行 update-grub"
+        exit 1
+    fi
 elif command -v grub-mkconfig >/dev/null 2>&1; then
-    grub-mkconfig -o /boot/grub/grub.cfg >> "${LOG_FILE}" 2>&1
+    if ! grub-mkconfig -o /boot/grub/grub.cfg >> "${LOG_FILE}" 2>&1; then
+        log_msg "更新 GRUB 失败：grub-mkconfig 退出码非 0，内核参数已写入但需手动执行 grub-mkconfig"
+        exit 1
+    fi
 else
     log_msg "未找到 update-grub / grub-mkconfig，请手动执行 update-grub"
     exit 0

@@ -21,7 +21,7 @@ mkdir -p "${TRIM_PKGVAR}/data/logs" "${TRIM_PKGVAR}/data/cache"
 CMD="mkdir -p \"${TRIM_PKGVAR}/data\" && exec \"${TRIM_APPDEST}/bin/verify\" --data \"${TRIM_PKGVAR}/data\" --app-dest \"${TRIM_APPDEST}\" --addr \":${PORT}\""
 
 log_msg() {
-    echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> ${LOG_FILE}
+    echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "${LOG_FILE}"
 }
 
 start_process() {
@@ -31,11 +31,18 @@ start_process() {
 
     log_msg "Starting process ..."
     # run cmd to start process
-    bash -c "${CMD}" >> ${LOG_FILE} 2>&1 &
+    bash -c "${CMD}" >> "${LOG_FILE}" 2>&1 &
     # write pid to pidfile
-    printf "%s" "$!" > ${PID_FILE}
+    printf "%s" "$!" > "${PID_FILE}"
     # log_msg "CMD = ${CMD}"
     # log_msg "pid = $!"
+    # 只写 pid 就 return 0 会把「启动即退出」误判为成功。启动后等一下，确认进程真的存活。
+    sleep 1
+    if ! status; then
+        log_msg "启动失败：进程未存活（pid=$(cat "${PID_FILE}" 2>/dev/null)）"
+        rm -f "${PID_FILE}"
+        return 1
+    fi
     return 0
 }
 
@@ -53,8 +60,16 @@ stop_process() {
             return
         fi
 
+        # PID 可能被复用：kill 前用 /proc/<pid>/cmdline 确认这个 PID 确实是我们的 verify 进程，
+        # 否则可能误杀恰好复用了同一 PID 的无关进程。
+        if ! grep -aq "verify" "/proc/${pid}/cmdline" 2>/dev/null; then
+            log_msg "PID ${pid} 的 cmdline 不是 verify 进程（疑似 PID 复用），不发送信号，仅清理 pidfile"
+            rm -f "${PID_FILE}"
+            return 0
+        fi
+
         log_msg "send TERM signal to PID:${pid}..."
-        kill -TERM ${pid} >> ${LOG_FILE} 2>&1
+        kill -TERM "${pid}" >> "${LOG_FILE}" 2>&1
 
         local count=0
         while check_process "${pid}" && [ $count -lt 10 ]; do
@@ -70,6 +85,8 @@ stop_process() {
             rm -f "${PID_FILE}"
         else
             log_msg "process killed... "
+            # 进程已退出，pidfile 必须一并清掉，否则下次 start 会先读到失效 PID。
+            rm -f "${PID_FILE}"
         fi
     fi
 

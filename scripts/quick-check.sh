@@ -175,6 +175,23 @@ else
 	done
 fi
 
+echo "[打包脚本回归]"
+# packaging/fpk/cmd 下的 shell 钩子（install_callback 改 GRUB、main 启停）不经过 Go 测试，
+# 只能在 shell 层回归：用临时目录 + 假 update-grub/假 verify 跑真实脚本。
+pk_fail=""
+for t in packaging/fpk/cmd/test_install_callback.sh packaging/fpk/cmd/test_main.sh; do
+	[ -f "$t" ] || continue
+	if ! bash "$t" >/dev/null 2>&1; then
+		pk_fail="$pk_fail $t"
+	fi
+done
+if [ -z "$pk_fail" ]; then
+	ok "packaging/fpk/cmd 钩子回归通过（install_callback / main）"
+else
+	bad "packaging/fpk/cmd 钩子回归失败：$pk_fail"
+	for t in $pk_fail; do bash "$t" 2>&1 | grep -E 'FAIL|回归：' | head -5; done
+fi
+
 echo "[文档断言]"
 if doc_out=$(bash scripts/check-agents-md.sh 2>&1); then
 	ok "$(printf '%s\n' "$doc_out" | tail -1)"
