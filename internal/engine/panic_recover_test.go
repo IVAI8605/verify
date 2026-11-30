@@ -18,7 +18,33 @@ import (
 
 	"verify/internal/health"
 	"verify/internal/store"
+	"verify/internal/taskguard"
 )
+
+// lastTaskResult 取最近一条指定类型任务的收尾 result（无则空串）。
+func lastTaskResult(e *Engine, kind taskguard.Kind) string {
+	_, hist := e.TaskSnapshot()
+	res := ""
+	for _, r := range hist {
+		if r.Kind == kind {
+			res = r.Result
+		}
+	}
+	return res
+}
+
+// waitTaskResult 轮询等待某类任务写入历史（running 先变 false，doneGuard 稍后才落历史）。
+func waitTaskResult(t *testing.T, e *Engine, kind taskguard.Kind) string {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if r := lastTaskResult(e, kind); r != "" {
+			return r
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return ""
+}
 
 // TestScanPanicRecoversToIdle 回归 E10（扫描）：
 // 在第二批枚举结果入库后 panic，扫描 goroutine 必须 recover 并复位状态。
@@ -68,6 +94,12 @@ func TestScanPanicRecoversToIdle(t *testing.T) {
 	}
 	if e.State().Running {
 		t.Fatal("扫描 panic 后 State.Running 应为 false")
+	}
+	// I2：panic 后必须取消 ctx，残留 walker 不能再往统计里累加（否则会污染下一次扫描）。
+	statsSnap := e.stats.scannedFiles.Load()
+	time.Sleep(100 * time.Millisecond)
+	if got := e.stats.scannedFiles.Load(); got != statsSnap {
+		t.Fatalf("扫描 panic 后仍有残留 walker 在累加统计：%d → %d", statsSnap, got)
 	}
 	if seen < 2 {
 		t.Fatalf("测试钩子应在第 2 批触发，实际只跑了 %d 批", seen)
@@ -122,10 +154,71 @@ func TestHealthPanicRecoversToIdle(t *testing.T) {
 	if e.HealthRunning() {
 		t.Fatal("健康检测 panic 后不应仍显示 running")
 	}
+	// I3：panic 收尾后历史 result 必须是 panic，不能是硬编码的 done（否则前端显示「已完成」）。
+	if got := waitTaskResult(t, e, taskguard.KindHealth); got != "panic" {
+		t.Fatalf("健康检测 panic 后历史 result 应为 panic，实际 %q", got)
+	}
 	// 必须还能再次启动（复位把 cancel 与 running 都清了）。
 	testHealthRunPanicHook = nil
 	if err := e.StartHealth(health.KindEmpty, HealthOptions{Roots: []string{root}}); err != nil {
 		t.Fatalf("panic 复位后应能再次启动检测：%v", err)
 	}
 	_ = waitHealth(t, e)
+}
+
+// TestScanPanicRecordsPanicResult 回归 I3：扫描 panic 后，最近长任务历史里的
+// result 必须是 panic，而不是硬编码的 done（否则前端渲染成「已完成」）。
+// 需要在 taskguard 开启的引擎上跑（默认配置即开启），才会落历史。
+func TestScanPanicRecordsPanicResult(t *testing.T) {
+	e, _, root := newMoveDirEngine(t)
+
+	// 造够 2 批枚举（每批 500）的小文件，再用钩子在第 2 批后注入 panic。
+	const files = 1100
+	for i := 0; i < files; i++ {
+		p := filepath.Join(root, fmt.Sprintf("f-%04d.txt", i))
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var seen int
+	testScanFlushHook = func() {
+		seen++
+		if seen == 2 {
+			panic("测试注入：扫描崩溃（历史 result 校验）")
+		}
+	}
+	t.Cleanup(func() { testScanFlushHook = nil })
+
+	if err := e.StartScanMode(ScanModeQuick); err != nil {
+		t.Fatalf("启动扫描失败：%v", err)
+	}
+	if got := waitTaskResult(t, e, taskguard.KindScan); got != "panic" {
+		t.Fatalf("扫描 panic 后历史 result 应为 panic，实际 %q", got)
+	}
+}
+
+// TestScanPanicRecoverIgnoresStaleSeq 回归 I2：panic 收尾只在扫描序号仍是当前值时
+// 才复位运行态。序号已经变了（用户已发起新扫描）时，旧 goroutine 不得清掉新扫描状态。
+func TestScanPanicRecoverIgnoresStaleSeq(t *testing.T) {
+	e, _, _ := newMoveDirEngine(t)
+
+	e.mu.Lock()
+	e.scanSeq = 2
+	e.running = true
+	e.state = State{Phase: "scan", Running: true, Message: "新扫描运行中"}
+	e.mu.Unlock()
+
+	if e.resetScanAfterPanic(1) {
+		t.Fatal("序号不匹配（旧 goroutine）时不应复位新扫描状态")
+	}
+	if !e.IsRunning() || e.State().Phase != "scan" {
+		t.Fatalf("新扫描状态被旧 goroutine 清掉了：running=%v phase=%q", e.IsRunning(), e.State().Phase)
+	}
+
+	if !e.resetScanAfterPanic(2) {
+		t.Fatal("序号匹配时应复位")
+	}
+	if e.IsRunning() || e.State().Phase != "idle" {
+		t.Fatalf("序号匹配时应收尾成 idle：running=%v phase=%q", e.IsRunning(), e.State().Phase)
+	}
 }

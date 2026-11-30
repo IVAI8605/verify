@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"verify/internal/applog"
 	"verify/internal/config"
@@ -224,17 +225,18 @@ func (e *Engine) RunCleanupPlan(ctx context.Context, id int64) (*CleanupRunResul
 		result += fmt.Sprintf("，失败 %d 个", res.Failed)
 	}
 	errText := ""
-	if runErr != nil {
+	switch {
+	case runErr != nil:
 		result = "执行失败"
 		errText = runErr.Error()
 		applog.Warn("清理计划「%s」失败：%s", p.Name, runErr.Error())
-	} else if res.Failed > 0 {
-		// 部分失败也算未完成：写入 errText，让计划页能看到失败原因而不是「成功」。
-		errText = fmt.Sprintf("%d 个文件移入隔离区失败", res.Failed)
-		if len(res.Errors) > 0 {
-			errText += "：" + strings.Join(res.Errors, "；")
-		}
-		applog.Warn("清理计划「%s」部分失败：%s", p.Name, errText)
+	case res.Failed > 0 || len(res.Errors) > 0:
+		// I1：整组失败（例如 checkKeepOne 拒绝：保留份被并发移走）现在会计入
+		// res.Failed；取消/未处理也落到 Failed 或 Errors。只要有任何失败痕迹就必须
+		// 写 last_error——否则计划页显示「移入 0 个文件」+ 空 last_error，定时任务被
+		// 当成成功，用户永远看不到失败。
+		errText = formatCleanupLastError(res.Failed, res.Errors)
+		applog.Warn("清理计划「%s」执行有失败：%s", p.Name, errText)
 	}
 	if err := e.st.UpdateCleanupPlanResult(ctx, id, now, result, errText); err != nil {
 		applog.Warn("写入清理计划结果失败：%s", err.Error())
@@ -314,9 +316,11 @@ func (e *Engine) executeCleanupPlan(ctx context.Context, p *store.CleanupPlan) (
 		// v4.6.0：清理计划继承配置里的硬链接策略（allow 时放行，否则默认跳过）。
 		tr, terr := e.trashFilesLocked(ctx, paths, []TrashGroup{{Key: g.Key, Members: members}}, e.opOptions(nil).AllowHardlink)
 		if terr != nil {
-			// E3：整组失败必须落日志，而不是只往 Errors 里塞一条就完事（否则定时执行
-			// 失败在 verify.log 里完全看不到）。
+			// E3/I1：整组失败（如保留份已被并发移走，checkKeepOne 拒绝整组）必须计入
+			// 可见失败，而不是只往 Errors 塞一条——否则 res.Failed 仍为 0，计划页和
+			// 定时任务都会把「一个文件都没移走」当成成功。paths 是本来要移走的全部文件。
 			applog.Warn("清理计划「%s」移入隔离区失败（组 %s）：%v", p.Name, g.Key, terr)
+			res.Failed += len(paths)
 			res.Errors = append(res.Errors, terr.Error())
 			continue
 		}
@@ -337,6 +341,11 @@ func (e *Engine) executeCleanupPlan(ctx context.Context, p *store.CleanupPlan) (
 		// E3：失败计入 Failed（不再并进 Skipped）；跳过只算 tr.Skipped（硬链接等策略跳过）。
 		res.Failed += len(tr.Failed)
 		res.Skipped += len(tr.Skipped)
+		// I1：取消导致剩余项未处理时，同样不能算「成功」——计入可见失败，错误文案
+		// trashFilesLocked 已塞进 tr.Errors，稍后统一并入 res.Errors。
+		if tr.Unprocessed > 0 {
+			res.Failed += tr.Unprocessed
+		}
 		if len(tr.Errors) > 0 {
 			applog.Warn("清理计划「%s」组 %s 有 %d 个文件移入隔离区失败：%s",
 				p.Name, g.Key, len(tr.Failed), strings.Join(tr.Errors, "；"))
@@ -560,6 +569,54 @@ func pickCleanupKeep(files []store.FileRow, strategy string) (int, bool) {
 		}
 	}
 	return best, true
+}
+
+// 清理计划 last_error 的展示上限（M1）：失败原因只列前几条，整体别把字段撑爆。
+const (
+	cleanupLastErrorMaxItems = 3
+	cleanupLastErrorMaxBytes = 2000
+)
+
+// formatCleanupLastError 把一次执行的失败摘要压成计划页可读的一段（M1）：
+// 最多列前 3 条原因，多出的只报总数并指向日志；整体不超过 2000 字节，
+// 超长按 UTF-8 边界截断，避免 last_error 字段无限膨胀、页面被撑坏。
+func formatCleanupLastError(failed int, errs []string) string {
+	var b strings.Builder
+	if failed > 0 {
+		fmt.Fprintf(&b, "%d 个文件移入隔离区失败", failed)
+		if len(errs) > 0 {
+			b.WriteString("：")
+		}
+	}
+	shown := errs
+	if len(shown) > cleanupLastErrorMaxItems {
+		shown = shown[:cleanupLastErrorMaxItems]
+	}
+	b.WriteString(strings.Join(shown, "；"))
+	if len(errs) > cleanupLastErrorMaxItems {
+		if b.Len() > 0 {
+			b.WriteString("；")
+		}
+		fmt.Fprintf(&b, "等 %d 条，详见日志", len(errs))
+	}
+	return truncateUTF8Bytes(b.String(), cleanupLastErrorMaxBytes)
+}
+
+// truncateUTF8Bytes 把字符串截到不超过 max 字节，且不切断多字节字符（补一个省略号）。
+func truncateUTF8Bytes(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	const ellipsis = "…"
+	limit := max - len(ellipsis)
+	if limit < 0 {
+		limit = 0
+	}
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + ellipsis
 }
 
 // cleanupSize 把字节数转成便于阅读的容量描述。

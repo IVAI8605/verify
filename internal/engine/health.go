@@ -164,8 +164,9 @@ func (e *Engine) StartHealth(kind health.Kind, opt HealthOptions) error {
 		if e.hs.progress.TaskID == taskID {
 			e.hs.progress.Status = HealthIdle
 			e.hs.progress.UpdatedAt = time.Now().Unix()
+			// 只在 TaskID 匹配时清 cancel：否则用户已发起新检测，清掉会把它的取消句柄弄丢。
+			e.hs.cancel = nil
 		}
-		e.hs.cancel = nil
 		e.hs.mu.Unlock()
 		cancel()
 		return errors.New("扫描进行中，稍后再试")
@@ -179,19 +180,23 @@ func (e *Engine) StartHealth(kind health.Kind, opt HealthOptions) error {
 		if e.hs.progress.TaskID == taskID {
 			e.hs.progress.Status = HealthIdle
 			e.hs.progress.UpdatedAt = time.Now().Unix()
+			// 同上：只在仍是本次检测时清 cancel。
+			e.hs.cancel = nil
 		}
-		e.hs.cancel = nil
 		e.hs.mu.Unlock()
 		cancel()
 		return gerr
 	}
 	go func() {
 		defer cancel()
-		defer doneGuard("done")
+		// I3：任务历史的 result 不能硬编码 done——panic 收尾后历史会显示「已完成」。
+		res := "done"
+		defer func() { doneGuard(res) }()
 		// E10：健康检测同样跑在独立 goroutine 里，panic 会崩掉整个进程。
 		// 兜住后把进度复位成 idle，避免界面永远显示「检测中」且无法再次启动。
 		defer func() {
 			if r := recover(); r != nil {
+				res = "panic"
 				applog.Error("健康检测协程异常退出（已复位）：%v", r)
 				e.hs.mu.Lock()
 				if e.hs.progress.TaskID == taskID {
@@ -199,8 +204,9 @@ func (e *Engine) StartHealth(kind health.Kind, opt HealthOptions) error {
 					e.hs.progress.Current = ""
 					e.hs.progress.Message = "检测异常中断，请重试"
 					e.hs.progress.UpdatedAt = time.Now().Unix()
+					// 只在 TaskID 匹配时清 cancel，避免清掉用户新发起检测的取消句柄。
+					e.hs.cancel = nil
 				}
-				e.hs.cancel = nil
 				e.hs.mu.Unlock()
 				e.pushHealth()
 				e.Bus.Publish(Event{Type: "update"})

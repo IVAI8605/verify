@@ -63,10 +63,13 @@ type Engine struct {
 	runner  atomic.Pointer[video.Runner]
 	AppDest string
 
-	mu          sync.Mutex
-	state       State
-	running     bool
-	cancel      context.CancelFunc
+	mu      sync.Mutex
+	state   State
+	running bool
+	cancel  context.CancelFunc
+	// scanSeq 是扫描序号（I2）：每次 StartScanMode 递增，panic 收尾据此判断
+	// 自己是否仍是「当前这次扫描」，序号变了就不复位，避免清掉新扫描的运行态。
+	scanSeq     uint64
 	lastPublish time.Time
 
 	vmu         sync.Mutex
@@ -774,6 +777,10 @@ func (e *Engine) StartScanMode(mode ScanMode) error {
 		e.mu.Unlock()
 		return fmt.Errorf("扫描正在进行中")
 	}
+	// I2：给每次扫描发一个序号。panic 收尾时只有序号仍是当前值才允许复位——
+	// 否则用户已经在旧 goroutine 收尾前重新发起扫描，复位会把新扫描的状态/取消句柄清掉。
+	e.scanSeq++
+	seq := e.scanSeq
 	ctx, cancel := context.WithCancel(context.Background())
 	e.cancel = cancel
 	e.running = true
@@ -816,32 +823,54 @@ func (e *Engine) StartScanMode(mode ScanMode) error {
 		return gerr
 	}
 	go func() {
-		defer doneGuard("done")
+		// I2：panic 时也必须取消 ctx，否则 walker 子 goroutine 会一直阻塞在 items<-…，
+		// 继续往 e.stats 里累加，污染紧接着发起的新扫描；正常返回时这一句只是无害收尾。
+		defer cancel()
+		// I3：任务历史的 result 不能硬编码 done——panic 收尾后历史会显示「已完成」。
+		// 用变量承接、在 recover 里改成 panic；doneGuard 在 recover 之后执行，能拿到新值。
+		res := "done"
+		defer func() { doneGuard(res) }()
 		// E10：扫描跑在独立 goroutine 里，一次 panic 会直接崩掉整个进程（连带正在跑的
 		// 转码/健康检测全部丢失）。这里兜住 panic，并把状态复位成 idle，
-		// 让界面不再卡在「扫描中」，用户可以重试。doneGuard 仍由外层 defer 释放。
+		// 让界面不再卡在「扫描中」，用户可以重试。
 		defer func() {
 			if r := recover(); r != nil {
+				res = "panic"
 				applog.Error("扫描协程异常退出（已复位为 idle）：%v", r)
-				e.mu.Lock()
-				e.running = false
-				e.cancel = nil
-				e.state.Running = false
-				e.state.Phase = "idle"
-				e.state.Current = ""
-				e.state.Message = "扫描异常中断，请重试"
-				e.state.FinishedAt = time.Now().Unix()
-				e.mu.Unlock()
-				// 冻结的概览缓存必须解冻，否则界面数字会一直停在旧值。
-				e.st.SetCountsFrozen(false)
-				e.bumpVersion()
-				e.publishProgress(true)
-				e.Bus.Publish(Event{Type: "update"})
+				if !e.resetScanAfterPanic(seq) {
+					// 序号已变：用户已发起新扫描，旧 goroutine 不允许动它的运行态。
+					applog.Warn("扫描协程崩溃收尾时检测到已有新扫描，跳过状态复位")
+				}
 			}
 		}()
 		e.runScan(ctx, mode)
 	}()
 	return nil
+}
+
+// resetScanAfterPanic 把扫描运行态整体复位成 idle（I2）。
+// 只有当前序号仍等于启动时捕获的 seq 才复位，避免旧 goroutine 的 panic 收尾
+// 清掉用户新发起扫描的 running / cancel / 计数冻结状态。返回是否真的复位。
+func (e *Engine) resetScanAfterPanic(seq uint64) bool {
+	e.mu.Lock()
+	if e.scanSeq != seq {
+		e.mu.Unlock()
+		return false
+	}
+	e.running = false
+	e.cancel = nil
+	e.state.Running = false
+	e.state.Phase = "idle"
+	e.state.Current = ""
+	e.state.Message = "扫描异常中断，请重试"
+	e.state.FinishedAt = time.Now().Unix()
+	e.mu.Unlock()
+	// 冻结的概览缓存必须解冻，否则界面数字会一直停在旧值。
+	e.st.SetCountsFrozen(false)
+	e.bumpVersion()
+	e.publishProgress(true)
+	e.Bus.Publish(Event{Type: "update"})
+	return true
 }
 
 // recomputeGroupTags 重算所有参与分组的标签值（v2.7.0）。
@@ -1979,6 +2008,10 @@ func copyGroups(groups []store.Group) []store.Group {
 			out[i].Files = files
 		}
 	}
+	// 注意：上面只深拷贝 Files 切片本身，FileRow 里的 Tags 仍与原切片共享同一底层数组。
+	// 前提是 TagValue 只有 Name/Value 两个值字段，且唯一写点 store.AttachFileTags 是
+	// 「整体赋值新切片」、从不原地改元素，调用方也只读不写；满足这些前提才安全共享 header。
+	// 若以后有人改成原地追加/修改 Tags，必须在这里一并深拷贝，否则会把标签串到缓存副本上。
 	return out
 }
 

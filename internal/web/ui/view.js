@@ -465,7 +465,10 @@ function taskHistoryHtml(){
   const rows = merged.slice(0, 3).map(g => {
     const t = g.first;
     const label = t.name || kindText[t.kind] || t.kind || '任务';
-    const result = t.result === 'canceled' ? '已取消' : (t.result === 'done' ? '已完成' : (t.result || ''));
+    const result = t.result === 'canceled' ? '已取消'
+      : t.result === 'done' ? '已完成'
+      : t.result === 'panic' ? '异常中断'
+      : (t.result || '');
     return `<div class="asrow" style="justify-content:space-between;align-items:center;padding:2px 0;gap:8px">
       <span>${esc(label)}${g.count > 1 ? ` <span class="badge">×${g.count}</span>` : ''}</span>
       <span class="hint">${esc(result)} · ${fmtT(Number(t.finished_at || 0) * 1e9)}</span>
