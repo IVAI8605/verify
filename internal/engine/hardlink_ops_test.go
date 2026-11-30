@@ -232,3 +232,33 @@ func TestRenameHealthFilesSkipsHardlink(t *testing.T) {
 		t.Fatalf("应改名为 clip.mp4：%v", err)
 	}
 }
+
+// TestRenameHealthFilesHonorsConfigAllowHardlink 回归：配置 hardlink_policy=allow 时，
+// 即使请求没带 HealthRenameExtra.AllowHardlink，健康改名也应真正改名而不是跳过。
+func TestRenameHealthFilesHonorsConfigAllowHardlink(t *testing.T) {
+	root := t.TempDir()
+	useScanRoot(t, root)
+	e, _ := newHealthTestEngine(t)
+	// 把配置切到 allow：直接改 engine 持有的 config.Manager。
+	cfgAllow := e.cfg.Get()
+	cfgAllow.HardlinkPolicy = "allow"
+	if err := e.cfg.Replace(cfgAllow); err != nil {
+		t.Fatalf("切换到 allow 配置失败：%v", err)
+	}
+	ctx := context.Background()
+
+	head := append([]byte{0x00, 0x00, 0x00, 0x18}, []byte("ftypisom")...)
+	_, hard := hardlinkPair(t, root, "a.mp4", "clip.MP4", head)
+
+	// 不放 HealthRenameExtra：仅凭配置 allow 应放行，正常改名（clip.MP4 → clip.mp4）。
+	res := e.RenameHealthFiles(ctx, health.KindExt, []string{hard}, health.NameOptions{}, false)
+	if len(res.Skipped) != 0 {
+		t.Fatalf("配置 allow 时不应跳过：%v", res.Skipped)
+	}
+	if res.Done != 1 {
+		t.Fatalf("配置 allow 时应改名成功：%+v", res)
+	}
+	if _, err := os.Stat(filepath.Join(root, "clip.mp4")); err != nil {
+		t.Fatalf("应改名为 clip.mp4：%v", err)
+	}
+}

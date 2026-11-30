@@ -1265,12 +1265,15 @@ async function moveDirConfirm(){
     return;
   }
   S.moveDirTask = r.task_id || 0;
+  // v4.6.0：目录因成员是硬链接被整体拒绝时，后端回 Error=""、Files=0、skipped 非空，
+  // 这种「一个文件都没动」的结果不能报「目录已移动」，也不能给撤销按钮。
+  const skippedOnly = Number(r.files) === 0 && skippedHardlinks(r).length > 0;
   const html = `<div class="hint" style="margin-bottom:10px">${esc(j.src)}<br>→ ${esc(j.dst)}</div>
     <div class="hint">索引同步 ${Number(r.files) || 0} 行，健康结论 ${Number(r.health) || 0} 条。${Number(r.missing) ? Number(r.missing) + ' 个文件原本不在索引（如零字节），随目录移动无需改写。' : ''}</div>
     ${skippedSectionHtml(r)}
-    <div class="pm-actions">${S.moveDirTask ? `<button class="btn ghost" data-act="move-dir-undo-now">撤销本次移动</button>` : ''}
+    <div class="pm-actions">${(!skippedOnly && S.moveDirTask) ? `<button class="btn ghost" data-act="move-dir-undo-now">撤销本次移动</button>` : ''}
     <button class="btn primary" data-act="modal-cancel">关闭</button></div>`;
-  setModal('目录已移动', html, null);
+  setModal(skippedOnly ? '目录未移动：有硬链接被跳过' : '目录已移动', html, null);
   S.moveDirPending = null;
   S.moveDirSrc = null;
   await refreshStatus();

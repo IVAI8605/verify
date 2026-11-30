@@ -127,6 +127,9 @@ func (e *Engine) RenameHealthFiles(ctx context.Context, kind health.Kind, paths 
 	// v3.10.0 SYNC-01：改名批次结束后统一写回索引，避免每条都跑一次 UpdatePath 重算指纹。
 	renamed := make([][2]string, 0, len(paths))
 	workers := healthRenameWorkers()
+	// v4.6.0：请求级放行（HealthRenameExtra.AllowHardlink）或配置 hardlink_policy=allow，
+	// 任一满足即放行硬链接。必须在批循环外算一次，循环内不要重复读配置。
+	allow := ex.AllowHardlink || e.opOptions(nil).AllowHardlink
 
 	for start := 0; start < len(paths); start += healthRenameBatch {
 		if ctx.Err() != nil {
@@ -139,11 +142,11 @@ func (e *Engine) RenameHealthFiles(ctx context.Context, kind health.Kind, paths 
 		batch := paths[start:end]
 		// v4.6.0：未放行硬链接时，先把本批硬链接挑出来跳过——不改名、不算失败，
 		// 记入 res.Skipped 并 snap.Skip，避免对账把它们误报成不一致。
-		if !ex.AllowHardlink {
+		if !allow {
 			filtered := make([]string, 0, len(batch))
 			for _, p := range batch {
 				p = filepath.Clean(p)
-				if r := hardlinkBlocked(p, false); r != "" {
+				if r := hardlinkBlocked(p, allow); r != "" {
 					snap.Skip(p, r)
 					res.Skipped = append(res.Skipped, p+"："+r)
 					continue
