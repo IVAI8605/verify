@@ -117,7 +117,7 @@ bash scripts/build-fpk.sh
 会话成本主要来自「整文件读入」和「全量命令输出」。按下面做，质量不降：
 
 1. **定位再读**：改大文件前先拿行号索引，再用 `Read(offset/limit)` 只读目标段。`bash scripts/code-map.sh` 列出建议按需阅读的文件；`bash scripts/code-map.sh internal/web/ui/view.js` 输出该文件的顶层声明行号。不要整读单个 JS 模块（`view.js`/`api.js` 仍各约 1500 行）。
-2. **一条命令验证**：`bash scripts/quick-check.sh` 依次跑 gofmt、`GOOS=linux go vet ./...`、工作区改动包的测试、`check-agents-md.sh`，失败才展开末尾日志。Windows 无法编译的包会标 `SKIP`，以 CI 为准；发版前用 `--all` 跑本机全部可编译包，`-race` 与 lint 交给 CI。
+2. **一条命令验证**：`bash scripts/quick-check.sh` 依次跑 gofmt、`GOOS=linux go vet ./...`、工作区改动包的测试、`check-agents-md.sh`，失败才展开末尾日志。Windows 无法编译的包会标 `SKIP`，以 CI 为准；非 linux 主机上与 `scripts/platform-noise.txt` 登记项同名的失败也报 `SKIP`（平台差异，清单外仍照常阻断）；发版前用 `--all` 跑本机全部可编译包，`-race` 与 lint 交给 CI。
 3. **读历史要有边界**：`CHANGELOG.md` 只读前 60 行（新版本段插在开头说明行之后）；`docs\` 下的方案文档先读文件头部「阅读顺序」，不整读几十 KB 的旧报告；`.workbuddy/memory` 只读 `MEMORY.md` 与当日文件。
 4. **不重复求证**：技术约束、版本号位置、真机路径、发布流程等文档已写明的事实直接引用；只有怀疑文档过期时才核对代码。
 5. **CI 日志按需取**：只看失败步骤 `gh run view <run-id> --log-failed | tail -40`；成功只记结论，不拉全量日志。
@@ -132,6 +132,7 @@ bash scripts/build-fpk.sh
 | 接口 / 鉴权 / 路径校验 | `server.go` 相关段 + 本文「安全与权限」 |
 | 数据 / schema / 候选查询 | `store.go` 相关段 + 本文「代码风格」数据库条 |
 | 发版 | 本文「版本与发布」 |
+| 真机运行时审计（合成语料跑扫描/去重/隔离/恢复） | `tools/runtime-audit/README.md`，配置在 `cache/runtime-audit/config.json`（已忽略，不进库） |
 | 接手 / 交接 / 续接会话 | `README.md` + 本文件 + `CHANGELOG.md` 顶部版本段，再按需看 `docs\` |
 
 #### 审查范围白名单（审查类会话开场先定范围）

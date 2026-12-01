@@ -66,7 +66,9 @@ bash scripts/quick-check.sh
 bash scripts/check-gates-category.sh
 ```
 
-前端为零构建的原生 JS/CSS，由 `go:embed` 内嵌，无 CDN、无运行时依赖。`webtypes/types.d.ts` 由后端响应契约自动生成，改响应字段后运行 `python3 tools/gen_types.py`。
+前端为零构建的原生 JS/CSS，由 `go:embed` 内嵌，无 CDN、无运行时依赖。`webtypes/types.d.ts` 由后端响应契约自动生成，改响应字段后运行 `python3 tools/gen_types.py`（Windows 上通常只有 `python`）。
+
+真机运行时审计脚本在 `tools/runtime-audit/`：用合成语料 + HTTP/SSH 探针核对扫描、去重、隔离、恢复等真实行为，机器地址与路径从 `cache/runtime-audit/config.json` 读取（该目录已忽略，不进版本库）。用法见 [tools/runtime-audit/README.md](tools/runtime-audit/README.md)。
 
 ## 文档
 
