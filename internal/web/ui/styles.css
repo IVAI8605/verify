@@ -727,9 +727,10 @@ th[data-sort-col].sorted[data-sort-dir="-1"]::after{content:' ▼';font-size:var
 /* ---------- 结果页行右键/长按菜单（v4.6.4） ---------- */
 .ctxmenu{position:fixed;z-index:var(--z-dropdown);min-width:200px;max-width:min(360px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow-y:auto;padding:var(--space-3xs);background:var(--color-key-face);border:var(--rule-hair) solid var(--color-rule-2);border-radius:var(--radius-input);box-shadow:var(--shadow-menu);font-size:var(--text-sm)}
 .ctxhead{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:var(--space-2xs) var(--space-xs);color:var(--color-muted);font-size:var(--text-xs);border-bottom:var(--rule-hair) solid var(--color-rule);margin-bottom:var(--space-3xs)}
-.ctxitem{display:block;width:100%;text-align:left;border:0;background:none;padding:var(--space-2xs) var(--space-xs);border-radius:var(--radius-input);font-size:var(--text-sm);color:var(--color-ink);cursor:pointer;white-space:nowrap}
+.ctxitem{display:flex;align-items:center;justify-content:space-between;gap:var(--space-md);width:100%;text-align:left;border:0;background:none;padding:var(--space-2xs) var(--space-xs);border-radius:var(--radius-input);font-size:var(--text-sm);color:var(--color-ink);cursor:pointer;white-space:nowrap}
 .ctxitem:hover:not(:disabled){background:var(--color-paper-2)}
 .ctxitem:disabled{color:var(--color-muted);opacity:.55;cursor:not-allowed}
+.ctxhint{color:var(--color-muted);font-size:var(--text-xs);font-family:var(--font-mono)}
 .ctxsep{height:var(--rule-hair);background:var(--color-rule);margin:var(--space-3xs) 0}
 /* 触屏长按会先触发系统「文本选择/放大镜」弹层，行上关掉 callout 让自定义菜单先出来 */
 #groupList tbody tr[data-path]{-webkit-touch-callout:none}

@@ -64,6 +64,59 @@ function filtersActive(){
 
 function normPath(p){ return String(p || '').replace(/[\\\\]+/g, '/'); }
 
+// mapNasToExtPath（v4.6.5）：按「设置 → 路径与安全 → 导出时的路径换算」里的
+// config.path_maps，把 NAS 内部路径换成电脑能访问的 SMB/UNC 或映射盘路径。
+// 规则与后端 internal/config/pathmap.go 的 ToExt 一致：后端已按 NAS 前缀长度降序排好，
+// 这里先匹配目录边界（/vol1/media 不会误配 /vol1/media2）。未命中返回空串，
+// 调用方必须据此提示用户，不能拿原 NAS 路径当电脑路径去打开。
+function mapNasToExtPath(nasPath){
+  const maps = (S.status && S.status.config && S.status.config.path_maps) || [];
+  const core = String(nasPath || '').replace(/\/+$/, '');
+  if (!core) return '';
+  for (const m of maps) {
+    const nas = String(m.nas || '');
+    if (!nas || (core !== nas && !core.startsWith(nas + '/'))) continue;
+    const rest = core.slice(nas.length).replace(/\//g, '\\');
+    return String(m.ext || '').replace(/\//g, '\\') + rest;
+  }
+  return '';
+}
+
+// extPathToFileURL：把电脑侧路径转成 file URL，供 .url 快捷方式使用。
+// UNC（\\NAS\share\…）→ file://NAS/share/…；盘符（U:\…）→ file:///U:/…。
+// 逐段 encodeURIComponent，避免空格、中文、# 把 URL 截断；盘符的冒号保留。
+function extPathToFileURL(extPath){
+  const p = String(extPath || '').replace(/\\/g, '/');
+  if (!p) return '';
+  const segs = p.split('/').map((s, i) => {
+    if (!s) return '';
+    if (i === 0 && /^[A-Za-z]:$/.test(s)) return s;
+    return encodeURIComponent(s);
+  });
+  const body = segs.join('/');
+  return p.startsWith('//') ? 'file:' + body : 'file:///' + body.replace(/^\/+/, '');
+}
+
+// extPathToSmbURL：UNC 映射可再给一份 smb:// 链接（macOS Finder / 已注册 SMB 协议的系统可用）；
+// 盘符映射没有可对应的 smb://，返回空串。Windows 浏览器一般没有 smb: 处理器，界面会注明。
+function extPathToSmbURL(extPath){
+  const p = String(extPath || '').replace(/\\/g, '/');
+  if (!p.startsWith('//')) return '';
+  const body = p.slice(2).split('/').map(s => s ? encodeURIComponent(s) : '').join('/');
+  return 'smb://' + body;
+}
+
+// extDirPath 取电脑侧路径的所在目录；盘符根补回尾反斜杠（U: → U:\），
+// 供 .url 快捷方式打开目录而不是用默认程序打开文件。
+function extDirPath(extPath){
+  const s = String(extPath || '');
+  const i = Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/'));
+  if (i < 0) return s;
+  const d = s.slice(0, i);
+  return /^[A-Za-z]:$/.test(d) ? d + '\\' : d;
+}
+
+
 // fsPathError v3.7.2：粘贴路径的格式校验，返回空串表示格式通过。
 // 只查「写法」不管权限——是否真的被飞牛授权由 /api/fs/list 的服务端探测决定；
 // 前端先挡掉明显无效的输入（相对路径、.. 逃逸、反斜杠），避免把垃圾值写进配置（P-20）。

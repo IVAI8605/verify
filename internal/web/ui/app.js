@@ -475,6 +475,7 @@ async function runRowContextAction(act, targets){
   const t = targets[0];
   if (act === 'preview') { openPreview(t.path, t.name); return; }
   if (act === 'props') { showFileProps(t.path); return; }
+  if (act === 'open-ext') { showComputerLocation(t.path); return; }
   if (act === 'copy-path') { await copyText(targets.map(x => x.path).join('\n'), '已复制 ' + targets.length + ' 个路径'); return; }
   if (act === 'copy-name') { await copyText(targets.map(x => x.name).join('\n'), '已复制 ' + targets.length + ' 个文件名'); return; }
   if (act === 'copy-dir') {
@@ -547,6 +548,34 @@ document.addEventListener('click', async (ev) => {
 });
 
 document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closeRowContextMenu(); });
+// v4.6.5：结果页单选行 Ctrl/Cmd+Enter 等价右键「打开电脑位置（SMB）」。
+document.addEventListener('keydown', (ev) => {
+  if (!(ev.ctrlKey || ev.metaKey) || ev.key !== 'Enter') return;
+  const ae = document.activeElement;
+  if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable)) return;
+  if (S.tab !== 'results' || S.rowSel.size !== 1) return;
+  if (($('modal') && $('modal').classList.contains('show')) || ($('dirModal') && $('dirModal').classList.contains('show'))) return;
+  ev.preventDefault();
+  showComputerLocation([...S.rowSel][0]);
+});
+// downloadURLShortcut：生成 Windows Internet Shortcut（.url），内容指向电脑侧目录的 file URL。
+// 浏览器的安全边界不允许网页直接拉起 explorer.exe，这是能做到的“由系统打开资源管理器”。
+function downloadURLShortcut(path, name){
+  const ext = mapNasToExtPath(path);
+  if (!ext) { toast('该路径没有命中映射，请先到设置配置路径换算', 'err'); return; }
+  const url = extPathToFileURL(extDirPath(ext));
+  if (!url) { toast('无法生成快捷方式地址', 'err'); return; }
+  const content = '[InternetShortcut]\r\nURL=' + url + '\r\nIconIndex=0\r\n';
+  const blob = new Blob([content], { type: 'application/internet-shortcut' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'verify-' + String(name || 'location').replace(/[\\/:*?"<>|]/g, '_') + '.url';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  toast('已下载 .url 快捷方式：双击后由系统在资源管理器打开', 'ok');
+}
 // 结果列表滚动时菜单跟随的仍是旧坐标，直接收起；菜单内部滚动不算。
 document.addEventListener('scroll', (ev) => {
   if (ev.target && ev.target.closest && ev.target.closest('#rowMenu')) return;
@@ -574,6 +603,11 @@ document.addEventListener('click', async (ev) => {
     if (fn) { try { await fn(); } catch(e) { toast(e.message, 'err'); } }
     return;
   }
+  if (act === 'loc-copy') { await copyText(el.dataset.ext || '', '已复制电脑路径，可粘贴到资源管理器地址栏'); return; }
+  if (act === 'loc-copy-dir') { await copyText(el.dataset.ext || '', '已复制所在目录，可粘贴到资源管理器地址栏'); return; }
+  if (act === 'loc-copy-smb') { await copyText(el.dataset.smb || '', '已复制 smb:// 链接'); return; }
+  if (act === 'loc-url') { downloadURLShortcut(el.dataset.path || '', el.dataset.name || ''); return; }
+  if (act === 'loc-goto-settings') { closeModal(); S.setPane = 'paths'; await switchTab('settings'); return; }
   if (act === 'big-crop') {
     S.bigCrop = el.value; S.bigCrop = S.bigCrop === 'all' ? '' : S.bigCrop; S.bigSel = new Set();
     await loadBig(); return;

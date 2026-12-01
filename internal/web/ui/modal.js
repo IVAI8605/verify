@@ -704,7 +704,8 @@ const HELP_SECTIONS = [
     <p><b>相似视频</b>：音频指纹 + 画面缩略图，识别转载、二次压缩的视频；「忽略片头/片尾」可避开片头差异。</p>
     <p><b>相同片头</b>：只比较视频开头 N 秒，找共用片头但正片不同的视频。</p>
     <p><b>结果页通用</b>：顶部统计条显示组数/文件数/总大小/可释放空间；可按可节省空间、组总大小、文件数量、名称、类型排序（后端全局排序，翻页一致）；点组标题折叠/展开；勾选后可用顶部操作（移入隔离区 / 移动到… / 繁简转换 / 入转码队列等），组内还可「统一命名」。</p>
-    <p><b>文件行右键菜单</b>：在文件行上点右键（触屏长按约半秒）可预览、查看属性、复制路径/文件名/所在目录、改名、统一命名、加入转码队列或移入隔离区。右键未选中的行会先选中该行；右键已在多选中的行则保持多选，复制类操作作用于整批，只对单项有效的操作会置灰。属性面板直接显示索引里的大小、时间、硬链接数、哈希与媒体信息，不会为查看属性额外读盘。</p>` },
+    <p><b>文件行右键菜单</b>：在文件行上点右键（触屏长按约半秒）可预览、查看属性、打开电脑位置（SMB）、复制路径/文件名/所在目录、改名、统一命名、加入转码队列或移入隔离区。右键未选中的行会先选中该行；右键已在多选中的行则保持多选，复制类操作作用于整批，只对单项有效的操作会置灰。属性面板直接显示索引里的大小、时间、硬链接数、哈希与媒体信息，不会为查看属性额外读盘。</p>
+    <p><b>打开电脑位置（SMB）</b>：单选一行后按 <code>Ctrl/Cmd+Enter</code> 或右键选该项。浏览器不能直接启动电脑的资源管理器，这里按「路径换算」给出电脑侧的真实路径，可复制所在目录粘贴到资源管理器地址栏，或下载 <code>.url</code> 快捷方式双击打开；没配映射时会提示去设置，不会打开错误位置。</p>` },
   { id:'assist', title:'选择助手与筛选器', body:`
     <p>左侧「选择助手」是批量标记工具：<b>组级标记</b>（每组保留一个/只标记一个）、<b>偏好标记</b>（按大小/时间等偏好挑保留者）、<b>按路径标记</b>（优先保留指定目录）；窄屏时列表在前、助手在后。</p>
     <p><b>筛选器</b>：按标记状态（已标记/未标记/部分勾选/已保护）与范围（组数/组大小/单文件大小/文件大小/扩展名/关键词/修改时间）收窄列表；筛选后操作只作用于筛选结果，支持「标记→收窄→再标记」多轮工作流。</p>
@@ -743,7 +744,7 @@ const HELP_SECTIONS = [
     <p><b>不扫描的文件夹</b>：整个目录连同子目录都不看，结果里也不会出现。适合放私有目录、缓存目录。</p>
     <p><b>受保护的文件夹</b>：照样扫描、照样显示，但删不掉——「移入隔离区」和「永久删除」都会被拦住。隔离区本身永远受保护。</p>
     <p><b>按名字排除的文件夹</b>：只写名字不管层级，比如 @eaDir、#recycle，任何位置出现都会跳过。</p>
-    <p><b>导出时的路径换算</b>：只对 DC5 格式导出有效，写法是「NAS 路径 = Windows 能看到的路径」。配好之后，Windows 上的 Duplicate Cleaner 才能打开文件、显示缩略图。</p>
+    <p><b>导出时的路径换算</b>：写法是「NAS 路径 = Windows 能看到的路径」，例如 <code>/vol1/1000/电影 = \\NAS\电影</code> 或 <code>/vol1/1000/电影 = Z:\电影</code>。DC5 格式导出用它定位文件；结果页右键「打开电脑位置（SMB）」也用它换算电脑侧路径，配一次两处都生效，改完不用重扫。</p>
     <p><b>访问密码</b>：首次打开页面时设置，至少 8 位，之后每次打开都要输入；可在设置页修改。密码只保存加盐哈希，不写进日志或配置文件明文。忘记密码可停止应用，从数据目录的 config.json 删除 password_hash；若还留有 access_token，也一并删除，重启后重新设置。</p>` },
   { id:'cache', title:'缓存与内存', body:`
     <p><b>缩略图可用内存</b>：给缩略图留多少内存。0 表示按机器内存自动算：8G 给 1G、16G 给 2G、32G 给 4G、64G 给 8G。超了自动淘汰最旧的，不会把内存撑爆。</p>
@@ -1122,6 +1123,48 @@ function showFileProps(path){
   const html = `<table class="proptable"><tbody>${rows.join('')}</tbody></table>
     <div class="pm-actions"><button class="btn primary" data-act="modal-cancel">关闭</button></div>`;
   setModal('文件属性', html, null);
+}
+
+// showComputerLocation（v4.6.5）：结果页右键「打开电脑位置（SMB）」。
+// 浏览器的安全边界不允许网页直接启动本机资源管理器，因此这里不假装能“一键打开”：
+// 有路径映射时给出电脑侧真实路径，并给两种可落地的方式——复制到资源管理器地址栏、
+// 下载 .url 快捷方式由系统打开；没有映射时明确停在提示页，绝不拿 NAS 路径冒充电脑路径。
+function showComputerLocation(path){
+  const ext = mapNasToExtPath(path);
+  const name = path.split('/').pop() || 'location';
+  if (!ext) {
+    const maps = (S.status && S.status.config && S.status.config.path_maps) || [];
+    const list = maps.length
+      ? maps.map(m => `<li><code>${esc(m.nas)}</code> → <code>${esc(m.ext)}</code></li>`).join('')
+      : '<li>当前还没有配置任何路径映射</li>';
+    setModal('打开电脑位置（SMB）', `
+      <div class="warnbox">这个文件的 NAS 路径没有命中任何「路径换算」，无法确定它在你电脑上的位置。为避免打开错误的地方，这里不会自动跳转。</div>
+      <p class="hint">NAS 路径：<span class="mono">${esc(path)}</span></p>
+      <p>请在「设置 → 路径与安全 → 导出时的路径换算」里添加一行，把 NAS 目录对应到你电脑能访问的共享或盘符：</p>
+      <ul>${list}</ul>
+      <p class="hint">写法是「NAS 路径 = 电脑路径」，例如 <code>/vol1/1000/电影 = \\\\NAS\\电影</code> 或 <code>/vol1/1000/电影 = Z:\\电影</code>。配好后无需重扫，直接再右键一次即可。</p>
+      <div class="pm-actions"><button class="btn ghost" data-act="modal-cancel">取消</button>
+        <button class="btn primary" data-act="loc-goto-settings">去设置路径换算</button></div>`, null);
+    return;
+  }
+  const dir = extDirPath(ext);
+  const smbURL = extPathToSmbURL(ext);
+  const smbRow = smbURL
+    ? `<p class="hint">macOS Finder 或已注册 SMB 协议的系统可直接使用：<button class="btn ghost" data-act="loc-copy-smb" data-smb="${esc(smbURL)}">复制 smb:// 链接</button>（Windows 浏览器一般没有 smb: 处理器）</p>`
+    : '';
+  setModal('打开电脑位置（SMB）', `
+    <p>浏览器不能直接启动你电脑的资源管理器，下面两种方式都能把你带到真实位置：</p>
+    <table class="proptable"><tbody>
+      <tr><th>电脑文件</th><td class="mono">${esc(ext)}</td></tr>
+      <tr><th>所在目录</th><td class="mono">${esc(dir)}</td></tr>
+      <tr><th>NAS 路径</th><td class="mono">${esc(path)}</td></tr>
+    </tbody></table>
+    <p class="hint">① 复制「所在目录」，粘贴到资源管理器地址栏回车；② 下载 <code>.url</code> 快捷方式，双击后由系统在资源管理器里打开（首次可能提示“已从网络下载”，确认即可）。</p>
+    ${smbRow}
+    <div class="pm-actions"><button class="btn ghost" data-act="modal-cancel">关闭</button>
+      <button class="btn" data-act="loc-url" data-path="${esc(path)}" data-name="${esc(name)}">下载 .url 快捷方式</button>
+      <button class="btn primary" data-act="loc-copy-dir" data-ext="${esc(dir)}">复制所在目录</button>
+      <button class="btn ghost" data-act="loc-copy" data-ext="${esc(ext)}">复制文件路径</button></div>`, null);
 }
 
 // closeModal v3.7.2：关闭弹窗时统一清理事务态（P-21）。

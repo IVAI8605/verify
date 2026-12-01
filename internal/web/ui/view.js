@@ -848,6 +848,7 @@ function rowContextMenuItems(targets){
   const items = [
     { label: '预览', act: 'preview', disabled: multi || hasBad, reason: singleReason() || (hasBad ? BAD_NAME_TIP : '') },
     { label: '查看属性', act: 'props', disabled: multi, reason: singleReason() },
+    { label: '打开电脑位置（SMB）', act: 'open-ext', disabled: multi, reason: singleReason(), hint: 'Ctrl+Enter' },
     { sep: true },
     { label: multi ? `复制 ${targets.length} 个路径` : '复制路径', act: 'copy-path' },
     { label: multi ? `复制 ${targets.length} 个文件名` : '复制文件名', act: 'copy-name' },
@@ -874,7 +875,7 @@ function openRowContextMenu(x, y){
     : `<div class="ctxhead mono" title="${esc(targets[0].path)}">${esc(targets[0].name)}</div>`;
   const body = items.map(it => it.sep
     ? '<div class="ctxsep"></div>'
-    : `<button type="button" class="ctxitem" data-ctx="${it.act}"${it.disabled ? ` disabled title="${esc(it.reason || '')}"` : ''}>${esc(it.label)}</button>`).join('');
+    : `<button type="button" class="ctxitem" data-ctx="${it.act}"${it.disabled ? ` disabled title="${esc(it.reason || '')}"` : ''}>${esc(it.label)}${it.hint ? `<span class="ctxhint">${esc(it.hint)}</span>` : ''}</button>`).join('');
   menu.innerHTML = head + body;
   menu.hidden = false;
   // 先放在左上角量一次尺寸，再按视口钳制，避免贴着右/下边缘溢出屏幕。
