@@ -715,6 +715,8 @@ function renderRuleSearchError(msg){
 
 function renderGroups(){
   const view = $('view');
+  // 行被重绘后菜单里记录的路径可能已失效，重绘前统一收掉。
+  closeRowContextMenu();
   if (S.loading && !visibleGroups().length) { view.innerHTML = '<div class="empty">加载中…</div>'; return; }
   // v3.17.0：旧类型标签已由 switchTab 统一映射为 results，S.tab 不会再是 video。
   const head = filtersHtml(S.tab);
@@ -813,6 +815,85 @@ function updateSelHint(){
   const n = currentSelectionPaths().length;
   const h = $('selHint');
   if (h) h.textContent = n ? ('已选 ' + n + ' 个文件') : '';
+}
+
+// ---------- 结果页行右键菜单（v4.6.4）----------
+// 菜单项只映射结果页已有能力（预览/复制/属性/改名/统一命名/转码/隔离），不摆在界面上做不到的操作。
+// 目标行来自 S.rowSel（点击或右键选中的行），路径、大小、时间、哈希等属性全部取自
+// 后端返回的 S.groups 行数据，前端不推测文件系统状态。
+let rowMenuState = [];
+
+// rowTargetsForMenu 按结果集顺序取出已选行；结果集里已不存在的残行直接丢弃。
+function rowTargetsForMenu(){
+  const out = [];
+  (S.groups || []).forEach(g => {
+    (g.files || []).forEach(f => {
+      if (S.rowSel.has(f.path)) out.push({ path: f.path, name: f.name || f.path.split('/').pop(), file: f, group: g });
+    });
+  });
+  return out;
+}
+
+// rowContextMenuItems 生成菜单项描述。单选项专属动作在多选时置灰并写明原因，
+// 用户能看出「操作存在但当前不适用」，而不是凭空消失。
+function rowContextMenuItems(targets){
+  const multi = targets.length > 1;
+  const guard = opsBlockedReason();
+  const kinds = new Set(targets.map(t => t.group.kind || 'exact'));
+  const editable = [...kinds].every(k => k === 'exact' || k === 'video');
+  const hasBad = targets.some(t => badName(t.file));
+  const cleanN = targets.filter(t => !badName(t.file)).length;
+  const singleReason = () => multi ? '多选时不适用' : '';
+  const writeReason = () => multi ? '多选时不适用' : (guard || (hasBad ? BAD_NAME_TIP : ''));
+  const items = [
+    { label: '预览', act: 'preview', disabled: multi || hasBad, reason: singleReason() || (hasBad ? BAD_NAME_TIP : '') },
+    { label: '查看属性', act: 'props', disabled: multi, reason: singleReason() },
+    { sep: true },
+    { label: multi ? `复制 ${targets.length} 个路径` : '复制路径', act: 'copy-path' },
+    { label: multi ? `复制 ${targets.length} 个文件名` : '复制文件名', act: 'copy-name' },
+    { label: multi ? '复制所在目录（去重）' : '复制所在目录', act: 'copy-dir' },
+    { sep: true },
+    { label: '改名…', act: 'rename', disabled: !editable || multi || hasBad || !!guard, reason: !editable ? '当前类型不支持改名' : writeReason() },
+    { label: '统一命名（以该文件为主名）', act: 'unify', disabled: !editable || multi || hasBad || !!guard, reason: !editable ? '当前类型不支持统一命名' : writeReason() },
+    { label: '加入转码队列', act: 'transcode', disabled: !editable || multi || hasBad || !!guard, reason: !editable ? '当前类型不支持转码' : writeReason() },
+    { sep: true },
+    { label: multi ? `移入隔离区（${cleanN} 个文件）` : '移入隔离区', act: 'trash', disabled: cleanN === 0 || !!guard, reason: cleanN === 0 ? BAD_NAME_TIP : guard }
+  ];
+  return items;
+}
+
+function openRowContextMenu(x, y){
+  const targets = rowTargetsForMenu();
+  if (!targets.length) return;
+  const menu = $('rowMenu');
+  if (!menu) return;
+  rowMenuState = targets;
+  const items = rowContextMenuItems(targets);
+  const head = targets.length > 1
+    ? `<div class="ctxhead">已选 ${targets.length} 个文件</div>`
+    : `<div class="ctxhead mono" title="${esc(targets[0].path)}">${esc(targets[0].name)}</div>`;
+  const body = items.map(it => it.sep
+    ? '<div class="ctxsep"></div>'
+    : `<button type="button" class="ctxitem" data-ctx="${it.act}"${it.disabled ? ` disabled title="${esc(it.reason || '')}"` : ''}>${esc(it.label)}</button>`).join('');
+  menu.innerHTML = head + body;
+  menu.hidden = false;
+  // 先放在左上角量一次尺寸，再按视口钳制，避免贴着右/下边缘溢出屏幕。
+  menu.style.left = '0px';
+  menu.style.top = '0px';
+  const r = menu.getBoundingClientRect();
+  const pad = 8;
+  const left = Math.max(pad, Math.min(x, window.innerWidth - r.width - pad));
+  const top = Math.max(pad, Math.min(y, window.innerHeight - r.height - pad));
+  menu.style.left = left + 'px';
+  menu.style.top = top + 'px';
+}
+
+function closeRowContextMenu(){
+  const menu = $('rowMenu');
+  if (!menu || menu.hidden) return;
+  menu.hidden = true;
+  menu.innerHTML = '';
+  rowMenuState = [];
 }
 
 // v3.9.3：隔离区按原路径所在目录聚合，组默认折叠，组头直接显示该路径下的隔离数量。

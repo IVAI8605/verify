@@ -425,6 +425,8 @@ let rowAnchor = null;
 document.addEventListener('click', (ev) => {
   const tr = ev.target.closest('tr[data-path]');
   if (!tr) return;
+  // v4.6.4：触屏长按已弹出右键菜单，松手后浏览器补发的这次 click 不再改选中态。
+  if (lpFired) { lpFired = false; return; }
   if (ev.target.closest('input,button,img,a,label')) return;
   const rows = Array.from(document.querySelectorAll('tr[data-path]'));
   const path = tr.dataset.path;
@@ -452,6 +454,105 @@ document.addEventListener('click', (ev) => {
   rows.forEach(r => r.classList.toggle('rowsel', S.rowSel.has(r.dataset.path)));
   updateRowPathBtn();
 });
+
+// ---------- 结果页行右键/长按菜单（v4.6.4）----------
+
+// selectRowForContext 按资源管理器习惯调整行选中：
+// 右键的行若已在多选集合里，保持多选（动作作用于整批）；否则只选中这一行。
+function selectRowForContext(path){
+  if (!(S.rowSel.has(path) && S.rowSel.size > 1)) S.rowSel = new Set([path]);
+  document.querySelectorAll('tr[data-path]').forEach(r => r.classList.toggle('rowsel', S.rowSel.has(r.dataset.path)));
+  updateRowPathBtn();
+}
+
+let lpTimer = 0, lpOrigin = null, lpFired = false;
+
+function cancelLongPress(){ clearTimeout(lpTimer); lpOrigin = null; }
+
+// runRowContextAction 分发菜单动作，全部复用结果页已有函数与接口。
+async function runRowContextAction(act, targets){
+  if (!targets.length) return;
+  const t = targets[0];
+  if (act === 'preview') { openPreview(t.path, t.name); return; }
+  if (act === 'props') { showFileProps(t.path); return; }
+  if (act === 'copy-path') { await copyText(targets.map(x => x.path).join('\n'), '已复制 ' + targets.length + ' 个路径'); return; }
+  if (act === 'copy-name') { await copyText(targets.map(x => x.name).join('\n'), '已复制 ' + targets.length + ' 个文件名'); return; }
+  if (act === 'copy-dir') {
+    const dirs = [...new Set(targets.map(x => x.path.split('/').slice(0, -1).join('/') || '/'))];
+    await copyText(dirs.join('\n'), '已复制 ' + dirs.length + ' 个目录');
+    return;
+  }
+  if (act === 'rename') { await fileRename(t.path); return; }
+  if (act === 'unify') { await groupRenameBase(t.group.key, t.path); return; }
+  if (act === 'transcode') {
+    if (!S.tcSel) S.tcSel = new Set();
+    S.tcSel.add(t.path);
+    toast('已加入转码队列（' + S.tcSel.size + ' 个），到「视频转码」页发起', 'ok');
+    return;
+  }
+  if (act === 'trash') {
+    const usable = targets.filter(x => !badName(x.file));
+    if (!usable.length) { toast(BAD_NAME_TIP, 'err'); return; }
+    if (usable.length < targets.length) toast('已跳过 ' + (targets.length - usable.length) + ' 个编码异常文件', 'warn');
+    const keys = [...new Set(usable.map(x => x.group.key))];
+    await doTrash(usable.map(x => x.path), keys);
+  }
+}
+
+document.addEventListener('contextmenu', (ev) => {
+  const tr = ev.target.closest('#groupList tr[data-path]');
+  if (!tr) return;
+  ev.preventDefault();
+  selectRowForContext(tr.dataset.path);
+  openRowContextMenu(ev.clientX, ev.clientY);
+});
+
+// 触屏长按等价右键：按住约 0.5 秒弹出同一菜单；移动超过 10px 视为滚动/拖动，取消。
+document.addEventListener('pointerdown', (ev) => {
+  if (ev.pointerType !== 'touch' || ev.button !== 0) return;
+  if (ev.target.closest('input,button,img,a,label')) return;
+  const tr = ev.target.closest('#groupList tr[data-path]');
+  if (!tr) return;
+  lpFired = false;
+  lpOrigin = { x: ev.clientX, y: ev.clientY, path: tr.dataset.path };
+  clearTimeout(lpTimer);
+  lpTimer = setTimeout(() => {
+    if (!lpOrigin) return;
+    lpFired = true;
+    selectRowForContext(lpOrigin.path);
+    openRowContextMenu(lpOrigin.x, lpOrigin.y);
+    lpOrigin = null;
+    // 个别浏览器长按后不补发 click，这里兜底复位，避免下一次普通点击被误吞。
+    setTimeout(() => { lpFired = false; }, 1000);
+  }, 500);
+});
+document.addEventListener('pointermove', (ev) => {
+  if (!lpOrigin) return;
+  if (Math.hypot(ev.clientX - lpOrigin.x, ev.clientY - lpOrigin.y) > 10) cancelLongPress();
+});
+document.addEventListener('pointerup', cancelLongPress);
+document.addEventListener('pointercancel', cancelLongPress);
+
+document.addEventListener('click', async (ev) => {
+  const item = ev.target.closest('#rowMenu [data-ctx]');
+  if (item) {
+    ev.preventDefault();
+    const act = item.dataset.ctx;
+    const targets = rowMenuState.slice();
+    closeRowContextMenu();
+    await runRowContextAction(act, targets);
+    return;
+  }
+  if (!ev.target.closest('#rowMenu')) closeRowContextMenu();
+});
+
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closeRowContextMenu(); });
+// 结果列表滚动时菜单跟随的仍是旧坐标，直接收起；菜单内部滚动不算。
+document.addEventListener('scroll', (ev) => {
+  if (ev.target && ev.target.closest && ev.target.closest('#rowMenu')) return;
+  closeRowContextMenu();
+}, true);
+window.addEventListener('resize', closeRowContextMenu);
 
 document.addEventListener('click', async (ev) => {
   const el = ev.target.closest('[data-act]');

@@ -703,7 +703,8 @@ const HELP_SECTIONS = [
     <p><b>同名文件</b>：只按文件名归组，适合整理不同目录的同名副本。</p>
     <p><b>相似视频</b>：音频指纹 + 画面缩略图，识别转载、二次压缩的视频；「忽略片头/片尾」可避开片头差异。</p>
     <p><b>相同片头</b>：只比较视频开头 N 秒，找共用片头但正片不同的视频。</p>
-    <p><b>结果页通用</b>：顶部统计条显示组数/文件数/总大小/可释放空间；可按可节省空间、组总大小、文件数量、名称、类型排序（后端全局排序，翻页一致）；点组标题折叠/展开；勾选后可用顶部操作（移入隔离区 / 移动到… / 繁简转换 / 入转码队列等），组内还可「统一命名」。</p>` },
+    <p><b>结果页通用</b>：顶部统计条显示组数/文件数/总大小/可释放空间；可按可节省空间、组总大小、文件数量、名称、类型排序（后端全局排序，翻页一致）；点组标题折叠/展开；勾选后可用顶部操作（移入隔离区 / 移动到… / 繁简转换 / 入转码队列等），组内还可「统一命名」。</p>
+    <p><b>文件行右键菜单</b>：在文件行上点右键（触屏长按约半秒）可预览、查看属性、复制路径/文件名/所在目录、改名、统一命名、加入转码队列或移入隔离区。右键未选中的行会先选中该行；右键已在多选中的行则保持多选，复制类操作作用于整批，只对单项有效的操作会置灰。属性面板直接显示索引里的大小、时间、硬链接数、哈希与媒体信息，不会为查看属性额外读盘。</p>` },
   { id:'assist', title:'选择助手与筛选器', body:`
     <p>左侧「选择助手」是批量标记工具：<b>组级标记</b>（每组保留一个/只标记一个）、<b>偏好标记</b>（按大小/时间等偏好挑保留者）、<b>按路径标记</b>（优先保留指定目录）；窄屏时列表在前、助手在后。</p>
     <p><b>筛选器</b>：按标记状态（已标记/未标记/部分勾选/已保护）与范围（组数/组大小/单文件大小/文件大小/扩展名/关键词/修改时间）收窄列表；筛选后操作只作用于筛选结果，支持「标记→收窄→再标记」多轮工作流。</p>
@@ -1076,6 +1077,51 @@ function openPreview(path, name){
   else if (VID_EXT.includes(ext)) html = `<video controls autoplay muted playsinline preload="metadata" poster="/api/thumb?path=${encodeURIComponent(path)}&t=1"><source src="${raw}"></video>`;
   else html = '<div class="empty" style="width:100%">该类型不支持预览</div>';
   setModal(name || path.split('/').pop(), html + `<div class="meta">${esc(path)}</div>`, null);
+}
+
+// showFileProps（v4.6.4）：结果页右键「查看属性」。
+// 全部字段取自结果接口返回的行数据（S.groups），不额外发请求、不猜文件系统状态；
+// 保护/硬链接/编码异常沿用结果页既有判定，保证属性面板与列表徽标口径一致。
+function showFileProps(path){
+  let file = null, group = null;
+  (S.groups || []).some(g => (g.files || []).some(f => {
+    if (f.path !== path) return false;
+    file = f; group = g; return true;
+  }));
+  if (!file) { toast('找不到该文件的索引记录，请刷新结果后重试', 'err'); return; }
+  const rows = [];
+  // 值为 HTML 片段时由调用方自行转义，避免二次转义把中文/符号写坏。
+  const add = (k, v, mono) => {
+    if (v === '' || v == null) return;
+    rows.push(`<tr><th>${esc(k)}</th><td${mono ? ' class="mono"' : ''}>${v}</td></tr>`);
+  };
+  add('名称', esc(file.name));
+  add('完整路径', esc(file.path), true);
+  add('大小', `${fmtB(file.size)}（${Number(file.size || 0).toLocaleString()} 字节）`);
+  if (file.alloc) add('磁盘占用', fmtB(file.alloc));
+  add('修改时间', fmtT(file.mtime));
+  add('创建时间', fmtT(file.ctime));
+  add('扩展名', esc(file.ext || '—'));
+  add('卷', esc(file.volume || '—'), true);
+  add('硬链接数', String(Number(file.nlink) || 1));
+  if (file.inode) add('索引节点', String(file.inode), true);
+  if (file.hash) add('BLAKE3', esc(file.hash), true);
+  if (file.duration) add('时长', fmtDur(file.duration));
+  if (file.width && file.height) add('分辨率', `${file.width}×${file.height}`);
+  if (file.codec) add('编码', esc(file.codec));
+  if (file.bit_rate) add('码率', Math.round(Number(file.bit_rate) / 1000) + ' kbps');
+  if (file.sample_rate) add('采样率', Number(file.sample_rate) + ' Hz');
+  if ((file.tags || []).length) add('标签', (file.tags || []).map(t => esc(t.name + '：' + t.value)).join('、'));
+  const st = [];
+  if (isProtectedPath(file.path)) st.push('<span class="badge">保护目录</span>');
+  if (isHardlink(file)) st.push(`<span class="badge warn">硬链接 ×${file.nlink}</span>`);
+  if (badName(file)) st.push('<span class="badge del">编码异常</span>');
+  if (file.peer) st.push(`<span class="badge keep">另一设备也有（${esc(file.peer)}）</span>`);
+  add('状态', st.length ? st.join(' ') : '正常');
+  add('所属分组', `${esc(group.name || '重复组')}（${esc(resultKindLabel(group.kind || 'exact'))}，${group.count} 个文件，可释放 ${fmtB(group.waste)}）`);
+  const html = `<table class="proptable"><tbody>${rows.join('')}</tbody></table>
+    <div class="pm-actions"><button class="btn primary" data-act="modal-cancel">关闭</button></div>`;
+  setModal('文件属性', html, null);
 }
 
 // closeModal v3.7.2：关闭弹窗时统一清理事务态（P-21）。

@@ -13,7 +13,7 @@
     <div class="side-top">
       <span class="mark" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/><path d="M8 9.5h5M8 12h5"/></svg></span>
       <span class="wordmark">查重助手</span>
-      <span class="ver mono" id="ver">v4.6.3</span>
+      <span class="ver mono" id="ver">v4.6.4</span>
     </div>
     <nav class="side-nav" id="tabs">
       <div class="ngroup">
@@ -69,6 +69,9 @@
   </div>
 </div>
 <div class="scrim" id="scrim"></div>
+
+<!-- v4.6.4：结果页行右键/长按菜单，由 view.js 按选中行动态填充 -->
+<div class="ctxmenu" id="rowMenu" role="menu" aria-label="文件操作菜单" hidden></div>
 
 <div class="modal" id="modal"><div class="box">
   <div class="mtop"><span class="ttl" id="mTitle">预览</span><div class="spacer"></div><button class="btn ghost" data-act="modal-cancel">关闭</button></div>
