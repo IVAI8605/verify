@@ -183,6 +183,21 @@ else
 		fi
 		if out=$(go test -count=1 "$p" 2>&1); then
 			ok "$p"
+			continue
+		fi
+		# 非 linux 主机（本项目产物只跑 linux）：把 scripts/platform-noise.txt 登记的
+		# 平台差异测试按 SKIP 处理，避免 Windows 的路径分隔符/权限位差异被当成代码 bug
+		# 反复「修」；清单外的失败仍照常阻断。清单本身由按类别门禁 G10 校验。
+		fails=$(printf '%s\n' "$out" | sed -n 's/^--- FAIL: \([A-Za-z0-9_]*\).*/\1/p' | sort -u)
+		noise_ok=0
+		if [ "$(go env GOOS 2>/dev/null)" != "linux" ] && [ -n "$fails" ] && [ -f scripts/platform-noise.txt ]; then
+			noise_ok=1
+			for t in $fails; do
+				grep -qE "^${t}([[:space:]]|$)" scripts/platform-noise.txt || noise_ok=0
+			done
+		fi
+		if [ "$noise_ok" -eq 1 ]; then
+			printf '  SKIP  %s（仅平台差异失败：%s；以 CI linux 为准）\n' "$p" "$(echo $fails)"
 		else
 			bad "$p（末尾 20 行）"
 			printf '%s\n' "$out" | tail -20

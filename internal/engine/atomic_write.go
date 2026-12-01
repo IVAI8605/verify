@@ -61,6 +61,12 @@ func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
+// WriteFileAtomic 是 atomicWriteFile 的导出入口，供 web 层写缩略图缓存、失败明细等
+// 落盘文件复用同一套「唯一临时名 + fsync + rename」逻辑，避免各处再写一份直接覆盖。
+func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
+	return atomicWriteFile(path, data, perm)
+}
+
 // closeQuiet 关闭文件并只记日志：调用方已经在返回一个更要紧的错误。
 func closeQuiet(f *os.File) {
 	if err := f.Close(); err != nil {

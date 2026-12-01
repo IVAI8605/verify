@@ -1,0 +1,17 @@
+# 已知「仅 Windows 平台语义差异」的测试清单（2026-12-01 实测）。
+#
+# 判定口径：本项目产物只跑飞牛 fnOS（linux/amd64），下面这些测试的失败来自
+# Windows 的路径分隔符 / POSIX 权限位语义，与 Linux 上的真实行为无关，**不是 bug**。
+# 非 linux 主机上 quick-check 遇到这些测试失败时按 SKIP 处理并注明「以 CI 为准」；
+# 真正的逻辑失败（不在此清单里）仍然照常 FAIL。
+#
+# 维护规则：
+#   1 每行「测试名<TAB>原因」，原因必须写清是哪种平台差异；
+#   2 清单里的测试必须在仓库里真实存在（G10 断言），过期条目要删；
+#   3 新增条目必须在提交说明里写明实测现象，不允许凭猜测加。
+TestReplaceAtomicUniqueTemp	断言 config.json 权限 0600；Windows 没有 POSIX 权限位，TempDir 目录 fsync 报 Access is denied
+TestGroupQueryRoots	rootCondition 用 filepath.Separator 拼 NAS 路径前缀，Windows 下为反斜杠，匹配不到 Linux 风格路径
+TestRootConditionCaseSensitive	同上：根条件前缀比较在 Windows 分隔符下失效
+TestRewriteHealthDirPrefixKeepsDirItself	RewriteHealthDirPrefix 用 filepath.Separator 拼前缀，Windows 下子项前缀改写不命中
+TestQueryDirAndPaging	search.Query 用 filepath.Clean 处理 NAS 路径，Windows 下会把 / 转成 \，目录过滤命中 0
+TestQueryDirBoundary	同上：目录分隔符边界判断在 Windows 下失效

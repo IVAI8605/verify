@@ -462,7 +462,7 @@ func (s *Server) writeRenameFailureCSV(batchID int64, items []store.RenameBatchI
 		b.WriteString(csvEscape(it.Path) + "," + csvEscape(it.Target) + "," + csvEscape(it.Error) + "," + csvEscape(now) + "\r\n")
 	}
 	path := filepath.Join(dir, fmt.Sprintf("rename-failures-%d.csv", batchID))
-	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
+	if err := engine.WriteFileAtomic(path, []byte(b.String()), 0o600); err != nil {
 		applog.Warn("写入改名失败明细失败（%s）：%v", path, err)
 		return
 	}

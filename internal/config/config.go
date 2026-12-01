@@ -466,8 +466,9 @@ func WriteTokenHint(dataDir, token string) error {
 	}
 	body := "查重助手访问令牌（自动写入，仅供登录前查看）\n" + token +
 		"\n\n登录后可在「设置 → 访问令牌」更换或清除；本文件会随之更新，不再需要时可以删除。\n"
-	// 提示文件含明文令牌，权限必须仅属主可读写。
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+	// 提示文件含明文令牌，权限必须仅属主可读写；改走原子写，避免中断留下半截令牌文件
+	// （与 config.json 同一套 writeFileAtomic：唯一临时名 + fsync + rename）。
+	if err := writeFileAtomic(path, []byte(body), 0o600); err != nil {
 		return err
 	}
 	perm.Tighten(path, 0o600)

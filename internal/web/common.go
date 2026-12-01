@@ -26,6 +26,7 @@ import (
 
 	"verify/internal/applog"
 	"verify/internal/config"
+	"verify/internal/engine"
 	"verify/internal/store"
 	"verify/internal/volpath"
 )
@@ -375,8 +376,8 @@ func (s *Server) thumbBytes(ctx context.Context, p string, at float64) ([]byte, 
 			b = best
 		}
 	}
-	// 缩略图属中间产物，只需应用自身可读写。
-	_ = os.WriteFile(cachePath, b, 0o600) // #nosec G703 -- cachePath 由 SHA-256 十六进制串与配置目录拼成
+	// 缩略图属中间产物，只需应用自身可读写；落盘走原子写，避免并发读图时读到半截 JPEG。
+	_ = engine.WriteFileAtomic(cachePath, b, 0o600) // #nosec G703 -- cachePath 由 SHA-256 十六进制串与配置目录拼成
 	s.thumbs.Put(cachePath, b)
 	// 落盘后按容量上限淘汰最旧条目（审查 D-2）；节流避免频繁全目录扫描
 	s.thumbPruneMu.Lock()

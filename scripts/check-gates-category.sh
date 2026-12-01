@@ -215,5 +215,86 @@ else
 	printf '%s' "$g8" | head -10
 fi
 
+printf '[类别门禁 G9 写文件·非测试代码禁止直接 os.WriteFile]\n'
+# 类别：持久化/中间文件直接覆盖写（C10 待补项，2026-12-01 收口）。
+# 直接 os.WriteFile 在断电/中断时会留下半截文件；统一走 engine.WriteFileAtomic
+# 或 config.writeFileAtomic（唯一临时名 + fsync + rename）。注释里提到这些函数不算违规。
+g9=$(grep -rnE '(os|ioutil)\.WriteFile\(' internal cmd main.go --include='*.go' 2>/dev/null \
+	| grep -v '_test.go' \
+	| awk '{ line=$0; sub(/^[^:]*:[0-9]+:/, "", line); sub(/\/\/.*/, "", line); if (line ~ /(os|ioutil)\.WriteFile\(/) print $0 }' || true)
+if [ -z "$g9" ]; then
+	ok "非测试代码未直接 os.WriteFile（落盘统一走原子写）"
+else
+	bad "有非测试代码直接 os.WriteFile（改走 engine.WriteFileAtomic / config.writeFileAtomic）："
+	printf '%s\n' "$g9" | head -10
+fi
+
+printf '[类别门禁 G10 平台差异·Windows 专属失败清单有效]\n'
+# 类别：把「产品只跑 linux，Windows 测试失败属平台差异」的判定固化下来。
+# 清单条目必须是真实存在的测试且写明原因，台账必须记录判定口径，
+# 否则每轮都会重新判一遍、还有人会把平台差异当 bug 去改（2026-12-01 实测）。
+NOISE_FILE=scripts/platform-noise.txt
+NOISE_DOC=docs/开发门禁-按类别.md
+if [ ! -f "$NOISE_FILE" ]; then
+	bad "缺少 $NOISE_FILE：非 linux 主机的平台差异测试必须登记"
+else
+	g10_bad=""
+	g10_n=0
+	while IFS=$'\t' read -r tname treason; do
+		case "$tname" in ""|'#'*) continue ;; esac
+		g10_n=$((g10_n + 1))
+		if [ -z "$treason" ]; then
+			g10_bad="$g10_bad $tname(缺原因)"
+			continue
+		fi
+		if ! grep -rqE "^func ${tname}\(t \*testing\.T\)" internal --include='*_test.go'; then
+			g10_bad="$g10_bad $tname(测试不存在)"
+		fi
+	done <"$NOISE_FILE"
+	if [ "$g10_n" -eq 0 ]; then
+		bad "$NOISE_FILE 没有有效条目（格式应为「测试名<TAB>原因」）"
+	elif [ -n "$g10_bad" ]; then
+		bad "平台差异清单有无效条目：$g10_bad"
+	elif ! grep -q '平台差异' "$NOISE_DOC" 2>/dev/null; then
+		bad "$NOISE_DOC 缺少「平台差异」判定口径段落"
+	else
+		ok "平台差异清单 $g10_n 条，条目均真实存在且有原因，台账已记录口径"
+	fi
+fi
+
+printf '[类别门禁 G11 外部工具·多可执行名探测]\n'
+# 类别：只认单一可执行名。Windows 上通常只有 python 没有 python3，
+# 只探测 python3 会让检查静默 SKIP，等于没跑（2026-12-01 实测）。
+# 只认真正的探测语句（`command -v python3 >/dev/null` 或 `&&` 接续），并剔除注释行，
+# 免得匹配到本门禁自己的说明文字与 grep 模式字符串。
+strip_hash_comments() { awk '$0 !~ /^[[:space:]]*#/ { print }' "$1"; }
+g11=""
+for f in scripts/*.sh; do
+	[ -f "$f" ] || continue
+	if strip_hash_comments "$f" | grep -qE 'command -v python3[[:space:]]*(>|2>|&&)' \
+		&& ! strip_hash_comments "$f" | grep -qE 'command -v python[[:space:]]*(>|2>|&&)'; then
+		g11="$g11 $f"
+	fi
+done
+if [ -z "$g11" ]; then
+	ok "探测 python3 的脚本同时探测了 python 备选名"
+else
+	bad "以下脚本只探测 python3、没有 python 备选（会在 Windows 上静默 SKIP）：$g11"
+fi
+
+printf '[类别门禁 G12 门禁脚本·禁止无条件交叉执行测试]\n'
+# 类别：门禁脚本把平台相关命令写成无条件执行 → 非 linux 主机恒红（G5 的历史形态）。
+# GOOS=linux go test/run 会产出 linux 二进制，在 Windows/macOS 无法执行；
+# 跨平台检查要先用 go env GOOS 判断宿主并显式 SKIP 交 CI。
+# 剔除注释行，否则「说明这条规则」的注释本身会被当成违规（2026-12-01 自测踩到）。
+g12=$(grep -rnE 'GOOS=linux[[:space:]]+go[[:space:]]+(test|run)' scripts/*.sh 2>/dev/null \
+	| awk '{ line=$0; sub(/^[^:]*:[0-9]+:/, "", line); if (line ~ /^[[:space:]]*#/) next; print $0 }' || true)
+if [ -z "$g12" ]; then
+	ok "门禁脚本未无条件交叉执行 go test/run"
+else
+	bad "门禁脚本无条件用 GOOS=linux 跑 test/run（应加宿主 GOOS 判断并显式 SKIP）："
+	printf '%s\n' "$g12" | head -10
+fi
+
 printf '\n按类别门禁：%d 项通过，%d 项失败\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
