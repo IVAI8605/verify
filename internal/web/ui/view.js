@@ -824,11 +824,16 @@ function updateSelHint(){
 let rowMenuState = [];
 
 // rowTargetsForMenu 按结果集顺序取出已选行；结果集里已不存在的残行直接丢弃。
+// v4.6.7：同一个文件可能同时出现在精确/快速/同名等多个类型标签的结果里（DOM 也有多份），
+// 这里按路径去重，否则菜单会把一行算成多行，把单选项误判成多选。
 function rowTargetsForMenu(){
   const out = [];
+  const seen = new Set();
   (S.groups || []).forEach(g => {
     (g.files || []).forEach(f => {
-      if (S.rowSel.has(f.path)) out.push({ path: f.path, name: f.name || f.path.split('/').pop(), file: f, group: g });
+      if (!S.rowSel.has(f.path) || seen.has(f.path)) return;
+      seen.add(f.path);
+      out.push({ path: f.path, name: f.name || f.path.split('/').pop(), file: f, group: g });
     });
   });
   return out;
