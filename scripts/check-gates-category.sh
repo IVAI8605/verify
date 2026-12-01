@@ -112,9 +112,15 @@ write_baseline "$go_swallow" "$js_catch"
 printf '[类别门禁 G5 配置·状态视图覆盖全部字段]\n'
 # 新增 Config 字段却忘了在 /api/status 的 config view 里下发 → 设置页回显为空、保存回环断。
 # 历史：v4.6.0 的 HardlinkPolicy 漏进 config view 直接让既有测试变红。
+# internal/web 依赖 syscall.Stat_t，只能在 linux 上编译并执行；在 Windows/macOS 上
+# 交叉编译出的测试二进制无法 fork（报「not a valid Win32 application」），
+# 旧写法会让 G5 在所有非 linux 主机上必然 FAIL，把 quick-check 整体卡红（2026-12-01 实测）。
+# 与 quick-check「Linux-only 包交 CI」的口径一致：非 linux 主机明确 SKIP，不伪装成失败。
 if ! command -v go >/dev/null 2>&1; then
 	skip "未找到 go，配置字段覆盖未检查"
-elif out=$(GOOS=linux go test ./internal/web -run '^TestStatusConfigViewCoversConfig$' -count=1 2>&1); then
+elif [ "$(go env GOOS 2>/dev/null)" != "linux" ]; then
+	skip "本机 GOOS=$(go env GOOS 2>/dev/null)，无法执行 linux 测试二进制；G5 交 CI（ubuntu）"
+elif out=$(go test ./internal/web -run '^TestStatusConfigViewCoversConfig$' -count=1 2>&1); then
 	ok "Config 每个字段都在 /api/status config view 中（TestStatusConfigViewCoversConfig）"
 else
 	bad "配置字段未全部暴露到 /api/status config view："

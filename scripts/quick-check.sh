@@ -121,20 +121,26 @@ fi
 echo "[类型契约同步]"
 # v4.0.0：前端类型声明由 tools/gen_types.py 从 Go 的 json tag 生成。
 # 后端改了响应字段却忘了重新生成前端类型 → 这里报错。
-# 出现不一致时运行：python3 tools/gen_types.py
-if ! command -v python3 >/dev/null 2>&1; then
-	echo "  SKIP  未找到 python3，类型契约同步未检查"
+# 出现不一致时运行：python3 tools/gen_types.py（Windows 上通常只有 python，需同时识别）
+PY=""
+if command -v python3 >/dev/null 2>&1; then
+	PY=python3
+elif command -v python >/dev/null 2>&1; then
+	PY=python
+fi
+if [ -z "$PY" ]; then
+	echo "  SKIP  未找到 python3/python，类型契约同步未检查"
 elif [ ! -f tools/gen_types.py ]; then
 	echo "  SKIP  未找到 tools/gen_types.py"
 else
 	# 临时日志放系统盘外（2026-11-20：/tmp 所在系统盘仅 32G）
 	GENTYPES_LOG="${TMPDIR:-$(pwd)/cache}/verify-gen-types.log"
-	if python3 tools/gen_types.py --check >"$GENTYPES_LOG" 2>&1; then
+	if "$PY" tools/gen_types.py --check >"$GENTYPES_LOG" 2>&1; then
 		ok "webtypes/types.d.ts 与后端响应契约一致"
 	else
 		bad "webtypes/types.d.ts 与后端响应契约不一致："
 		head -3 "$GENTYPES_LOG"
-		echo "        修复：python3 tools/gen_types.py"
+		echo "        修复：$PY tools/gen_types.py"
 	fi
 fi
 
