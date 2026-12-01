@@ -110,7 +110,7 @@ bash scripts/build-fpk.sh
 - 涉及 `syscall.Stat_t` / `Statfs_t` 的包（engine、watch、web）在 Windows 目标下无法编译，`go vet` / `go test` / `gosec` / `errcheck` 都必须带 `GOOS=linux`；否则 SSA 分析会被跳过，taint 类规则不会执行
 - **不要凭印象断言工具是否存在**。`fnpack` 官方提供 Windows x86 版本（当前 `fnpack-1.3.3-windows-amd64`，下载后去掉后缀即可运行），需自行安装并加入 PATH；`scripts/build-fpk.sh` 启动时会检查。同类判断一律先查官方文档
 - **公开前把关**：`bash scripts/check-public-safety.sh` 已挂进 `quick-check` 与 CI，扫三处（HEAD 树、待提交差异、可选 `--history`）。零容忍内网地址、本机绝对路径、邮箱、账号、令牌、私有仓地址、内部文档、构建产物；`/volN/`、`_外置`、`_tool` 只提示。确属误报的写进 `.public-safety-allow`（`glob<TAB>规则<TAB>原因`），门禁会逐条打印放行记录；本机真实值（账号、机器名、姓名）放 `.public-safety.local`，该文件不进仓库
-- **按类别门禁（2026-12-01 起）**：`bash scripts/check-gates-category.sh` 把已发现的**缺陷类别**固化成自动检查——契约（响应体必须具名 struct、解码错误统一 `friendlyDecodeError`）、吞错指标（Go `_ =` 与 JS 空 catch 只降不升，基线在 `scripts/gate-baseline.env`）、配置字段必须进 `/api/status` 状态视图、版本五处一致；已接入 `quick-check` 与 CI。**缺陷类别台账**（类别→症状→历史例子→门禁→回归→状态）与「发现新类别就补一条门禁/回归」的流程见 `docs/开发门禁-按类别.md`。目标是同一类缺陷不再复现，而不是每轮重新踩同一批坑
+- **按类别门禁（2026-12-01 起）**：`bash scripts/check-gates-category.sh` 把已发现的**缺陷类别**固化成自动检查——契约（响应体必须具名 struct、解码错误统一 `friendlyDecodeError`）、吞错指标（Go `_ =` 与 JS 空 catch 只降不升，基线在 `scripts/gate-baseline.env`）、配置字段必须进 `/api/status` 状态视图、版本五处一致（G7 同时校验 manifest `changelog=vX.Y.Z` 前缀）、前端 `api()` 返回值误用（G8：括号配对定位 `api()` 调用结束行后禁止 `.json()`/`.blob()`，`raw:true` 放行）；已接入 `quick-check` 与 CI。**缺陷类别台账**（类别→症状→历史例子→门禁→回归→状态）与「发现新类别就补一条门禁/回归」的流程见 `docs/开发门禁-按类别.md`。目标是同一类缺陷不再复现，而不是每轮重新踩同一批坑
 
 ### 开发工作流（省 Token 优先）
 
