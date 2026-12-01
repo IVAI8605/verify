@@ -475,7 +475,8 @@ async function runRowContextAction(act, targets){
   const t = targets[0];
   if (act === 'preview') { openPreview(t.path, t.name); return; }
   if (act === 'props') { showFileProps(t.path); return; }
-  if (act === 'open-ext') { showComputerLocation(t.path); return; }
+  if (act === 'open-ext') { openComputerExplorer(t.path); return; }
+  if (act === 'open-ext-setup') { showComputerLocation(t.path, true); return; }
   if (act === 'copy-path') { await copyText(targets.map(x => x.path).join('\n'), '已复制 ' + targets.length + ' 个路径'); return; }
   if (act === 'copy-name') { await copyText(targets.map(x => x.name).join('\n'), '已复制 ' + targets.length + ' 个文件名'); return; }
   if (act === 'copy-dir') {
@@ -556,7 +557,7 @@ document.addEventListener('keydown', (ev) => {
   if (S.tab !== 'results' || S.rowSel.size !== 1) return;
   if (($('modal') && $('modal').classList.contains('show')) || ($('dirModal') && $('dirModal').classList.contains('show'))) return;
   ev.preventDefault();
-  showComputerLocation([...S.rowSel][0]);
+  openComputerExplorer([...S.rowSel][0]);
 });
 // downloadURLShortcut：生成 Windows Internet Shortcut（.url），内容指向电脑侧目录的 file URL。
 // 浏览器的安全边界不允许网页直接拉起 explorer.exe，这是能做到的“由系统打开资源管理器”。
@@ -603,6 +604,34 @@ document.addEventListener('click', async (ev) => {
     if (fn) { try { await fn(); } catch(e) { toast(e.message, 'err'); } }
     return;
   }
+  if (act === 'loc-open') {
+    markLocHandlerInstalled(true);
+    closeModal();
+    openComputerExplorer(el.dataset.path || '', true);
+    return;
+  }
+  if (act === 'loc-installed') {
+    markLocHandlerInstalled(true);
+    closeModal();
+    openComputerExplorer(el.dataset.path || '', true);
+    toast('已标记为已安装；若资源管理器没有弹出，请确认安装器已成功运行，或点菜单「安装/修复 Windows 打开器…」', 'ok');
+    return;
+  }
+  if (act === 'loc-install') {
+    const ps = locInstallerScript();
+    if (!locHandlerPrefixes().length) { toast('还没有配置路径换算，安装器不会放行任何路径', 'err'); return; }
+    downloadTextFile('verifyloc-install.ps1', ps);
+    toast('已下载安装器；在 PowerShell 运行安装命令后回来点「我已装好」', 'ok');
+    return;
+  }
+  if (act === 'loc-copy-install-cmd') { await copyText(locInstallCommand(), '已复制安装命令'); return; }
+  if (act === 'loc-uninstall') {
+    downloadTextFile('verifyloc-uninstall.ps1', locUninstallerScript());
+    markLocHandlerInstalled(false);
+    toast('已下载卸载器；运行后打开器才会真正移除（脚本目录进回收站）', 'ok');
+    return;
+  }
+  if (act === 'loc-show-setup') { showComputerLocation(el.dataset.path || '', true); return; }
   if (act === 'loc-copy') { await copyText(el.dataset.ext || '', '已复制电脑路径，可粘贴到资源管理器地址栏'); return; }
   if (act === 'loc-copy-dir') { await copyText(el.dataset.ext || '', '已复制所在目录，可粘贴到资源管理器地址栏'); return; }
   if (act === 'loc-copy-smb') { await copyText(el.dataset.smb || '', '已复制 smb:// 链接'); return; }

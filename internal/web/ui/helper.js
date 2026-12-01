@@ -116,6 +116,172 @@ function extDirPath(extPath){
   return /^[A-Za-z]:$/.test(d) ? d + '\\' : d;
 }
 
+// ---------- Windows 打开器（v4.6.6）----------
+// 网页不能直接启动本机进程。这里注册自定义协议 verifyloc:，指向一次性安装的 PowerShell
+// 处理器；处理器只放行 prefixes.txt 里登记的共享前缀，再用 explorer /select 定位文件。
+// 安装器/卸载器由前端按当前 path_maps 现场生成，不把任何一台机器的共享名写进仓库。
+
+const LOC_PROTOCOL = 'verifyloc://open?path=';
+const LOC_FLAG = 'verify.locHandler.v1';
+
+function locHandlerInstalled(){
+  try { return localStorage.getItem(LOC_FLAG) === '1'; } catch(e) { return false; }
+}
+function markLocHandlerInstalled(on){
+  try { localStorage.setItem(LOC_FLAG, on ? '1' : '0'); } catch(e) {}
+}
+
+// locHandlerPrefixes 把 path_maps 的外部路径整理成协议处理器允许的目录前缀。
+// 盘符补成 U:\，UNC 补成 \\NAS\share\；重复项按大小写不敏感去重。
+function locHandlerPrefixes(){
+  const maps = (S.status && S.status.config && S.status.config.path_maps) || [];
+  const out = [];
+  maps.forEach(m => {
+    let p = String(m.ext || '').replace(/\//g, '\\').replace(/\\+$/, '');
+    if (!p) return;
+    p += '\\';
+    if (!out.some(x => x.toLowerCase() === p.toLowerCase())) out.push(p);
+  });
+  return out;
+}
+
+// 处理器脚本：只认 verifyloc://open?path=，且目标必须落在允许前缀内，文件必须存在。
+const LOC_HANDLER_PS = String.raw`# Verify 查重助手 · Windows 打开器处理器（v1）
+# 只接受 verifyloc://open?path=，目标必须落在 prefixes.txt 允许的共享前缀内。
+$ErrorActionPreference = 'Stop'
+$Dir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$Log = Join-Path $Dir 'verifyloc.log'
+function Fail($msg) {
+  try {
+    if ((Test-Path -LiteralPath $Log) -and ((Get-Item -LiteralPath $Log).Length -gt 1048576)) {
+      Move-Item -LiteralPath $Log -Destination ($Log + '.old') -Force
+    }
+    Add-Content -LiteralPath $Log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' ERROR ' + $msg) -Encoding UTF8
+  } catch {}
+  exit 1
+}
+$raw = ''
+if ($args.Count -ge 1) { $raw = [string]$args[0] }
+if ($raw.Length -gt 4096) { Fail '打开请求过长' }
+$query = $null
+$prefixes = @('verifyloc://open?', 'verifyloc://open/?')
+foreach ($p in $prefixes) {
+  if ($raw.StartsWith($p, [StringComparison]::OrdinalIgnoreCase)) { $query = $raw.Substring($p.Length); break }
+}
+if ($null -eq $query) { Fail ('无效的打开请求：' + $raw) }
+$target = $null
+foreach ($part in $query.Split('&')) {
+  $i = $part.IndexOf('=')
+  if ($i -gt 0 -and $part.Substring(0, $i) -eq 'path') { $target = [Uri]::UnescapeDataString($part.Substring($i + 1)) }
+}
+if (-not $target) { Fail '打开请求缺少 path 参数' }
+$target = $target.Replace('/', '\')
+try { $full = [IO.Path]::GetFullPath($target) } catch { Fail ('路径无效：' + $target) }
+if (-not [IO.Path]::IsPathRooted($full)) { Fail ('只接受绝对路径：' + $full) }
+$allowed = @()
+$prefixFile = Join-Path $Dir 'prefixes.txt'
+if (Test-Path -LiteralPath $prefixFile) {
+  $allowed = @(Get-Content -LiteralPath $prefixFile -Encoding UTF8 | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
+}
+if ($allowed.Count -eq 0) { Fail '没有可用的共享前缀，请重新运行安装器' }
+$ok = $false
+foreach ($p in $allowed) {
+  $np = $p.Replace('/', '\')
+  if (-not $np.EndsWith('\')) { $np = $np + '\' }
+  if ($full.StartsWith($np, [StringComparison]::OrdinalIgnoreCase)) { $ok = $true; break }
+}
+if (-not $ok) { Fail ('路径不在允许的共享范围内：' + $full) }
+if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { Fail ('文件不存在：' + $full) }
+try { Add-Content -LiteralPath $Log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' OPEN ' + $full) -Encoding UTF8 } catch {}
+$psi = New-Object System.Diagnostics.ProcessStartInfo
+$psi.FileName = 'explorer.exe'
+$psi.Arguments = '/select,"' + $full + '"'
+$psi.UseShellExecute = $false
+[System.Diagnostics.Process]::Start($psi) | Out-Null
+`;
+
+// locInstallerScript 生成一次性安装器。前缀在下载时快照；路径换算改了要重新下载安装器。
+function locInstallerScript(){
+  const prefixes = locHandlerPrefixes().map(p => "'" + p.replace(/'/g, "''") + "'").join(', ');
+  const tpl = String.raw`# Verify 查重助手 · Windows 打开器安装脚本（v1）
+# 生成时间：__GENERATED__
+# 安装内容：%LOCALAPPDATA%\VerifyLoc\verifyloc.ps1、prefixes.txt、verifyloc.log；
+#           注册表 HKCU\Software\Classes\verifyloc（仅当前用户，不需要管理员）。
+$ErrorActionPreference = 'Stop'
+$Prefixes = @(__PREFIXES__)
+if ($Prefixes.Count -eq 0) { throw '没有可用的共享前缀：请先在查重助手中配置「导出时的路径换算」再重新下载安装器。' }
+$Dir = Join-Path $env:LOCALAPPDATA 'VerifyLoc'
+New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+$Utf8Bom = New-Object System.Text.UTF8Encoding($true)
+$HandlerPath = Join-Path $Dir 'verifyloc.ps1'
+$Handler = @'
+__HANDLER__
+'@
+[IO.File]::WriteAllText($HandlerPath, $Handler, $Utf8Bom)
+[IO.File]::WriteAllText((Join-Path $Dir 'prefixes.txt'), ($Prefixes -join [Environment]::NewLine), $Utf8Bom)
+$Reg = 'HKCU:\Software\Classes\verifyloc'
+New-Item -Path $Reg -Force | Out-Null
+Set-ItemProperty -Path $Reg -Name '(default)' -Value 'URL:Verify Local File Opener'
+New-ItemProperty -Path $Reg -Name 'URL Protocol' -Value '' -PropertyType String -Force | Out-Null
+$CmdKey = Join-Path $Reg 'shell\open\command'
+New-Item -Path $CmdKey -Force | Out-Null
+$Ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$Cmd = '"' + $Ps + '" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $HandlerPath + '" "%1"'
+Set-ItemProperty -Path $CmdKey -Name '(default)' -Value $Cmd
+Set-ItemProperty -Path $Reg -Name 'Version' -Value '1'
+Write-Host ''
+Write-Host '安装完成：' -ForegroundColor Green
+Write-Host ('  处理器脚本  ' + $HandlerPath)
+Write-Host ('  允许前缀    ' + ($Prefixes -join '、'))
+Write-Host '  注册表      HKCU\Software\Classes\verifyloc（仅当前用户）'
+Write-Host '卸载：下载并运行 verifyloc-uninstall.ps1，或在查重助手中重新安装/卸载。'
+Write-Host '说明：这是未签名脚本；若安全软件拦截，请核对来源后允许。'
+`;
+  return tpl
+    .replace('__GENERATED__', () => new Date().toISOString().slice(0, 16).replace('T', ' '))
+    .replace('__PREFIXES__', () => prefixes)
+    .replace('__HANDLER__', () => LOC_HANDLER_PS);
+}
+
+// locUninstallerScript 生成卸载器：删注册表项，脚本目录移入回收站（不永久删除）。
+function locUninstallerScript(){
+  return String.raw`# Verify 查重助手 · Windows 打开器卸载脚本（v1）
+$ErrorActionPreference = 'SilentlyContinue'
+$Reg = 'HKCU:\Software\Classes\verifyloc'
+if (Test-Path -LiteralPath $Reg) { Remove-Item -Path $Reg -Recurse -Force }
+$Dir = Join-Path $env:LOCALAPPDATA 'VerifyLoc'
+if (Test-Path -LiteralPath $Dir) {
+  Add-Type -AssemblyName Microsoft.VisualBasic
+  [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($Dir, 'OnlyErrorDialogs', 'SendToRecycleBin')
+}
+Write-Host '已卸载 Windows 打开器：注册表项已删除，脚本目录已移入回收站。' -ForegroundColor Green
+`;
+}
+
+function downloadTextFile(name, text, mime){
+  const blob = new Blob(['\ufeff' + text], { type: mime || 'text/plain;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+function locInstallCommand(){
+  return 'powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\\Downloads\\verifyloc-install.ps1"';
+}
+
+// openComputerExplorer 真正拉起资源管理器：已装打开器时直接发协议请求；
+// 未装则打开说明弹窗，避免点了没反应。force 用于弹窗里“我已装好，直接打开”。
+function openComputerExplorer(path, force){
+  const ext = mapNasToExtPath(path);
+  if (!ext) { showComputerLocation(path, true); return; }
+  if (!locHandlerInstalled() && !force) { showComputerLocation(path, false); return; }
+  window.location.href = LOC_PROTOCOL + encodeURIComponent(ext);
+}
+
 
 // fsPathError v3.7.2：粘贴路径的格式校验，返回空串表示格式通过。
 // 只查「写法」不管权限——是否真的被飞牛授权由 /api/fs/list 的服务端探测决定；

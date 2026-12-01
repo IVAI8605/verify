@@ -849,6 +849,7 @@ function rowContextMenuItems(targets){
     { label: '预览', act: 'preview', disabled: multi || hasBad, reason: singleReason() || (hasBad ? BAD_NAME_TIP : '') },
     { label: '查看属性', act: 'props', disabled: multi, reason: singleReason() },
     { label: '打开电脑位置（SMB）', act: 'open-ext', disabled: multi, reason: singleReason(), hint: 'Ctrl+Enter' },
+    { label: '安装/修复 Windows 打开器…', act: 'open-ext-setup' },
     { sep: true },
     { label: multi ? `复制 ${targets.length} 个路径` : '复制路径', act: 'copy-path' },
     { label: multi ? `复制 ${targets.length} 个文件名` : '复制文件名', act: 'copy-name' },
