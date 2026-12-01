@@ -273,3 +273,9 @@ bash scripts/build-fpk.sh
 4. 真机相关改动在 NAS 上做过只读探测 + 写后回归
 5. 不把构建产物、数据库、日志、缓存提交进仓库
 6. 涉及发版：`cache/验证单/v<版本>.md` 存在，且过了关门三问（见「版本与发布」）
+
+### 技能文件（由本项目维护）
+
+- `skills/verifyctl/SKILL.md` 是本项目维护的 DSH 技能（`verifyctl`），随版本更新。
+- 改完跑 `bash scripts/install-skill.sh` 同步到 `$DSH_HOME/skills/verifyctl/`；脚本会先备份旧版再覆盖。
+- 技能里的「路径 / 版本号 / 退出码 / 参数」以实测为准，升级时一并更新。
