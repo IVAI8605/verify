@@ -243,7 +243,8 @@ else
 	while IFS=$'\t' read -r tname treason; do
 		case "$tname" in ""|'#'*) continue ;; esac
 		g10_n=$((g10_n + 1))
-		if [ -z "$treason" ]; then
+		# 原因不能只有空白：只写空格/制表符等于没写（2026-12-01 自测踩到）。
+		if ! printf '%s' "$treason" | grep -q '[^[:space:]]'; then
 			g10_bad="$g10_bad $tname(缺原因)"
 			continue
 		fi
