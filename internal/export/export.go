@@ -77,9 +77,17 @@ func WriteDC5CSV(w io.Writer, groups []store.Group, opt Options) error {
 		if folder != "" && !strings.HasSuffix(folder, "/") {
 			folder += "/"
 		}
+		// device_id 必须与 folder_name 指向同一台设备：DC5 原生导出里
+		// device_id 是设备根（W:\ 或 \\host\share\），folder_name 才是完整路径。
+		// 只映射 folder 而把 device_id 留在 NAS 卷（/volN/...）会让 DC5
+		// 拼出一个不存在的路径，表现为「结果显示 NAS 路径、删除时找不到文件」。
+		device := f.Volume
 		if opt.PathFn != nil {
 			if mapped := opt.PathFn(folder); mapped != "" {
 				folder = mapped
+				if root := deviceRoot(mapped); root != "" {
+					device = root
+				}
 			}
 		}
 		// duration 按 DC5 语义输出毫秒整数；DC5 在 Video 模式下要求每行非空，
@@ -118,7 +126,7 @@ func WriteDC5CSV(w io.Writer, groups []store.Group, opt Options) error {
 			dc5Field(strconv.FormatInt(hardLinks(f.Nlink), 10)),
 			dc5Field(folder),
 			dc5Field("-1"),
-			dc5Field(f.Volume),
+			dc5Field(device),
 			dc5Field(""),
 			dc5Field(f.Hash),
 			dc5Field(f.Quick),
@@ -133,6 +141,28 @@ func WriteDC5CSV(w io.Writer, groups []store.Group, opt Options) error {
 		return err
 	}
 	return bw.Flush()
+}
+
+// deviceRoot 从已映射的 Windows 路径里取设备根，供 DC5 的 device_id 使用：
+// 盘符路径 "U:\0810\..." → "U:\"；UNC 路径 "\\host\share\dir\..." → "\\host\share\"。
+// 识别不出（例如仍是 NAS 路径）时返回 ""，调用方保持原值不动。
+func deviceRoot(p string) string {
+	if len(p) >= 2 && p[1] == ':' {
+		c := p[0]
+		if c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		if c >= 'A' && c <= 'Z' {
+			return string(c) + `:\`
+		}
+	}
+	if strings.HasPrefix(p, `\\`) {
+		parts := strings.SplitN(p[2:], `\`, 3)
+		if len(parts) >= 2 && parts[0] != "" && parts[1] != "" {
+			return `\\` + parts[0] + `\` + parts[1] + `\`
+		}
+	}
+	return ""
 }
 
 // dc5Field 按 DC5 原生风格输出字段：仅在含逗号/引号/换行时加引号并转义内部引号。

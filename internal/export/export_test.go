@@ -262,6 +262,107 @@ func TestDC5PathFn(t *testing.T) {
 	}
 }
 
+// TestDC5DeviceID 路径映射后 device_id 必须落到同一设备的根，不能留在 NAS 卷路径。
+// 实测症状：device_id 保持 /volN 时，DC5 导入后仍显示 NAS 路径，删除时拼出的路径不存在。
+func TestDC5DeviceID(t *testing.T) {
+	cases := []struct {
+		name, nasPath, volume, ext, wantDevice string
+	}{
+		{"盘符", "/vol5/1000/10.8T-5/0810/a", "/vol5/1000/10.8T-5", "U:", `U:\`},
+		{"UNC", "/vol1/media/abc", "/vol1", `\\NAS\media`, `\\NAS\media\`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			groups := []store.Group{{Key: "k", Name: "g", Files: []store.FileRow{
+				{Path: c.nasPath + "/x.mp4", Volume: c.volume, Name: "x.mp4", Size: 1},
+			}}}
+			pathFn := func(folder string) string {
+				folder = strings.ReplaceAll(folder, "\\", "/")
+				if !strings.HasPrefix(folder, c.volume+"/") {
+					return ""
+				}
+				rest := strings.ReplaceAll(strings.TrimPrefix(folder, c.volume+"/"), "/", `\`)
+				return c.ext + `\` + rest
+			}
+			var buf bytes.Buffer
+			if err := WriteDC5CSV(&buf, groups, Options{PathFn: pathFn}); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(buf.String(), ","+c.wantDevice+",") {
+				t.Fatalf("device_id 应为 %q（与 folder_name 同设备），实际输出:\n%s", c.wantDevice, buf.String())
+			}
+			if strings.Contains(buf.String(), c.volume+",") {
+				t.Fatalf("device_id 不应保留 NAS 卷路径 %q:\n%s", c.volume, buf.String())
+			}
+		})
+	}
+	// 未命中映射时保持 NAS 卷原值，不猜
+	groups := []store.Group{{Key: "k", Files: []store.FileRow{
+		{Path: "/vol9/other/x.bin", Volume: "/vol9", Name: "x.bin", Size: 1},
+	}}}
+	var buf bytes.Buffer
+	if err := WriteDC5CSV(&buf, groups, Options{PathFn: func(string) string { return "" }}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), ",/vol9,") {
+		t.Fatalf("未映射时应保留 NAS 卷原值:\n%s", buf.String())
+	}
+}
+
+// TestDC5CSVCompat 覆盖 DC5 导入侧的真实兼容约束：BOM、CRLF、17 字段、
+// 特殊字符转义、folder 尾分隔符、device_id 与 folder 同设备、duration 非空。
+func TestDC5CSVCompat(t *testing.T) {
+	name := `a,b"c'中文.txt`
+	nasPath := "/vol1/media/目录 含空格/" + name
+	groups := []store.Group{{Key: "k", Name: "g", Files: []store.FileRow{
+		{Path: nasPath, Volume: "/vol1", Name: name, Size: 1234, Hash: "H1", Quick: "Q1", Duration: 12.5},
+	}}}
+	pathFn := func(folder string) string {
+		folder = strings.ReplaceAll(folder, "\\", "/")
+		if !strings.HasPrefix(folder, "/vol1/media/") {
+			return ""
+		}
+		rest := strings.ReplaceAll(strings.TrimPrefix(folder, "/vol1/media/"), "/", `\`)
+		return `\\NAS\media\` + rest
+	}
+	var buf bytes.Buffer
+	if err := WriteDC5CSV(&buf, groups, Options{PathFn: pathFn}); err != nil {
+		t.Fatal(err)
+	}
+	raw := buf.Bytes()
+	if !bytes.HasPrefix(raw, []byte("\xEF\xBB\xBF")) {
+		t.Fatal("缺少 UTF-8 BOM，DC5 原生导出带 BOM")
+	}
+	if !bytes.Contains(raw, []byte("\r\n")) {
+		t.Fatal("行尾应为 CRLF")
+	}
+	r := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(raw, []byte("\xEF\xBB\xBF"))))
+	r.FieldsPerRecord = -1
+	rows, err := r.ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("应为表头 + 1 行，实际 %d 行", len(rows))
+	}
+	hdr, rec := rows[0], rows[1]
+	if len(hdr) != 17 || len(rec) != 17 {
+		t.Fatalf("字段数应为 17，表头 %d / 数据 %d", len(hdr), len(rec))
+	}
+	if rec[0] != name {
+		t.Fatalf("文件名未原样还原：%q", rec[0])
+	}
+	if !strings.HasPrefix(rec[8], `\\NAS\media\`) || !strings.HasSuffix(rec[8], `\`) {
+		t.Fatalf("folder_name 应为映射后路径且以反斜杠结尾：%q", rec[8])
+	}
+	if rec[10] != `\\NAS\media\` {
+		t.Fatalf("device_id 应为 UNC 设备根：%q", rec[10])
+	}
+	if rec[14] != "12500" {
+		t.Fatalf("duration 应为毫秒整数（不能为空），实际 %q", rec[14])
+	}
+}
+
 // TestDC5OnlyMarked 仅标记行导出：行数只剩标记行，groupno 保持原组号（孤组合法）。
 func TestDC5OnlyMarked(t *testing.T) {
 	var buf bytes.Buffer
