@@ -287,14 +287,9 @@ type moveResultResponse struct {
 	Failed []string `json:"failed"`
 }
 
-// transcodeStatusResponse 是 GET /api/transcode/status 的响应。
-type transcodeStatusResponse struct {
-	Queued  int    `json:"queued"`
-	Encoder string `json:"encoder"`
-}
-
 // transcodeStartResponse 是 POST /api/transcode 的响应（v4.6.0）。
-// 与 GET 的 transcodeStatusResponse 键集合不同（多 skipped），故单独一个 struct：
+// 与 GET /api/transcode/status 的 transcodeTasksResponse 键集合不同（这里是 queued+skipped，
+// GET 是 tasks），故单独一个 struct：
 // skipped 是硬链接等按策略跳过、未入队的条目，为空时整键省略。
 type transcodeStartResponse struct {
 	Queued  int      `json:"queued"`

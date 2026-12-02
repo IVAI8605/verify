@@ -992,12 +992,6 @@ interface TranscodeStartResp {
   skipped?: string[];
 }
 
-/** 后端 transcodeStatusResponse（2 个字段）。 */
-interface TranscodeStatusResp {
-  queued: number;
-  encoder: string;
-}
-
 /** 后端 transcodeTasksResponse（2 个字段）。 */
 interface TranscodeTasksResp {
   tasks: any[];
