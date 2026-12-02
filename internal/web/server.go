@@ -45,7 +45,7 @@ import (
 //go:embed ui
 var uiFS embed.FS
 
-const Version = "4.6.13"
+const Version = "4.6.14"
 
 type Server struct {
 	e       *engine.Engine
@@ -98,7 +98,10 @@ func New(e *engine.Engine, st *store.Store, cfg *config.Manager, dataDir string)
 	_ = os.MkdirAll(filepath.Join(dataDir, "cache"), 0o750)
 	// 升级上来的安装里 cache 目录是 0755，MkdirAll 不改已存在目录，这里补一次收紧。
 	perm.Tighten(filepath.Join(dataDir, "cache"), 0o750)
-	s := &Server{e: e, st: st, cfg: cfg, dataDir: dataDir, thumbs: lrucache.New(256, 8<<20), searchIndex: search.New(3000000), searchSel: newSelectionStore(), renameCancel: newRenameCancelStore()}
+	// v4.6.14：内存索引上限按搜索内存预算换算（每条约 220B），不再硬编码 300 万条——
+	// 低内存 NAS 上硬上限会把索引直接顶到 0.5–1GB。
+	searchMax := searchMemEntries(cfg.Get().SearchMemLimitMB)
+	s := &Server{e: e, st: st, cfg: cfg, dataDir: dataDir, thumbs: lrucache.New(256, 8<<20), searchIndex: search.New(searchMax), searchSel: newSelectionStore(), renameCancel: newRenameCancelStore()}
 	s.snap = newSnapshotManager(s)
 	s.applyCacheBudget() // v1.31：按内存预算配置调整 LRU 容量
 	// 索引构建放后台，不阻塞启动；构建完成前搜索接口会明确返回未就绪
@@ -120,6 +123,23 @@ func New(e *engine.Engine, st *store.Store, cfg *config.Manager, dataDir string)
 }
 
 // cacheDir 每次读取配置，设置页修改缓存目录后无需重启即可生效。
+// searchMemEntries 把搜索内存预算（MB）换算成索引条数上限（每条约 220B）。
+// v4.6.14：此前硬编码 300 万条，预算字段只写不读。
+func searchMemEntries(budgetMB int) int {
+	if budgetMB <= 0 {
+		budgetMB = 512
+	}
+	const bytesPerEntry = 220
+	n := (budgetMB * 1024 * 1024) / bytesPerEntry
+	if n < 100000 {
+		n = 100000
+	}
+	if n > 3000000 {
+		n = 3000000
+	}
+	return n
+}
+
 func (s *Server) cacheDir() string {
 	if d := strings.TrimSpace(s.cfg.Get().CacheDir); d != "" {
 		return d

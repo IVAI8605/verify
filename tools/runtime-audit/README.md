@@ -9,7 +9,7 @@
 2. 本机 `cache/runtime-audit/config.json`（已被 `.gitignore` 忽略）填写连接信息：
 
 ```json
-{"base_url":"http://<nas>:<port>","ssh_host":"<ssh 别名>","remote_root":"<测试根目录>","prod_base_url":"http://<nas>:8898"}
+{"base_url":"http://<nas>:<port>","ssh_host":"<ssh 别名>","remote_root":"<测试根目录>"}
 ```
 
 3. 本机需要 Go（交叉编译 linux/amd64）、Python 3；P2 的 DOM 部分需要本机有 chromium

@@ -548,9 +548,13 @@ func (e *Engine) TranscodeStartEx(paths []string, quality, maxRes string, opts .
 				// 不算替换失败，单独报「已跳过」并带原因。
 				replaceErr := ""
 				skippedMsg := ""
+				// v4.6.14：替换段（隔离 → 顶替 → 索引 → 审计）整体持写锁，与 trim 同口径；
+				// 旧实现只靠 trashFilesLocked 内部临时拿锁，rename 与索引写入落在锁外。
+				unlockReplace := e.lockWrites()
+				defer unlockReplace()
 				if reason := e.protectedReasonResolved(t.Path); reason != "" {
 					replaceErr = "原文件受保护，未替换（" + reason + "）"
-				} else if tr, terr := e.trashFilesLocked(ctx, []string{t.Path}, nil, t.AllowHardlink); terr != nil {
+				} else if tr, terr := e.trashFilesNoLock(ctx, []string{t.Path}, nil, t.AllowHardlink); terr != nil {
 					replaceErr = "原文件移入隔离区失败，未替换：" + terr.Error()
 				} else if len(tr.Moved) == 0 {
 					if len(tr.Skipped) > 0 && len(tr.Errors) == 0 {
@@ -586,7 +590,7 @@ func (e *Engine) TranscodeStartEx(paths []string, quality, maxRes string, opts .
 						if row, ok := e.st.LatestTrashByOrig(ctx, t.Path); ok {
 							// v3.25.2（P3-5）：此处已持 FFmpeg 独占组，走无闸门版本，
 							// 否则回滚会被自己的闸门判冲突，原文件就回不来了。
-							rr := e.restoreLocked(ctx, []int64{row.ID})
+							rr := e.restoreNoLock(ctx, []int64{row.ID})
 							if rr == nil || len(rr.Restored) == 0 {
 								rollback = "回滚失败，原文件仍在隔离区，请到隔离区恢复"
 								applog.Error("转码替换失败且回滚失败：%s（%v）", t.Path, err)

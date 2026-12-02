@@ -47,7 +47,6 @@ GET_APIS = [
     "/api/sync/peers",
     "/api/transcode/status",
     "/api/transcode/residue",
-    "/api/tasks",
     "/api/rule-search/status",
     "/api/rule-search/facets",
     "/api/rule-search/results?q=x",
@@ -209,7 +208,12 @@ def main():
         for p in (old_proc, new_proc):
             if p:
                 try:
-                    os.killpg(os.getpgid(p.pid), signal.SIGKILL)
+                    if os.name == "nt":
+                        # v4.6.14：Windows 没有 killpg/SIGKILL，直接杀进程；
+                        # 旧代码的 AttributeError 被吞掉，两个实例会静默泄漏占端口。
+                        p.kill()
+                    else:
+                        os.killpg(os.getpgid(p.pid), signal.SIGKILL)
                 except Exception:
                     pass
         shutil.rmtree(tmp, ignore_errors=True)

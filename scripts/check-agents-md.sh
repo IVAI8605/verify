@@ -113,7 +113,7 @@ else
 		grep -q "<script src=\"ui/$f\"" internal/web/ui/index.html || ui_script_missing="$ui_script_missing $f"
 	done
 	if [ -z "$ui_script_missing" ]; then
-		ok "index.html 按顺序引用 6 个本地 ui 模块（前端零构建）"
+		ok "index.html 按顺序引用 8 个本地 ui 模块（前端零构建）"
 	else
 		bad "index.html 缺少本地模块引用：${ui_script_missing}"
 	fi
@@ -138,12 +138,18 @@ else
 	ok "登录 Cookie 未保存明文令牌"
 fi
 
+# v4.6.14：Windows Git bash（core.autocrlf=true）克隆后工作树文件是 CRLF，
+# sed 的 $ 锚定正则会把整行匹配失败、解析成空 → 端口/版本断言天天假红。
+# 读文件统一先剥 
+。
+norm() { tr -d '\r' < "$1"; }
+
 section "端口固定 18898 一致性"
 # 2026-12-02 起放弃 wizard_port 向导变量：manifest.service_port 的向导变量替换需要 fnOS>=1.2.1200，
 # 而本应用 os_min_version 仍是 1.2.1000。故 manifest / ui 配置 / cmd 默认必须三处一致为 18898，
 # 且 wizard 不得再收集 wizard_port（否则老系统会出现入口端口与服务端口错位）。
-p_manifest=$(sed -nE 's/^service_port=([0-9]+)$/\1/p' packaging/fpk/manifest | head -1)
-p_ui=$(sed -nE 's/.*"port": *"([0-9]+)".*/\1/p' packaging/fpk/app/ui/config | head -1)
+p_manifest=$(sed -nE 's/^service_port=([0-9]+)$/\1/p' <(norm packaging/fpk/manifest) | head -1)
+p_ui=$(sed -nE 's/.*"port": *"([0-9]+)".*/\1/p' <(norm packaging/fpk/app/ui/config) | head -1)
 p_main=$(grep -oE 'TRIM_SERVICE_PORT:-[0-9]+' packaging/fpk/cmd/main | head -1 | grep -oE '[0-9]+')
 if [ "$p_manifest" = "18898" ] && [ "$p_ui" = "18898" ] && [ "$p_main" = "18898" ]; then
 	ok "端口固定 18898：manifest/ui/cmd 三处一致"
@@ -157,14 +163,14 @@ else
 fi
 
 section "版本号一致性"
-v_go=$(sed -nE 's/^const Version = "([^"]+)"$/\1/p' internal/web/server.go | head -1)
-v_manifest=$(sed -nE 's/^version=([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' packaging/fpk/manifest | head -1)
-v_readme=$(sed -nE 's/.*当前版本 \*\*v([0-9]+\.[0-9]+\.[0-9]+)\*\*.*/\1/p' README.md | head -1)
-v_changelog=$(sed -nE 's/^## v([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CHANGELOG.md | head -1)
-v_index=$(sed -nE 's/.*id="ver">v([0-9]+\.[0-9]+\.[0-9]+)<.*/\1/p' internal/web/ui/index.html | head -1)
+v_go=$(sed -nE 's/^const Version = "([^"]+)"$/\1/p' <(norm internal/web/server.go) | head -1)
+v_manifest=$(sed -nE 's/^version=([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' <(norm packaging/fpk/manifest) | head -1)
+v_readme=$(sed -nE 's/.*当前版本 \*\*v([0-9]+\.[0-9]+\.[0-9]+)\*\*.*/\1/p' <(norm README.md) | head -1)
+v_changelog=$(sed -nE 's/^## v([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' <(norm CHANGELOG.md) | head -1)
+v_index=$(sed -nE 's/.*id="ver">v([0-9]+\.[0-9]+\.[0-9]+)<.*/\1/p' <(norm internal/web/ui/index.html) | head -1)
 # manifest 的 changelog=vX.Y.Z 前缀也要跟版本一致：应用中心「本次更新」直接读这里，
 # 前缀落后会让用户看到旧版本文案（I9 同类门禁）。
-v_manifest_changelog=$(sed -nE 's/^changelog=v([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' packaging/fpk/manifest | head -1)
+v_manifest_changelog=$(sed -nE 's/^changelog=v([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' <(norm packaging/fpk/manifest) | head -1)
 if [ -n "$v_go" ] && [ "$v_go" = "$v_manifest" ] && [ "$v_go" = "$v_readme" ] && [ "$v_go" = "$v_changelog" ] && [ "$v_go" = "$v_index" ] && [ "$v_go" = "$v_manifest_changelog" ]; then
 	ok "版本六处一致：server.go / manifest / index.html / README / CHANGELOG / manifest.changelog 均为 $v_go"
 else

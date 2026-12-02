@@ -107,6 +107,9 @@ type Engine struct {
 	// reindexMu/reindexing 合并同一目录的并发定向重扫（v4.6.12）。
 	reindexMu  sync.Mutex
 	reindexing map[string]bool
+	// reindexInflight 是正在跑的重扫数量（v4.6.14）：事件风暴（解压/rsync 批量建目录）
+	// 下每个 Create 事件都会起一个重扫 goroutine，必须有全局上界。
+	reindexInflight atomic.Int32
 	// userPaused 用户手动暂停标志（v1.21 自由暂停）：置位后各长任务在
 	// 批/文件边界协作式暂停（不再起新批，当前批跑完冻结），恢复后从断点继续。
 	userPaused atomic.Bool
@@ -2250,6 +2253,12 @@ func (e *Engine) ReindexSubtree(root string) error {
 	if e.userPaused.Load() {
 		return errPaused
 	}
+	if e.reindexInflight.Load() >= 4 {
+		// v4.6.14：并发重扫已有 4 个在飞，放弃本轮，由调用方置 dirtyAll 兜底补扫。
+		return errors.New("并发目录重扫已达上限，稍后由监控补偿扫描兜底")
+	}
+	e.reindexInflight.Add(1)
+	defer e.reindexInflight.Add(-1)
 	rel, gerr := e.acquireTask(taskguard.KindScan, "目录子树重扫", taskguard.GroupIO, taskguard.ResDiskIO, taskguard.ResDBWrite)
 	if gerr != nil {
 		return gerr
@@ -2270,8 +2279,9 @@ func (e *Engine) ReindexSubtree(root string) error {
 	}()
 	var dirty []string
 	if err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		// v4.6.14：遍历错误必须上抛——部分失败静默跳过会让索引缺行且无补偿。
 		if err != nil {
-			return nil
+			return err
 		}
 		if d.IsDir() {
 			if p != root && (e.IsExcludedPath(p) || strings.HasPrefix(filepath.Base(p), ".verify-trash")) {

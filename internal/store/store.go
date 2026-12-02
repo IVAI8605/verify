@@ -1529,11 +1529,19 @@ func (s *Store) SetVideoBatch(ctx context.Context, items []VideoResult) error {
 			}
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE files SET audio=?, thumb=?, duration=?, width=?, height=?, codec=?, bit_rate=?, sample_rate=?,
+		// v4.6.14：乐观条件未命中（分析期间文件被替换）时必须让该行回到候选集，
+		// 否则旧结果被静默丢弃、下次重算要等外部写入或全量扫描——假成功。
+		res, err := tx.ExecContext(ctx, `UPDATE files SET audio=?, thumb=?, duration=?, width=?, height=?, codec=?, bit_rate=?, sample_rate=?,
 			video_error=NULL, video_at=?, video_tries=video_tries+1
 			WHERE id=? AND size=? AND mtime=? AND (ctime=0 OR ?=0 OR ctime=?)`,
-			it.Audio, it.Thumb, it.Duration, it.Width, it.Height, it.Codec, it.BitRate, it.SampleRate, now, it.ID, it.Size, it.Mtime, it.Ctime, it.Ctime); err != nil {
+			it.Audio, it.Thumb, it.Duration, it.Width, it.Height, it.Codec, it.BitRate, it.SampleRate, now, it.ID, it.Size, it.Mtime, it.Ctime, it.Ctime)
+		if err != nil {
 			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			if _, err := tx.ExecContext(ctx, `UPDATE files SET video_at=0, video_error=NULL WHERE id=?`, it.ID); err != nil {
+				return err
+			}
 		}
 	}
 	return tx.Commit()
@@ -1699,7 +1707,7 @@ func (s *Store) SetIntroBatch(ctx context.Context, items []IntroResult) error {
 			}
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE files SET intro_audio=?, intro_thumbs=?, intro_seconds=?, intro_at=?, intro_error=NULL,
+		res, err := tx.ExecContext(ctx, `UPDATE files SET intro_audio=?, intro_thumbs=?, intro_seconds=?, intro_at=?, intro_error=NULL,
 			duration=COALESCE(duration, ?),
 			width=CASE WHEN ?>0 THEN ? ELSE width END,
 			height=CASE WHEN ?>0 THEN ? ELSE height END,
@@ -1709,8 +1717,15 @@ func (s *Store) SetIntroBatch(ctx context.Context, items []IntroResult) error {
 			WHERE id=? AND size=? AND mtime=? AND (ctime=0 OR ?=0 OR ctime=?)`,
 			it.Audio, it.Thumbs, it.Seconds, now, it.Duration,
 			it.Width, it.Width, it.Height, it.Height, it.Codec, it.Codec,
-			it.BitRate, it.BitRate, it.SampleRate, it.SampleRate, it.ID, it.Size, it.Mtime, it.Ctime, it.Ctime); err != nil {
+			it.BitRate, it.BitRate, it.SampleRate, it.SampleRate, it.ID, it.Size, it.Mtime, it.Ctime, it.Ctime)
+		if err != nil {
 			return err
+		}
+		// v4.6.14：乐观条件未命中时把 intro_at 归零，回到候选集等下一轮重算。
+		if n, _ := res.RowsAffected(); n == 0 {
+			if _, err := tx.ExecContext(ctx, `UPDATE files SET intro_at=0, intro_error=NULL WHERE id=?`, it.ID); err != nil {
+				return err
+			}
 		}
 	}
 	return tx.Commit()
@@ -2117,7 +2132,9 @@ func (s *Store) countsDB(ctx context.Context, minSize int64) (Counts, error) {
 	if err != nil {
 		return c, err
 	}
-	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM files WHERE `+videoFpCondition).Scan(&c.Videos)
+	// v4.6.14：补 ext 过滤，与 VideoFingerprints 同口径——纯音频文件带 duration+audio
+	// 会被算进「视频」统计，首页数字虚高。
+	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM files WHERE `+videoFpCondition+` AND ext IN (`+videoExtSQL()+`)`).Scan(&c.Videos)
 	return c, err
 }
 

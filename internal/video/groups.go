@@ -6,6 +6,8 @@ package video
 import (
 	"math"
 	"sort"
+
+	"verify/internal/applog"
 	"verify/internal/fname"
 	"verify/internal/phash"
 	"verify/internal/store"
@@ -159,6 +161,11 @@ func FindGroupsMode(items []store.VideoFP, audioThr float64, maxHamb int, verify
 							continue
 						}
 						similar = true
+					} else if verifyCount == maxVerifyPairs {
+						// v4.6.14：配额耗尽后阈值附近的配对被静默丢弃（漏组方向），
+						// 至少留一条日志，否则大库漏检无从排查。
+						applog.Warn("相似视频二次校验配额（%d 对）已耗尽，后续边缘配对按未晋级处理", maxVerifyPairs)
+						verifyCount = maxVerifyPairs + 1 // 只告警一次
 					}
 				}
 				if !similar {

@@ -94,6 +94,11 @@ func (s *Server) handleFileSearch(w http.ResponseWriter, r *http.Request) {
 	if res.Items == nil {
 		res.Items = []search.Item{}
 	}
+	// v4.6.14：正则/通配符编译失败回 400，带中文原因，不再伪装成降级空结果。
+	if res.Err != nil {
+		writeJSON(w, 400, errorResponse{Error: "搜索模式无效：" + res.Err.Error()})
+		return
+	}
 
 	writeJSON(w, 200, searchSQLResponse{
 		Total:     res.Total,

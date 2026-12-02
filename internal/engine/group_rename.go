@@ -293,6 +293,13 @@ func undoRenameTarget(from, to string) string {
 // UndoGroupRename 撤销一次组级统一命名 / 单文件改名任务（audit 逆序回放）。
 // failures 回传失败原因（v3.10.4）：原路径被占用时明确告知，不再静默覆盖。
 func (e *Engine) UndoGroupRename(ctx context.Context, taskID int64) (done, failed int, failures []HealthOpItem, err error) {
+	// v4.6.14：补任务闸门——撤销改名会重写索引，与扫描/转码互斥；
+	// UndoHealthTask/UndoRenameBatch 都有，唯独这里漏了。
+	rel, gerr := e.acquireTask(taskguard.KindRename, "撤销组级改名", taskguard.GroupIO, taskguard.ResDiskIO)
+	if gerr != nil {
+		return 0, 0, nil, gerr
+	}
+	defer rel("done")
 	unlock := e.lockWrites()
 	defer unlock()
 	return e.undoGroupRename(ctx, taskID)

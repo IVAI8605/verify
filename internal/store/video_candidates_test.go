@@ -86,3 +86,40 @@ func TestVideoCandidatesUsesVideoAt(t *testing.T) {
 		t.Fatalf("失败文件冷却期过后应重新成为候选，实际 %d", total)
 	}
 }
+
+// TestSetVideoBatchOptimisticMissRequeue 回归 v4.6.14：分析期间文件被替换
+// （size 变化）时乐观条件未命中，必须把 video_at 归零回到候选集；
+// 旧实现静默丢弃结果，该文件要等外部写入或全量扫描才重算（假成功）。
+func TestSetVideoBatchOptimisticMissRequeue(t *testing.T) {
+	ctx := context.Background()
+	s := openHealthStore(t)
+	id, err := s.UpsertOne(ctx, FileInfo{
+		Path: "/v/swap.mp4", Volume: "/v", Name: "swap.mp4", Ext: "mp4",
+		Size: 10, Mtime: 1, Ctime: 1,
+	}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 文件被替换：磁盘上 size 变了，索引行跟着变（模拟 UpdatePath）。
+	if _, err := s.DB().Exec(`UPDATE files SET size=99, mtime=2 WHERE id=?`, id); err != nil {
+		t.Fatal(err)
+	}
+	// 分析结果还是旧 size 的快照 → 乐观条件不命中。
+	if err := s.SetVideoBatch(ctx, []VideoResult{{ID: id, Size: 10, Mtime: 1, Thumb: "aa,bb", Duration: 1.5}}); err != nil {
+		t.Fatal(err)
+	}
+	var videoAt int64
+	if err := s.DB().QueryRowContext(ctx, `SELECT video_at FROM files WHERE id=?`, id).Scan(&videoAt); err != nil {
+		t.Fatal(err)
+	}
+	if videoAt != 0 {
+		t.Fatalf("乐观条件未命中时 video_at 应归零回到候选集，实际 %d", videoAt)
+	}
+	total, err := s.CountVideoCandidates(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 1 {
+		t.Fatalf("未命中的文件应重新成为候选，实际 %d", total)
+	}
+}

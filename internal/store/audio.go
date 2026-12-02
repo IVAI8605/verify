@@ -95,11 +95,18 @@ func (s *Store) SetAudioBatch(ctx context.Context, items []AudioResult) error {
 			}
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE files SET audio=?, video_error=NULL, video_at=?, video_tries=video_tries+1,
+		res, err := tx.ExecContext(ctx, `UPDATE files SET audio=?, video_error=NULL, video_at=?, video_tries=video_tries+1,
 			duration=CASE WHEN ? > 0 THEN ? ELSE duration END
 			WHERE id=? AND size=? AND mtime=? AND (ctime=0 OR ?=0 OR ctime=?)`,
-			it.Audio, now, it.Duration, it.Duration, it.ID, it.Size, it.Mtime, it.Ctime, it.Ctime); err != nil {
+			it.Audio, now, it.Duration, it.Duration, it.ID, it.Size, it.Mtime, it.Ctime, it.Ctime)
+		if err != nil {
 			return err
+		}
+		// v4.6.14：乐观条件未命中时清 audio，回到候选集等下一轮重算（假成功修复）。
+		if n, _ := res.RowsAffected(); n == 0 {
+			if _, err := tx.ExecContext(ctx, `UPDATE files SET audio=NULL WHERE id=?`, it.ID); err != nil {
+				return err
+			}
 		}
 	}
 	return tx.Commit()

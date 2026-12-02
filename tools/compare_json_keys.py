@@ -293,8 +293,22 @@ def main():
     if "--old" not in sys.argv:
         print(__doc__)
         return 1
-    old_dir = pathlib.Path(sys.argv[sys.argv.index("--old") + 1])
-    new_dir = pathlib.Path(sys.argv[sys.argv.index("--new") + 1]) if "--new" in sys.argv else pathlib.Path(".")
+    # v4.6.14：--old/--new 取值前校验边界，裸尾参数给用法提示而不是 IndexError 栈。
+    def _arg_after(flag):
+        i = sys.argv.index(flag)
+        if i + 1 >= len(sys.argv):
+            return None
+        return sys.argv[i + 1]
+    _old = _arg_after("--old")
+    if not _old:
+        print(__doc__)
+        return 1
+    old_dir = pathlib.Path(_old)
+    _new = _arg_after("--new") if "--new" in sys.argv else "."
+    if not _new:
+        print(__doc__)
+        return 1
+    new_dir = pathlib.Path(_new)
 
     old = scan_old(old_dir / "internal" / "web")
     defs = load_struct_defs(new_dir / "internal" / "web")

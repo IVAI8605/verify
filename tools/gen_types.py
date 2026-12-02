@@ -270,6 +270,10 @@ def main():
             print(f"❌ {OUT} 不存在")
             return 1
         cur = OUT.read_text(encoding='utf-8')
+        # v4.6.14：Windows Git bash（autocrlf）下工作树是 CRLF，比较前统一行尾，
+        # 否则 --check 天天假红，护栏被训练成噪音。
+        cur = cur.replace('\r\n', '\n')
+        content = content.replace('\r\n', '\n')
         if cur.strip() == content.strip():
             print(f"✅ {OUT} 与后端契约一致（{len(defs)} 个 struct）")
             return 0

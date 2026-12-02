@@ -87,6 +87,9 @@ type Result struct {
 	Items     []Item
 	Degraded  bool
 	Truncated bool
+	// Err 是正则/通配符编译失败等请求级错误；非空时 Items 为空，
+	// 调用方应回 400 而不是当成「降级后空结果」（v4.6.14）。
+	Err error
 	// NextCursor 指向下一页（keyset）；空串表示已经到底（v3.20.0）。
 	NextCursor string
 	Took       time.Duration
@@ -281,7 +284,12 @@ func (ix *Index) Query(q Query) Result {
 	}
 
 	matcher, err := buildMatcher(q)
-	if err != nil || len(entries) == 0 {
+	if err != nil {
+		// v4.6.14：编译失败是请求级错误，必须透给调用方回 400；
+		// 当成降级空结果会让用户以为「没匹配到」，实际是模式写错。
+		return Result{Err: err, Took: time.Since(start)}
+	}
+	if len(entries) == 0 {
 		return Result{Degraded: degraded, Took: time.Since(start)}
 	}
 
