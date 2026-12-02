@@ -295,7 +295,8 @@ tr.markedrow{background:#fff8f8}.num{text-align:right;font-variant-numeric:tabul
 			thumb := s.reportThumb(f, &thumbBudget, &thumbBytes, thumbDeadline)
 			thumbCell := "<div class=\"ph\">无预览</div>"
 			if thumb != "" {
-				thumbCell = "<img class=\"thumb\" src=\"" + thumb + "\" alt=\"\">"
+				// v4.6.12：ctype 来自 mime 表，必须转义，否则引号可破属性（防御性）。
+				thumbCell = "<img class=\"thumb\" src=\"" + html.EscapeString(thumb) + "\" alt=\"\">"
 			}
 			res := "—"
 			if f.Width > 0 && f.Height > 0 {

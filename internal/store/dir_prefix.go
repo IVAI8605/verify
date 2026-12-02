@@ -173,6 +173,45 @@ func (s *Store) DropHealthUnderPrefix(ctx context.Context, root string) (int64, 
 	return res.RowsAffected()
 }
 
+// DeleteIndexUnderPrefix 一次事务删掉 root（含子目录）下的 files 行、
+// 健康结论、标签与探测缓存。目录被外部改名/删除时，file_tags 挂 file_id
+// 会成孤儿、probe_cache 按旧路径留存膨胀，与 DeleteByPath/DeleteGhostPaths 同口径。
+func (s *Store) DeleteIndexUnderPrefix(ctx context.Context, root string) (int64, error) {
+	prefix := root + string(filepath.Separator)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var total int64
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`DELETE FROM files WHERE path = ? OR substr(path, 1, length(?)) = ?`, []any{root, prefix, prefix}},
+		{`DELETE FROM health_results WHERE path = ? OR substr(path, 1, length(?)) = ?`, []any{root, prefix, prefix}},
+		{`DELETE FROM file_tags WHERE file_id IN (SELECT id FROM files WHERE path = ? OR substr(path, 1, length(?)) = ?)`, []any{root, prefix, prefix}},
+		{`DELETE FROM probe_cache WHERE path = ? OR substr(path, 1, length(?)) = ?`, []any{root, prefix, prefix}},
+	} {
+		res, err := tx.ExecContext(ctx, q.sql, q.args...)
+		if err != nil {
+			return 0, err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return 0, err
+		}
+		total += n
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	if total > 0 {
+		s.dataVersion.Add(1)
+	}
+	return total, nil
+}
+
 // DeleteUnderPrefix 删除 files 表里位于 root（含子目录）下的行，返回删除数。
 // 撤销目录移动且部分文件已被其它操作改走时，兜底清掉仍指向旧位置的残留行。
 func (s *Store) DeleteUnderPrefix(ctx context.Context, root string) (int64, error) {

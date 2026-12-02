@@ -177,16 +177,18 @@ async function loadImport(){
     const r = /** @type {ImportSessionsResp} */ (await api('/api/import/sessions'));
     S.importSessions = r.sessions || [];
   } catch(e) { toast(e.message, 'err'); S.importSessions = []; }
-  finally { S.loading = false; renderImport(); }
+  finally { S.loading = false; renderImport('import'); }
 }
 
 async function loadImportGroups(id){
   S.loading = true; renderImport();
   try {
-    const r = /** @type {ImportGroupsResp} */ (await api('/api/import/groups?session_id=' + id));
-    S.importDetail = { session: r.session, groups: r.groups || [], shown: IMPORT_PAGE };
+    // v4.6.12：按页拉取。旧实现不传 page/page_size，后端一次返回会话全部组，
+    // 大会话（几十万行）单响应数百 MB。
+    const r = /** @type {ImportGroupsResp} */ (await api('/api/import/groups?session_id=' + id + '&page=1&page_size=' + IMPORT_PAGE));
+    S.importDetail = { session: r.session, groups: r.groups || [], shown: IMPORT_PAGE, total: Number(r.total_groups || 0), page: 1 };
   } catch(e) { toast(e.message, 'err'); S.importDetail = null; }
-  finally { S.loading = false; renderImport(); }
+  finally { S.loading = false; renderImport('import'); }
 }
 
 function importSourceBadge(src){
@@ -197,7 +199,9 @@ function importTime(ts){
   return ts ? new Date(ts * 1000).toLocaleString() : '—';
 }
 
-function renderImport(){
+function renderImport(expectedTab){
+  // v4.6.12：切页竞态防护。
+  if (expectedTab && S.tab !== expectedTab) return;
   const v = $('view');
   if (S.importDetail) { v.innerHTML = importDetailHtml(); applyTableSort('import-detail'); return; }
   const list = S.importSessions || [];

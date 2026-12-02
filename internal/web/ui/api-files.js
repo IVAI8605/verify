@@ -27,7 +27,11 @@ function renameState(){
 // renameTokenCount / renameTotalCount 统一计算「显式条目 + 全选凭据」的总数。
 function renameTokenCount(){
   const r = renameState();
-  return r.token ? Number(r.token.count || 0) : 0;
+  if (!r.token) return 0;
+  // v4.6.12：全选后逐个取消勾选（excludes）时总数要实时减去，否则确认框数字虚高。
+  // 注意：r.token.excludes 是普通数组（Array.from 快照），不是 Set。
+  const excl = Array.isArray(r.token.excludes) ? r.token.excludes.length : 0;
+  return Math.max(0, Number(r.token.count || 0) - excl);
 }
 function renameTotalCount(){
   const r = renameState();

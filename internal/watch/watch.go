@@ -179,6 +179,13 @@ func (w *Watcher) warnAddFail(root, path string, err error) {
 // forgetPath 在目录被删除/重命名时同步清掉它的监控登记（含所有子目录前缀）。
 // 不清的话，同名目录在卷轮询（60s/10min）之前重建时，watchRoot 会因 roots 命中
 // 而直接返回；但 inotify 已经随旧目录删除被移除，这个子树再也不进索引。
+// markDirty 标记「有事件被丢弃」，让 debounceLoop 触发补偿全量扫描兜底。
+func (w *Watcher) markDirty() {
+	w.mu.Lock()
+	w.dirtyAll = true
+	w.mu.Unlock()
+}
+
 func (w *Watcher) forgetPath(p string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -212,9 +219,12 @@ func (w *Watcher) loop() {
 					// 递归挂载一棵新目录可能要遍历很久，放后台避免阻塞事件循环：
 					// 同步执行期间所有卷的事件都堵在 fsnotify 缓冲里，容易直接溢出。
 					go w.watchRoot(ev.Name)
-					// v4.6.11：新建目录里已有文件（watchRoot 完成前写入）不会逐个报事件，
-					// 补一次定向重扫，否则新文件不进索引。
-					go w.e.ReindexSubtree(ev.Name)
+					// v4.6.12：新建目录里已有文件（watchRoot 完成前写入）不会逐个报事件，
+					// 补一次定向重扫；失败必须置 dirtyAll 让 debounceLoop 触发补偿全扫，
+					// 否则事件已消费、索引未补、无任何告警。
+					if rerr := w.e.ReindexSubtree(ev.Name); rerr != nil {
+						w.markDirty()
+					}
 				}
 				w.queue(ev.Name)
 			case fsnotify.Write:
@@ -227,8 +237,10 @@ func (w *Watcher) loop() {
 				// 精确删一行；按前缀清掉整棵子树的索引与健康结论，避免旧路径幽灵行。
 				w.e.DeleteIndexUnderPrefix(ev.Name)
 				if ev.Op == fsnotify.Rename {
-					// 改名后新路径下的文件没有逐个事件，补一次定向重扫。
-					go w.e.ReindexSubtree(ev.Name)
+					// 改名后新路径下的文件没有逐个事件，补一次定向重扫；失败置 dirtyAll 兜底。
+					if rerr := w.e.ReindexSubtree(ev.Name); rerr != nil {
+						w.markDirty()
+					}
 				}
 				w.queue(ev.Name)
 			}
@@ -276,7 +288,10 @@ func (w *Watcher) debounceLoop() {
 	defer t.Stop()
 	for range t.C {
 		w.mu.Lock()
-		closed := w.closed
+		if w.closed {
+			w.mu.Unlock()
+			return
+		}
 		dirty := w.dirtyAll
 		var due []string
 		now := time.Now()
@@ -289,9 +304,6 @@ func (w *Watcher) debounceLoop() {
 			delete(w.pending, p)
 		}
 		w.mu.Unlock()
-		if closed {
-			return
-		}
 		if dirty {
 			w.compensate()
 		}
@@ -336,23 +348,31 @@ func (w *Watcher) compensate() {
 }
 
 func (w *Watcher) periodicLoop() {
-	// 卷探测只是发现新挂载的卷；休眠友好模式下把频率从 60 秒降到 10 分钟，
-	// 避免为了一个几乎不会变化的事实反复唤醒磁盘。
-	// v2.5.0：引擎正在扫描时临时解除休眠友好，让卷探测及时响应新挂载。
-	volEvery := 60 * time.Second
-	if w.cfg.Get().SleepFriendly && !w.e.DuringScan() {
-		volEvery = 10 * time.Minute
-	}
-	volTicker := time.NewTicker(volEvery)
-	defer volTicker.Stop()
-	pollEvery := time.Duration(w.cfg.Get().PollMinutes) * time.Minute
-	if pollEvery <= 0 {
-		pollEvery = 10 * time.Minute
-	}
-	pollTicker := time.NewTicker(pollEvery)
-	defer pollTicker.Stop()
-
+	// v4.6.12：间隔按当前配置现算，配置变更（PollMinutes / 休眠友好）后重建 ticker；
+	// 旧实现 ticker 只在启动时建一次，改设置不生效只能重启。
+	var volTicker, pollTicker *time.Ticker
+	lastVol, lastPoll := time.Duration(0), time.Duration(0)
 	for {
+		cfg := w.cfg.Get()
+		volEvery := 60 * time.Second
+		if cfg.SleepFriendly && !w.e.DuringScan() {
+			volEvery = 10 * time.Minute
+		}
+		pollEvery := time.Duration(cfg.PollMinutes) * time.Minute
+		if pollEvery <= 0 {
+			pollEvery = 10 * time.Minute
+		}
+		if volTicker == nil || lastVol != volEvery || lastPoll != pollEvery {
+			if volTicker != nil {
+				volTicker.Stop()
+			}
+			if pollTicker != nil {
+				pollTicker.Stop()
+			}
+			volTicker = time.NewTicker(volEvery)
+			pollTicker = time.NewTicker(pollEvery)
+			lastVol, lastPoll = volEvery, pollEvery
+		}
 		select {
 		case <-volTicker.C:
 			if w.isClosed() {
@@ -392,21 +412,10 @@ func (w *Watcher) periodicLoop() {
 				}
 			}
 		case <-pollTicker.C:
-			w.mu.Lock()
-			pollOnly := w.pollOnly
-			closed := w.closed
-			w.mu.Unlock()
-			if closed {
+			if w.isClosed() {
 				return
 			}
-			if pollOnly && w.cfg.Get().Watch {
-				cfg := w.cfg.Get()
-				if !cfg.AutoScanAllowed(time.Now()) {
-					// 休眠友好或静默时段：跳过兜底轮询触发的全量扫描
-					continue
-				}
-				_ = w.e.StartScan()
-			}
+			w.compensate()
 		}
 	}
 }

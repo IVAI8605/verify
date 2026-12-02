@@ -477,6 +477,11 @@ func (e *Engine) pagedGroups(ctx context.Context, q store.GroupQuery, exact bool
 			break
 		}
 	}
+	// v4.6.12：50 页 × 200 组 = 10000 组是硬上限；满页时还有更多组必须报错，
+	// 不能静默截断再报「完成」（假成功，用户以为清完了）。
+	if len(out) >= 50*q.PageSize {
+		return nil, fmt.Errorf("候选分组超过 %d 组，请用扩展名/目录/大小收窄清理范围", 50*q.PageSize)
+	}
 	return out, nil
 }
 

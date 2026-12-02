@@ -368,12 +368,25 @@ func (s *Store) ClearHealthResults(ctx context.Context, kind string) error {
 	return err
 }
 
-// DeleteHealthDetectedBefore 删除本轮开始前写入的全部健康结果。
+// DeleteHealthDetectedBefore 删除本轮开始前写入、且属于本轮覆盖类型的健康结果。
 //
 // v3.10.4：全量检测改为「边扫边 upsert、成功后清理旧行」，取消时不再
 // 先清空，避免抹掉上一轮完整结论；本方法只在扫描正常完成且无写库失败时调用。
-func (s *Store) DeleteHealthDetectedBefore(ctx context.Context, before int64) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM health_results WHERE detected_at < ?`, before)
+// v4.6.12：必须按 kind 过滤。此前无条件删 detected_at < before 的全部行，
+// 单类检测刚写入的结论会在下次「全部检测」完成时被整批抹掉。
+func (s *Store) DeleteHealthDetectedBefore(ctx context.Context, before int64, kinds []string) error {
+	if len(kinds) == 0 {
+		return nil
+	}
+	args := make([]any, 0, len(kinds)+1)
+	args = append(args, before)
+	ph := make([]string, len(kinds))
+	for i, k := range kinds {
+		ph[i] = "?"
+		args = append(args, k)
+	}
+	_, err := s.db.ExecContext(ctx,
+		`DELETE FROM health_results WHERE detected_at < ? AND kind IN (`+strings.Join(ph, ",")+`)`, args...)
 	return err
 }
 

@@ -67,7 +67,7 @@ func TestListOpSnapshotsItemsTruncated(t *testing.T) {
 }
 
 // TestOpSnapshotRoundTrip 验证快照条目能落库、对账结果能回填，
-// 且 skipped 不计入 checked（跳过项不算差异，避免「没动手」被误报）。
+// v4.6.12：skipped 计入 checked（全部跳过的操作不能被当成 checked=0 的假完成）。
 func TestOpSnapshotRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	s := openHealthStore(t)
@@ -102,9 +102,9 @@ func TestOpSnapshotRoundTrip(t *testing.T) {
 	if kind != "trash" || finishedAt == 0 {
 		t.Fatalf("快照汇总不对：kind=%q finished_at=%d", kind, finishedAt)
 	}
-	// 3 条里 1 条 skipped，checked 应为 2，其中 1 条与预期不符。
-	if checked != 2 || mismatched != 1 {
-		t.Fatalf("计数不对：checked=%d mismatched=%d，期望 2/1", checked, mismatched)
+	// 3 条里 1 条 skipped：checked 应为 3（skipped 也算已处理），mismatched 仍为 1。
+	if checked != 3 || mismatched != 1 {
+		t.Fatalf("计数不对：checked=%d mismatched=%d，期望 3/1", checked, mismatched)
 	}
 	if note == "" {
 		t.Fatal("对账建议没有落库")

@@ -264,7 +264,11 @@ func (e *Engine) runHealthAll(ctx context.Context, taskID int64, opt HealthOptio
 	flush()
 	// 正常完成才清理历史行；取消或落库失败时保留上一轮结论（v3.10.4）。
 	if status == HealthDone && atomic.LoadInt64(&storeErr) == 0 {
-		if err := e.st.DeleteHealthDetectedBefore(context.Background(), startedAt); err != nil {
+		// v4.6.12：只清本轮覆盖的类型，单类检测刚写入的结论不能被抹掉。
+		if err := e.st.DeleteHealthDetectedBefore(context.Background(), startedAt,
+			[]string{string(health.KindEmpty), string(health.KindEmptyDir), string(health.KindExt),
+				string(health.KindBroken), string(health.KindName), string(health.KindTraditional),
+				string(health.KindTemp)}); err != nil {
 			applog.Warn("清理本轮之前的历史健康结果失败: %v", err)
 		}
 	}

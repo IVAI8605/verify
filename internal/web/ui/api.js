@@ -1518,7 +1518,7 @@ async function loadOpSnapshots(){
   } catch(e) {
     st.items = []; st.total = 0;
     st.error = (e && e.message) || String(e);
-  } finally { S.loading = false; renderOpLog(); }
+  } finally { S.loading = false; renderOpLog('oplog'); }
 }
 
 async function exportOpLog(){
@@ -1664,16 +1664,17 @@ function pausedRef(){ return !!(S.status && S.status.paused); }
 
 // v3.25.2：隔离区分页。首屏只拉 200 条，游标交给「加载更多」。
 // 后端若返回老结构（没有 next_cursor），按「没有更多」处理，可平滑回退到旧路径。
-async function loadTrash(){
+async function loadTrash(keepSelection){
   S.loading = true; renderTrash();
   try {
     const r = /** @type {TrashListResp} */ (await api('/api/trash?limit=200'));
     S.trash = r.items;
     S.trashTotal = (typeof r.total === 'number') ? r.total : S.trash.length;
     S.trashCursor = r.next_cursor || '';
-    S.trashSel = new Set();
+    // v4.6.12：导出备份后触发的刷新要保留勾选，否则用户刚选的条目被清空。
+    if (!keepSelection) S.trashSel = new Set();
   } catch(e) { toast(e.message, 'err'); S.trash = []; S.trashTotal = 0; S.trashCursor = ''; }
-  finally { S.loading = false; renderTrash(); }
+  finally { S.loading = false; renderTrash('trash'); }
 }
 
 // loadMoreTrash 追加下一页：保留已勾选与已展开，按 id 去重防止翻页时出现重复行。
@@ -2047,7 +2048,8 @@ function trashExport(ids, all){
   // U2（v4.8.0）：这里原来 catch(()=>{}) 静默吞错，刷新失败时用户只看到徽标一直不出现、
   // 不知道是没写成功还是没刷新到；改成提示一次，错误仍不影响下载本身。
   setTimeout(() => {
-    loadTrash().catch(e => toast('备份状态刷新失败：' + ((e && e.message) || e), 'err'));
+    // v4.6.12：保留用户已勾选的条目（keepSelection），否则刚选完要重选。
+    loadTrash(true).catch(e => toast('备份状态刷新失败：' + ((e && e.message) || e), 'err'));
   }, 2000);
 }
 

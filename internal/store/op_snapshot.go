@@ -157,11 +157,11 @@ func (s *Store) finishOpSnapshotChunk(ctx context.Context, runID int64, results 
 
 	checked, mismatched := 0, 0
 	for _, r := range results {
-		if r.State != "skipped" {
-			checked++
-			if r.State != "ok" {
-				mismatched++
-			}
+		// v4.6.12：skipped 也算「已处理」。全部跳过的操作若 checked=0 仍标记
+		// finished，会留下 checked=0 的假完成记录，/unfinished 再也识别不出这次操作。
+		checked++
+		if r.State != "ok" && r.State != "skipped" {
+			mismatched++
 		}
 		if _, err := stmt.ExecContext(ctx, r.Expect, r.FinalPath, r.State, r.Detail, now, runID, r.Path); err != nil {
 			return 0, 0, err

@@ -103,6 +103,9 @@ type Engine struct {
 	disk         *DiskMonitor
 	tq           TranscodeQueue
 
+	// reindexMu/reindexing 合并同一目录的并发定向重扫（v4.6.12）。
+	reindexMu  sync.Mutex
+	reindexing map[string]bool
 	// userPaused 用户手动暂停标志（v1.21 自由暂停）：置位后各长任务在
 	// 批/文件边界协作式暂停（不再起新批，当前批跑完冻结），恢复后从断点继续。
 	userPaused atomic.Bool
@@ -149,6 +152,7 @@ func New(st *store.Store, cfg *config.Manager, bus *Bus, appDest string) *Engine
 		AppDest:     appDest,
 		videoJobs:   make(chan int64, 2048),
 		videoQueued: map[int64]bool{},
+		reindexing:  map[string]bool{},
 		workerStop:  make(chan struct{}),
 		pauseWake:   make(chan struct{}),
 		heavySem:    make(chan struct{}, heavySlots()),
@@ -2209,15 +2213,14 @@ func (e *Engine) UpdatePath(path string) {
 // 目录被移走/删除/改名时，inotify 只报目录事件、不逐个子文件报；
 // UpdatePath 对目录只删精确一行，必须按前缀清掉整棵子树，否则旧路径残留幽灵行。
 func (e *Engine) DeleteIndexUnderPrefix(path string) {
+	path = filepath.Clean(path)
 	ctx := e.baseCtx
-	if e.VolumeOf(path) == "" || strings.Contains(path, "/.verify-trash/") {
+	if e.VolumeOf(path) == "" || strings.Contains(filepath.ToSlash(path), "/.verify-trash/") {
 		return
 	}
-	if _, err := e.st.DeleteUnderPrefix(ctx, path); err != nil {
+	// v4.6.12：单事务删 files + 健康结论 + 标签 + 探测缓存，避免半途中断留孤儿行。
+	if _, err := e.st.DeleteIndexUnderPrefix(ctx, path); err != nil {
 		applog.Warn("删除目录索引失败（%s）：%v", path, err)
-	}
-	if _, err := e.st.DropHealthUnderPrefix(ctx, path); err != nil {
-		applog.Warn("删除目录健康结论失败（%s）：%v", path, err)
 	}
 	e.bumpVersion()
 	e.Bus.Publish(Event{Type: "update"})
@@ -2227,10 +2230,32 @@ func (e *Engine) DeleteIndexUnderPrefix(path string) {
 // 目录改名/新建后 inotify 只报目录事件，子文件不会逐个报；这里按磁盘现状补索引，
 // 否则新位置下的真实重复文件要等到下一次全量扫描才被发现。正在扫描时跳过，
 // 那一次扫描读的就是当前磁盘状态，已经涵盖这些文件。
-func (e *Engine) ReindexSubtree(root string) {
-	if e.IsRunning() {
-		return
+func (e *Engine) ReindexSubtree(root string) error {
+	root = filepath.Clean(root)
+	// v4.6.12：重扫是吃磁盘与 DB 写的长任务，必须走任务闸门（与扫描同组互斥），
+	// 并尊重用户暂停/休眠友好窗口；拿不到闸门就放弃本轮，由调用方置 dirtyAll 兜底。
+	if e.IsRunning() || e.userPaused.Load() {
+		return nil
 	}
+	rel, gerr := e.acquireTask(taskguard.KindScan, "目录子树重扫", taskguard.GroupIO, taskguard.ResDiskIO, taskguard.ResDBWrite)
+	if gerr != nil {
+		return gerr
+	}
+	defer rel("done")
+	// 同一目录并发事件合并：in-flight 期间再来直接跳过，避免事件风暴叠 N 遍遍历。
+	e.reindexMu.Lock()
+	if e.reindexing[root] {
+		e.reindexMu.Unlock()
+		return nil
+	}
+	e.reindexing[root] = true
+	e.reindexMu.Unlock()
+	defer func() {
+		e.reindexMu.Lock()
+		delete(e.reindexing, root)
+		e.reindexMu.Unlock()
+	}()
+	var dirty []string
 	if err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -2244,11 +2269,21 @@ func (e *Engine) ReindexSubtree(root string) {
 		if !d.Type().IsRegular() {
 			return nil
 		}
-		e.UpdatePath(p)
+		dirty = append(dirty, p)
 		return nil
 	}); err != nil {
 		applog.Warn("目录子树重扫出错（%s）：%v", root, err)
+		return err
 	}
+	// 统一发一次更新事件，避免大子树把 UI 订阅方的事件流打爆。
+	for _, p := range dirty {
+		e.UpdatePath(p)
+	}
+	if len(dirty) > 0 {
+		e.bumpVersion()
+		e.Bus.Publish(Event{Type: "update"})
+	}
+	return nil
 }
 
 func (e *Engine) queueVideo(id int64) {

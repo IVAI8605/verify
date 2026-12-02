@@ -316,7 +316,11 @@ func FindIntroGroups(items []store.IntroFP, seconds int, audioThr float64, maxHa
 				if sim >= audioThr && (thumbD < 0 || thumbD <= maxHamb) {
 					similar = true
 				}
-			} else if thumbD >= 0 && thumbD <= maxHamb {
+				// v4.6.12：无音频分支要求两侧都比片头窗口长。短视频（无音轨）此前
+				// 只按缩略图就能成组，而 isFullDuplicate 的兜底分支要求「至少一侧缺整段
+				// 指纹」才标整段重复，导致内容完全相同的无声视频被当成「片头相同、正片
+				// 不同」列出，用户按片头清理会误删。
+			} else if !aShort && !bShort && thumbD >= 0 && thumbD <= maxHamb {
 				similar = true
 			}
 			if !similar {

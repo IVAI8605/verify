@@ -5,6 +5,7 @@ package engine
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -80,11 +81,27 @@ func (e *Engine) moveDirCheck(srcDir, dstDir string) string {
 // 与文件级 protectedReason 的差别：目录可能包含几千个文件，逐个查表太慢，
 // 这里只判保护目录本身（源目录在保护目录下、或源目录就是保护目录）。
 func (e *Engine) protectedReasonDir(dir string) string {
-	// 复用文件级判定：把目录当路径查，命中保护目录前缀即拒绝
 	if reason := e.protectedReasonResolved(dir); reason != "" {
 		return reason
 	}
-	return ""
+	// v4.6.12：旧实现只判源目录自身，保护根配置在移动目录内部时整棵子树（含保护
+	// 目录）会被一起搬走。移动本来就要走子树（硬链接预检），保护判定在这趟 walk 里做。
+	var first string
+	if err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if reason := e.protectedReasonResolved(p); reason != "" {
+			if first == "" {
+				first = reason
+			}
+			return filepath.SkipDir
+		}
+		return nil
+	}); err != nil {
+		applog.Warn("目录保护判定遍历出错（%s）：%v", dir, err)
+	}
+	return first
 }
 
 // MoveDirPreview 预检目录移动，不产生任何变更。

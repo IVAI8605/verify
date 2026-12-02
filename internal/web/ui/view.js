@@ -925,7 +925,9 @@ function trashGroupRows(list){
   </tr>`).join('');
 }
 
-function renderTrash(){
+function renderTrash(expectedTab){
+  // v4.6.12：切页竞态防护（与 renderGroups 同口径）。
+  if (expectedTab && S.tab !== expectedTab) return;
   if (S.loading) { $('view').innerHTML = '<div class="empty">加载中…</div>'; return; }
   const items = S.trash || [];
   if (!items.length) {
@@ -1144,7 +1146,9 @@ function paintUnfinishedBadge(n){
   }
 }
 
-function renderOpLog(){
+function renderOpLog(expectedTab){
+  // v4.6.12：切页竞态防护。
+  if (expectedTab && S.tab !== expectedTab) return;
   if (S.loading) { $('view').innerHTML = '<div class="empty">加载中…</div>'; return; }
   const view = S.opView === 'snap' ? 'snap' : 'log';
   // v3.10.13：写操作快照不新开导航项，挂在操作记录页作为第二个视图，

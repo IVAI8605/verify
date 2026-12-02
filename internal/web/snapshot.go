@@ -852,6 +852,11 @@ func (s *Server) handleRuleSearchExport(w http.ResponseWriter, r *http.Request) 
 	keyword := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 	// v3.13.0：与 results/facets 共用关键字位图。
 	mask := cur.keywordMask(groups, keyword)
+	// v4.6.12：导出必须跟随界面上的目录收窄，否则下载范围比界面所见宽。
+	dirFilter := strings.TrimSpace(r.URL.Query().Get("dir"))
+	if dirFilter != "" {
+		dirFilter = filepath.Clean(dirFilter)
+	}
 	filtered := make([]store.Group, 0, len(groups))
 	for i, g := range groups {
 		if !matchKindType(g, typeFilter) {
@@ -860,19 +865,48 @@ func (s *Server) handleRuleSearchExport(w http.ResponseWriter, r *http.Request) 
 		if mask != nil && !mask[i] {
 			continue
 		}
+		if dirFilter != "" && !groupUnderDir(g, dirFilter) {
+			continue
+		}
 		filtered = append(filtered, g)
 	}
 	sortGroupsForResults(filtered, r.URL.Query().Get("sort"), r.URL.Query().Get("order"))
 
 	name := fmt.Sprintf("verify-rule-search-%s.csv", time.Now().Format("20060102-150405"))
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	// v4.6.12：先写暂存文件、写完再发。流式直写时响应头（200）已发出，
+	// 中途磁盘满/写失败只能留日志，oplog 中间件会按 200 记一条「导出成功」，
+	// 审计与事实不符；暂存让失败在发头之前以 500 呈现（与 trash_export 同口径）。
+	tmp, err := os.CreateTemp(s.cacheDir(), "rule-search-export-*.csv")
+	if err != nil {
+		writeJSON(w, 500, errorResponse{Error: "创建导出暂存失败：" + err.Error()})
+		return
+	}
 	// v3.10.8（P2-7）：传 nil 走默认标记规则，与结果页导出口径一致。
 	opt := s.exportOptions(nil, false)
 	s.applyPathMapping(&opt, "dc5")
-	if err := export.WriteDC5CSV(w, filtered, opt); err != nil {
-		// 响应头已发出，无法再改写状态码，只能留日志便于排查。
-		applog.Warn("规则搜索导出失败（%v）", err)
+	if err := export.WriteDC5CSV(tmp, filtered, opt); err != nil {
+		if cerr := tmp.Close(); cerr != nil {
+			applog.Warn("关闭导出暂存失败（%s）：%v", tmp.Name(), cerr)
+		}
+		if rerr := os.Remove(tmp.Name()); rerr != nil {
+			applog.Warn("清理导出暂存失败（%s）：%v", tmp.Name(), rerr)
+		}
+		writeJSON(w, 500, errorResponse{Error: "导出失败：" + err.Error()})
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		if rerr := os.Remove(tmp.Name()); rerr != nil {
+			applog.Warn("清理导出暂存失败（%s）：%v", tmp.Name(), rerr)
+		}
+		writeJSON(w, 500, errorResponse{Error: "导出收尾失败：" + err.Error()})
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	http.ServeFile(w, r, tmp.Name())
+	// 下载交给 ServeFile 后删除暂存（ServeFile 已读完文件）。
+	if rerr := os.Remove(tmp.Name()); rerr != nil && !os.IsNotExist(rerr) {
+		applog.Warn("清理导出暂存失败（%s）：%v", tmp.Name(), rerr)
 	}
 }
 

@@ -5,6 +5,7 @@
 package fsbrowse
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -218,6 +219,11 @@ func listSubdirs(f *os.File, max int) ([]string, bool) {
 			}
 		}
 		if err != nil {
+			// v4.6.12：读到最后一页是 io.EOF，不是错误；旧实现把 EOF 当普通错误，
+			// truncated 恒为 false，深层目录被静默截断且无任何标记。
+			if errors.Is(err, io.EOF) {
+				return names, len(names) >= max
+			}
 			return names, false
 		}
 	}

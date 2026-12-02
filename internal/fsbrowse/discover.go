@@ -85,10 +85,19 @@ func discoverOnce() []string {
 			viewsForName = append(viewsForName, filepath.Join(v, name))
 		}
 		for vol := 1; vol <= 9; vol++ {
-			for _, prefix := range []string{
-				"/vol" + strconv.Itoa(vol) + "/1000/",
-				"/vol" + strconv.Itoa(vol) + "/",
-			} {
+			volRoot := "/vol" + strconv.Itoa(vol)
+			prefixes := []string{volRoot + "/1000/", volRoot + "/"}
+			// v4.6.12：fnOS 存储池布局不一定是 /volN/1000/<共享>；也把 /volN/<任意一级>/
+			// 纳入探测，否则非 1000 布局或挂得更深的共享一个都发现不了，用户以为授权丢了。
+			if subs, serr := os.ReadDir(volRoot); serr == nil {
+				for _, sd := range subs {
+					if !sd.IsDir() || sd.Name() == "1000" {
+						continue
+					}
+					prefixes = append(prefixes, volRoot+"/"+sd.Name()+"/")
+				}
+			}
+			for _, prefix := range prefixes {
 				p := prefix + name
 				if probed[p] {
 					continue

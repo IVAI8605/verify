@@ -10,6 +10,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"path/filepath"
 	"time"
 )
 
@@ -159,12 +160,16 @@ func (s *Store) UpdatePathsBatch(ctx context.Context, pairs [][2]string) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	stmt, err := tx.PrepareContext(ctx, `UPDATE files SET path=? WHERE path=?`)
+	// v4.6.12：必须连 name/ext 一起更新。旧实现只改 path，files.name/ext 被留成
+	// 空串，同名分组按 lower(name) 立即失效、界面文件名与扩展名过滤全错。
+	stmt, err := tx.PrepareContext(ctx, `UPDATE files SET path=?, name=?, ext=? WHERE path=?`)
 	if err != nil {
 		return err
 	}
 	for _, p := range pairs {
-		if _, err := stmt.ExecContext(ctx, p[1], p[0]); err != nil {
+		base := filepath.Base(p[1])
+		ext := filepath.Ext(base) // 含点，与 files.ext 口径一致
+		if _, err := stmt.ExecContext(ctx, p[1], base, ext, p[0]); err != nil {
 			_ = stmt.Close()
 			return err
 		}

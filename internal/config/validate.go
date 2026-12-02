@@ -251,8 +251,9 @@ func validateConfig(c *Config, strict bool) error {
 	if c.AIEndpoint != "" {
 		u, err := url.Parse(c.AIEndpoint)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			// v4.6.12：宽松模式（Load）只清 endpoint，不再连带把用户已开启的
+			// AI 连接器关掉并落盘——否则坏 endpoint 会让开关每次重启被静默重置。
 			c.AIEndpoint = ""
-			c.AIEnabled = false
 		}
 	}
 	c.AIModel = strings.TrimSpace(c.AIModel)

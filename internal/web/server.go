@@ -45,7 +45,7 @@ import (
 //go:embed ui
 var uiFS embed.FS
 
-const Version = "4.6.11"
+const Version = "4.6.12"
 
 type Server struct {
 	e       *engine.Engine
@@ -69,6 +69,10 @@ type Server struct {
 
 	// passwdMu 串行化首次设置/修改访问密码，避免两个并发请求都通过「尚未设置」检查。
 	passwdMu sync.Mutex
+
+	// settingsMu 串行化设置保存的「读旧配置 → 合并字段 → 校验落盘」全过程（v4.6.12）。
+	// 两个标签页并发保存时，后保存者会基于过期快照把对方刚改的字段静默回退。
+	settingsMu sync.Mutex
 
 	// searchIndex 是内存文件名索引（v2.10.0），启动后后台构建，扫描后按需自动重建。
 	searchIndex *search.Index
@@ -1930,6 +1934,9 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, errorResponse{Error: friendlyDecodeError(err)})
 		return
 	}
+	// v4.6.12：整段「读-合并-校验-落盘」必须串行，否则并发保存会 lost update。
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
 	old := s.cfg.Get() // v3.7.0：保存前的完整快照，用于生成设置变更 diff
 	cur := s.cfg.Get()
 	oldIntroN := cur.IntroSeconds
