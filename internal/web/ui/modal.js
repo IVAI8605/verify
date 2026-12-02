@@ -1085,7 +1085,10 @@ function openPreview(path, name){
 // 全部字段取自结果接口返回的行数据（S.groups），不额外发请求、不猜文件系统状态；
 // 保护/硬链接/编码异常沿用结果页既有判定，保证属性面板与列表徽标口径一致。
 function showFileProps(path){
-  let file = null, group = null;
+  /** @type {any} */
+  let file = null;
+  /** @type {any} */
+  let group = null;
   (S.groups || []).some(g => (g.files || []).some(f => {
     if (f.path !== path) return false;
     file = f; group = g; return true;
