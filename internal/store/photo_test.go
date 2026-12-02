@@ -122,9 +122,9 @@ func TestPhotoGroupsDistance(t *testing.T) {
 	idB := insertImgFile(t, s, "/v/y.jpg", "jpg")
 	idC := insertImgFile(t, s, "/v/z.jpg", "jpg")
 	if err := s.SetImgBatch(ctx, []ImgResult{
-		{ID: idA, Hash: imgHashes(0xa1b2c3d4e5f60718, 0, 0, 0), Size: 1, Mtime: 1},
-		{ID: idB, Hash: imgHashes(0xa1b2c3d4e5f60718, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff), Size: 1, Mtime: 1},
-		{ID: idC, Hash: imgHashes(0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff), Size: 1, Mtime: 1},
+		{ID: idA, Hash: imgHashes(0xa1b2c3d4e5f60718, 0, 0, 0), Size: 100, Mtime: 12345},
+		{ID: idB, Hash: imgHashes(0xa1b2c3d4e5f60718, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff), Size: 100, Mtime: 12345},
+		{ID: idC, Hash: imgHashes(0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff), Size: 100, Mtime: 12345},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestPhotoGroupsScale(t *testing.T) {
 		p := fmt.Sprintf("/v/img/%05d.jpg", i)
 		id := insertImgFile(t, s, p, "jpg")
 		r := uint64(i*2654435761) & 0xffffffffffffffff
-		items = append(items, ImgResult{ID: id, Hash: imgHashes(r, r^0x5555, r^0xaaaa, r^0xffff), Size: 1, Mtime: 1})
+		items = append(items, ImgResult{ID: id, Hash: imgHashes(r, r^0x5555, r^0xaaaa, r^0xffff), Size: 100, Mtime: 12345})
 	}
 	if err := s.SetImgBatch(ctx, items); err != nil {
 		t.Fatal(err)

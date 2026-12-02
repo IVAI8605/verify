@@ -692,7 +692,7 @@ async function loadGroups(mode){
     initSelections();
   } catch(e) {
     toast(e.message, 'err'); S.groups = []; S.total = 0;
-  } finally { S.loading = false; renderGroups(); }
+  } finally { S.loading = false; renderGroups(mode); }
 }
 
 async function loadVideo(){
@@ -711,7 +711,7 @@ async function loadVideo(){
     await loadVideoFailures();
   } catch(e) {
     toast(e.message, 'err'); S.groups = []; S.total = 0;
-  } finally { S.loading = false; renderGroups(); }
+  } finally { S.loading = false; renderGroups('video'); }
 }
 
 async function loadVideoFailures(){
@@ -738,7 +738,7 @@ async function loadIntro(){
     initSelections();
   } catch(e) {
     toast(e.message, 'err'); S.groups = []; S.total = 0;
-  } finally { S.loading = false; renderGroups(); }
+  } finally { S.loading = false; renderGroups('intro'); }
 }
 
 function reportMetric(name, ms, detail){
@@ -848,7 +848,7 @@ async function loadPhoto(){
     S.photoSel = new Set();
     S.photoThreshold = r.threshold;
   } catch(e) { toast(e.message, 'err'); S.photoGroups = []; }
-  finally { S.loading = false; renderPhoto(); }
+  finally { S.loading = false; renderPhoto('photo'); }
 }
 
 // v3.10.10（第六轮 P1-3）：图片/音频/文件夹页单独隔离时补分组键。
@@ -946,7 +946,7 @@ async function loadAudio(){
     S.audioGroups = r.groups;
     S.audioSel = new Set();
   } catch(e) { toast(e.message, 'err'); S.audioGroups = []; }
-  finally { S.loading = false; renderAudio(); }
+  finally { S.loading = false; renderAudio('audio'); }
 }
 
 async function loadFolder(){
@@ -971,7 +971,7 @@ async function loadFolder(){
       });
     }
   } catch(e) { toast(e.message, 'err'); S.folderGroups = []; }
-  finally { S.loading = false; renderFolder(); }
+  finally { S.loading = false; renderFolder('folder'); }
 }
 
 async function mediaTrashSel(kind){
@@ -1090,7 +1090,7 @@ async function loadBig(){
     S.bigFiles = r.files;
     S.bigSel = new Set();
   } catch(e) { toast(e.message, 'err'); S.bigFiles = []; }
-  finally { S.loading = false; renderBig(); }
+  finally { S.loading = false; renderBig('big'); }
 }
 
 // 大文件页批量隔离每批 500 个（v3.19.0）。拆批是为了让进度条持续前进，
@@ -2091,7 +2091,7 @@ async function loadFuzzy(){
     fz.groups = r.groups;
     fz.total = r.total || 0;
     fz.loading = false;
-    renderFuzzy();
+    renderFuzzy('fuzzy');
   } catch(e) {
     fz.loading = false;
     $('view').innerHTML = '<div class="empty">加载失败：' + esc(e && e.message || e) + '</div>';

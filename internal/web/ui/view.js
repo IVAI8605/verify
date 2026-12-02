@@ -713,7 +713,9 @@ function renderRuleSearchError(msg){
   </div>`;
 }
 
-function renderGroups(){
+function renderGroups(expectedTab){
+  // v4.6.11：切页竞态防护——慢请求晚到时若已切走，不得把旧列表画到新页。
+  if (expectedTab && S.tab !== expectedTab) return;
   const view = $('view');
   // 行被重绘后菜单里记录的路径可能已失效，重绘前统一收掉。
   closeRowContextMenu();
@@ -1334,7 +1336,9 @@ function opSnapKindLabel(kind){
   }[kind] || (kind || '写操作');
 }
 
-function renderPhoto(){
+function renderPhoto(expectedTab){
+  // v4.6.11：切页竞态防护。
+  if (expectedTab && S.tab !== expectedTab) return;
   const v = $('view');
   const groups = S.photoGroups || [];
   const total = groups.reduce((a,g)=>a+(g.files||[]).length, 0);
@@ -1504,11 +1508,15 @@ function mediaBodyHtml(kind){
   }).join('');
 }
 
-function renderAudio(){
+function renderAudio(expectedTab){
+  // v4.6.11：切页竞态防护。
+  if (expectedTab && S.tab !== expectedTab) return;
   $('view').innerHTML = mediaHead(S.audioGroups || [], S.audioSel, 'audio', '音频') + mediaBodyHtml('audio');
 }
 
-function renderFolder(){
+function renderFolder(expectedTab){
+  // v4.6.11：切页竞态防护。
+  if (expectedTab && S.tab !== expectedTab) return;
   // v1.24.0：文件夹页接入 resultlayout——选择助手栏常驻（用户已确认：不依赖检测结果）
   const head = mediaHead(S.folderGroups || [], S.folderSel, 'folder', '文件夹');
   const inner = mediaBodyHtml('folder');
@@ -1519,7 +1527,9 @@ function renderFolder(){
   applyAsecFold($('view'));
 }
 
-function renderBig(){
+function renderBig(expectedTab){
+  // v4.6.11：切页竞态防护。
+  if (expectedTab && S.tab !== expectedTab) return;
   const files = S.bigFiles || [];
   // v3.9.6：骨架屏改成 table 结构，保证列宽与真正渲染一致
   if (S.loading && !files.length) {
@@ -1642,7 +1652,9 @@ function reportBody(){
   };
 }
 
-function renderFuzzy(){
+function renderFuzzy(expectedTab){
+  // v4.6.11：切页竞态防护。
+  if (expectedTab && S.tab !== expectedTab) return;
   const fz = S.fuzzy;
   if (!fz) return;
   if (fz.loading) { $('view').innerHTML = '<div class="empty">计算中…（按库大小可能需要几十秒，完成后有缓存）</div>'; return; }

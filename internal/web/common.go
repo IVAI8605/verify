@@ -255,6 +255,46 @@ const thumbPruneInterval = time.Minute
 // 超过该时长才回收，避免误删并发写入中的临时文件。
 const thumbTmpStaleAfter = time.Hour
 
+// isHex64 判断 s 是否为 64 位小写十六进制（缩略图缓存键是 SHA-256）。
+func isHex64(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// isThumbCacheName 判断是否为缩略图缓存文件：<64hex>.jpg。
+// v4.6.11：cache_dir 可由设置页改成任意可写目录，清理/淘汰必须只认本程序
+// 生成的命名，不能按 ".jpg" 后缀把用户的真实图片删掉。
+func isThumbCacheName(name string) bool {
+	return strings.HasSuffix(name, ".jpg") && isHex64(strings.TrimSuffix(name, ".jpg"))
+}
+
+// isThumbTempName 判断是否为原子写临时文件：<64hex>.jpg.tmp<数字>。
+func isThumbTempName(name string) bool {
+	const mid = ".jpg.tmp"
+	i := strings.Index(name, mid)
+	if i < 0 || !isHex64(name[:i]) {
+		return false
+	}
+	rest := name[i+len(mid):]
+	if rest == "" {
+		return false
+	}
+	for i := 0; i < len(rest); i++ {
+		if rest[i] < '0' || rest[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // thumbCachePrune 按文件 mtime 从旧到新删除缓存文件，直到总大小 ≤ maxBytes。
 // 只删 cacheDir 下的 .jpg（缩略图文件名均为 SHA-256 十六进制 + .jpg，无子目录）；
 // 另外顺带回收原子写遗留的过期 .tmp 临时文件（见 thumbTmpStaleAfter）。
@@ -275,22 +315,24 @@ func thumbCachePrune(dir string, maxBytes int64) {
 			continue
 		}
 		name := e.Name()
-		if !strings.HasSuffix(name, ".jpg") {
-			// v4.6.9：回收原子写残留的临时文件（「哈希.jpg.tmpNNN」）。
-			// 其它非 .jpg 文件一律不动（历史上已有用例依赖这一点）。
-			if strings.Contains(name, ".tmp") {
-				if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > thumbTmpStaleAfter {
-					_ = os.Remove(filepath.Join(dir, name)) // #nosec G703 -- 受管 cacheDir 内的目录项
-				}
+		if isThumbCacheName(name) {
+			info, err := e.Info()
+			if err != nil {
+				continue
+			}
+			files = append(files, cacheFile{filepath.Join(dir, name), info.Size(), info.ModTime()})
+			total += info.Size()
+			continue
+		}
+		if isThumbTempName(name) {
+			// v4.6.9：回收原子写残留的临时文件（「<哈希>.jpg.tmpNNN」）。
+			// v4.6.11：只认本程序生成的命名，不能按 ".tmp" 子串误删用户文件。
+			if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > thumbTmpStaleAfter {
+				_ = os.Remove(filepath.Join(dir, name)) // #nosec G703 -- 受管 cacheDir 内的目录项
 			}
 			continue
 		}
-		info, err := e.Info()
-		if err != nil {
-			continue
-		}
-		files = append(files, cacheFile{filepath.Join(dir, e.Name()), info.Size(), info.ModTime()})
-		total += info.Size()
+		// 其它文件一律不动：cache_dir 允许配置到任意可写目录，不能按后缀误删用户文件。
 	}
 	if total <= maxBytes {
 		return

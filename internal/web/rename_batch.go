@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"verify/internal/applog"
 	"verify/internal/engine"
 	"verify/internal/store"
 )
@@ -213,6 +214,13 @@ func (s *Server) handleRenameExecute(w http.ResponseWriter, r *http.Request) {
 		origPaths = append(origPaths, f.Path)
 	}
 	snap := s.e.BeginOpSnapshot(r.Context(), "rename_direct", origPaths)
+	// v4.6.11：先落 running 批次行再动手改名。旧实现等全部改完才 CreateRenameBatch：
+	// 落库失败时文件已改却回 500（用户以为没生效），而且这批改名没有批次撤销入口。
+	batchID, berr := s.st.CreateRenameBatchRunning(r.Context(), 0, len(req.Files), "", 0)
+	if berr != nil {
+		writeJSON(w, 500, errorResponse{Error: "创建改名批失败：" + berr.Error()})
+		return
+	}
 	for i, f := range req.Files {
 		orig := filepath.Base(f.Path)
 		target := f.Name
@@ -246,10 +254,13 @@ func (s *Server) handleRenameExecute(w http.ResponseWriter, r *http.Request) {
 	if failed > 0 && done == 0 {
 		status = "failed"
 	}
-	batchID, err := s.st.CreateRenameBatch(r.Context(), string(raw), status)
-	if err != nil {
-		writeJSON(w, 500, errorResponse{Error: "保存改名批失败：" + err.Error()})
-		return
+	// 收尾用不可取消上下文：改名已经发生，不能因为客户端断开把批次明细丢了。
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+	defer cancel()
+	if err := s.st.FinishRenameBatch(finishCtx, batchID, string(raw), status); err != nil {
+		// 改名已完成，收尾失败不能再回 500（否则用户以为没生效）；批次行仍在，
+		// 可通过「未完成改名批」入口恢复/撤销。
+		applog.Warn("改名批次 %d 已执行，但收尾落库失败：%v", batchID, err)
 	}
 	writeJSON(w, 200, renameExecResult{BatchID: batchID, Done: done, Failed: failed, Items: items, Reconcile: s.e.FinishOpSnapshot(snap)})
 }

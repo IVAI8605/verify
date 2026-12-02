@@ -216,7 +216,16 @@ func (e *Engine) transcodeOne(ctx context.Context, t *TranscodeTask, quality, ma
 		}
 		args = append(args, "-vaapi_device", node)
 	}
-	args = append(args, "-i", t.Path, "-map", "0")
+	args = append(args, "-i", t.Path)
+	// v4.6.11：字幕按类型分流。旧实现 -map 0 强转 -c:s mov_text，PGS/VOBSUB 等
+	// 图形字幕无法编码成 mov_text，ffmpeg 直接失败；附件/数据流也可能让 mp4 封装失败。
+	// 图形字幕存在时整条字幕轨丢弃（与文件头注释一致），否则只映射文本字幕。
+	hasBitmapSub := hasBitmapSubtitle(ctx, e.RunnerSnapshot().FFprobe, t.Path)
+	if hasBitmapSub {
+		args = append(args, "-map", "0:v?", "-map", "0:a?", "-sn")
+	} else {
+		args = append(args, "-map", "0:v?", "-map", "0:a?", "-map", "0:s?")
+	}
 	args = append(args, qualityParams(encoder, quality)...)
 	if maxRes == "1080" {
 		if isVaapi {
@@ -231,8 +240,11 @@ func (e *Engine) transcodeOne(ctx context.Context, t *TranscodeTask, quality, ma
 	// 音轨全部转 AAC 128k（决策 C3）；文本字幕 mov_text 内封（决策 C4）
 	// v3.23.0：加 -progress pipe:2。原实现靠 stderr 的 time= 行算进度，
 	// 但 -v error 下面根本不会输出统计行，进度条永远停在 0。
-	args = append(args, "-c:a", "aac", "-b:a", "128k", "-c:s", "mov_text",
-		"-progress", "pipe:2", "-nostats",
+	args = append(args, "-c:a", "aac", "-b:a", "128k")
+	if !hasBitmapSub {
+		args = append(args, "-c:s", "mov_text")
+	}
+	args = append(args, "-progress", "pipe:2", "-nostats",
 		"-movflags", "+faststart", "-y", tmp)
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -826,6 +838,35 @@ type probeInfo struct {
 }
 
 // probeCodecAndDuration ffprobe 读视频编码与时长。
+// bitmapSubtitleCodecs 是无法转换为 mov_text 的图形/位图字幕编码。
+var bitmapSubtitleCodecs = map[string]bool{
+	"hdmv_pgs_subtitle": true,
+	"dvd_subtitle":      true,
+	"dvb_subtitle":      true,
+	"xsub":              true,
+}
+
+// hasBitmapSubtitle 用 ffprobe 查是否存在图形字幕。存在时调用方应丢弃整条字幕轨，
+// 否则 -c:s mov_text 会因「only possible from text to text」让整次转码失败。
+func hasBitmapSubtitle(ctx context.Context, ffprobe, path string) bool {
+	if ffprobe == "" {
+		return false
+	}
+	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(cctx, ffprobe, "-v", "error", "-select_streams", "s",
+		"-show_entries", "stream=codec_name", "-of", "csv=p=0", path).Output() // #nosec G204 -- 参数为常量与受管路径
+	if err != nil {
+		return false
+	}
+	for _, ln := range strings.Split(string(out), "\n") {
+		if bitmapSubtitleCodecs[strings.ToLower(strings.TrimSpace(ln))] {
+			return true
+		}
+	}
+	return false
+}
+
 func probeCodecAndDuration(ctx context.Context, ffprobe, path string) probeInfo {
 	var info probeInfo
 	if ffprobe == "" {

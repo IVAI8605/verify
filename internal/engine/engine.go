@@ -2205,6 +2205,52 @@ func (e *Engine) UpdatePath(path string) {
 	e.Bus.Publish(Event{Type: "update"})
 }
 
+// DeleteIndexUnderPrefix 删除某路径（含子目录）下的索引行与健康结论。
+// 目录被移走/删除/改名时，inotify 只报目录事件、不逐个子文件报；
+// UpdatePath 对目录只删精确一行，必须按前缀清掉整棵子树，否则旧路径残留幽灵行。
+func (e *Engine) DeleteIndexUnderPrefix(path string) {
+	ctx := e.baseCtx
+	if e.VolumeOf(path) == "" || strings.Contains(path, "/.verify-trash/") {
+		return
+	}
+	if _, err := e.st.DeleteUnderPrefix(ctx, path); err != nil {
+		applog.Warn("删除目录索引失败（%s）：%v", path, err)
+	}
+	if _, err := e.st.DropHealthUnderPrefix(ctx, path); err != nil {
+		applog.Warn("删除目录健康结论失败（%s）：%v", path, err)
+	}
+	e.bumpVersion()
+	e.Bus.Publish(Event{Type: "update"})
+}
+
+// ReindexSubtree 重扫一个目录子树并把普通文件重新入索引。
+// 目录改名/新建后 inotify 只报目录事件，子文件不会逐个报；这里按磁盘现状补索引，
+// 否则新位置下的真实重复文件要等到下一次全量扫描才被发现。正在扫描时跳过，
+// 那一次扫描读的就是当前磁盘状态，已经涵盖这些文件。
+func (e *Engine) ReindexSubtree(root string) {
+	if e.IsRunning() {
+		return
+	}
+	if err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if p != root && (e.IsExcludedPath(p) || strings.HasPrefix(filepath.Base(p), ".verify-trash")) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		e.UpdatePath(p)
+		return nil
+	}); err != nil {
+		applog.Warn("目录子树重扫出错（%s）：%v", root, err)
+	}
+}
+
 func (e *Engine) queueVideo(id int64) {
 	e.videoSetMu.Lock()
 	if e.videoQueued[id] {

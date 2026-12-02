@@ -120,7 +120,9 @@ func clearThumbDisk(dir string) int64 {
 	}
 	var n int64
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".jpg") {
+		// v4.6.11：只删本程序生成的 <64hex>.jpg；cache_dir 可配置到任意目录，
+		// 不能按 .jpg 后缀把用户的真实图片当成缩略图删掉。
+		if e.IsDir() || !isThumbCacheName(e.Name()) {
 			continue
 		}
 		if os.Remove(filepath.Join(dir, e.Name())) == nil { // #nosec G703 -- 路径由受管 cacheDir 拼接

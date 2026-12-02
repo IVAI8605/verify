@@ -87,9 +87,12 @@ func (s *Store) SetImgBatch(ctx context.Context, items []ImgResult) error {
 	if err != nil {
 		return err
 	}
+	// v4.6.11：加 size/mtime 乐观条件。图片分析期间文件被覆盖/替换时，
+	// 旧指纹不得无条件写到同一行（与 SetVideoBatch/SetAudioBatch 同口径），
+	// 否则会把不同内容的图片误并成一组。
 	stmt, err := tx.PrepareContext(ctx, `UPDATE files
 		SET img_hash=?, img_error=?, img_w=?, img_h=?, img_at=strftime('%s','now'), img_size=?, img_mtime=?
-		WHERE id=?`)
+		WHERE id=? AND size=? AND mtime=?`)
 	if err != nil {
 		_ = tx.Rollback()
 		return err
@@ -99,7 +102,7 @@ func (s *Store) SetImgBatch(ctx context.Context, items []ImgResult) error {
 		if it.Hash != "" {
 			hash = it.Hash
 		}
-		if _, err := stmt.ExecContext(ctx, hash, it.Err, it.W, it.H, it.Size, it.Mtime, it.ID); err != nil {
+		if _, err := stmt.ExecContext(ctx, hash, it.Err, it.W, it.H, it.Size, it.Mtime, it.ID, it.Size, it.Mtime); err != nil {
 			_ = stmt.Close()
 			_ = tx.Rollback()
 			return fmt.Errorf("写入图片指纹 %d: %w", it.ID, err)
