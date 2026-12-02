@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	_ "golang.org/x/image/bmp"  // 注册 BMP 解码器（损坏检测完整解码用）
 	_ "golang.org/x/image/tiff" // 注册 TIFF 解码器
@@ -180,8 +181,13 @@ func probeXML(path string) *BrokenFinding {
 			return nil
 		}
 		if err != nil {
-			// LimitReader 截断时 Decode 返回 unexpected EOF——区分大小即可
-			if errors.Is(err, io.ErrUnexpectedEOF) {
+			// LimitReader 截断时返回的是 *xml.SyntaxError（Go 标准库把 EOF 包成
+			// SyntaxError，从不返回 io.ErrUnexpectedEOF）——「unexpected EOF」才是截断，
+			// 其余 SyntaxError 才是真结构错误。判错会把超大合法 XML 报成损坏，
+			// 用户可能据此把好文件移进隔离区。
+			var synErr *xml.SyntaxError
+			if errors.Is(err, io.ErrUnexpectedEOF) ||
+				(errors.As(err, &synErr) && strings.Contains(synErr.Error(), "EOF")) {
 				return &BrokenFinding{Reason: ReasonOversized, Detail: "XML 超过 50MB，未检测"}
 			}
 			return &BrokenFinding{Reason: ReasonXMLBroken, Detail: "XML 结构错误（" + summarize(err.Error()) + "）"}

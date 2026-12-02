@@ -221,6 +221,26 @@ func (s *Server) handleRenameExecute(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, errorResponse{Error: "创建改名批失败：" + berr.Error()})
 		return
 	}
+	// v4.6.16：动手前先把 old→new 写成 pending 意图行（与引擎路径同口径）。
+	// 旧实现只在全部改完后写 items_json，进程中途被杀时磁盘已改名、批次明细却是空的，
+	// 启动恢复找不到意图，用户点撤销会「成功」但文件没还原（假成功）。
+	intentPairs := make([][2]string, 0, len(req.Files))
+	for i, f := range req.Files {
+		target := f.Name
+		if strings.TrimSpace(target) == "" {
+			target = applyRenameRules(filepath.Base(f.Path), i, req.Rules)
+		}
+		if target == filepath.Base(f.Path) || strings.ContainsAny(target, "/") {
+			continue
+		}
+		intentPairs = append(intentPairs, [2]string{f.Path, filepath.Join(filepath.Dir(f.Path), target)})
+	}
+	intentCtx, cancelIntent := context.WithTimeout(context.WithoutCancel(r.Context()), 60*time.Second)
+	ierr := s.st.AddRenameIntents(intentCtx, batchID, 0, intentPairs)
+	cancelIntent()
+	if ierr != nil {
+		applog.Warn("改名批 %d 记录意图失败，崩溃后可能无法撤销：%v", batchID, ierr)
+	}
 	for i, f := range req.Files {
 		orig := filepath.Base(f.Path)
 		target := f.Name

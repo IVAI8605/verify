@@ -804,7 +804,7 @@ interface RetainWeightsResp {
   fresh: number;
 }
 
-/** 后端 ruleSearchStatusResponse（8 个字段）。 */
+/** 后端 ruleSearchStatusResponse（9 个字段）。 */
 interface RuleSearchStatusResp {
   id: string;
   state: string;
@@ -814,6 +814,7 @@ interface RuleSearchStatusResp {
   total: number;
   totals: any;
   created_at: number;
+  warnings?: string[];
 }
 
 /** 后端 runsResponse（1 个字段）。 */

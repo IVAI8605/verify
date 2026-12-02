@@ -644,7 +644,13 @@ async function exportRuleSearch(){
     a.download = name;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-    toast('已导出当前筛选结果（CSV）', 'ok');
+    // v4.6.16：后端有截断上限（与 /api/export 同口径），被截断时必须说清楚。
+    if (r.headers.get('X-Verify-Truncated')) {
+      const lim = r.headers.get('X-Verify-Truncated-Limit') || '';
+      toast('已导出前 ' + lim + ' 组（超出上限已截断），请用类型/关键字/目录收窄后分批导出', 'warn', 6000);
+    } else {
+      toast('已导出当前筛选结果（CSV）', 'ok');
+    }
   } catch(e) { toast(e.message, 'err'); }
 }
 

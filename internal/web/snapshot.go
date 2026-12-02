@@ -44,7 +44,9 @@ type searchSnapshot struct {
 
 	mu     sync.RWMutex
 	groups []store.Group
-	cancel context.CancelFunc
+	// Warnings 是构建期间媒体分类失败的汇总（v4.6.16）：非空说明这次搜索不完整。
+	Warnings []string `json:"warnings,omitempty"`
+	cancel   context.CancelFunc
 	// roots 是本次搜索的卷根，removePaths 重算 groupDirs 时仍需用它把路径归到顶层目录。
 	roots []string
 	// groupDirs 与 groups 一一对应，记录每组涉及的全部顶层目录（已去重）。
@@ -74,6 +76,9 @@ type snapshotManager struct {
 	mu  sync.Mutex
 	cur *searchSnapshot
 	seq int64
+	// lastWarnings 记录本轮构建中媒体分类失败的原因（v4.6.16），
+	// 构建串行执行，用完即清。
+	lastWarnings []string
 }
 
 func newSnapshotManager(s *Server) *snapshotManager {
@@ -253,7 +258,29 @@ func rulesChanged(old, cur *config.Config) bool {
 			return true
 		}
 	}
+	// v4.6.16：快照内容还依赖这些字段——排除目录、副本名与媒体阈值都直接决定
+	// 组怎么算。只比前三项会让「结果页 ready 状态下改排除目录」继续按旧口径展示。
+	if !strSliceEqual(old.ExcludePaths, cur.ExcludePaths) ||
+		old.AudioThreshold != cur.AudioThreshold ||
+		old.PHashHamming != cur.PHashHamming ||
+		old.IntroSeconds != cur.IntroSeconds ||
+		old.ImgHamming != cur.ImgHamming {
+		return true
+	}
 	return false
+}
+
+// strSliceEqual 比较两个字符串切片（顺序敏感）。
+func strSliceEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // cancelCurrent 取消正在构建的快照；已完成的快照保留。
@@ -359,6 +386,8 @@ func (m *snapshotManager) build(ctx context.Context, snap *searchSnapshot, rules
 	}
 	rules.SortByWaste(snap.groups)
 	snap.mu.Lock()
+	snap.Warnings = m.lastWarnings
+	m.lastWarnings = nil
 	snap.Loaded = int64(len(files))
 	snap.Totals = snapTotals(snap.groups)
 	snap.groupDirs = computeGroupDirs(snap.groups, snap.roots)
@@ -423,7 +452,12 @@ func (m *snapshotManager) mediaGroups(ctx context.Context, files []store.FileRow
 	cfg := m.srv.cfg.Get()
 	out := make([]store.Group, 0)
 	add := func(kind string, groups []store.Group, err error) {
-		if err != nil || len(groups) == 0 {
+		if err != nil {
+			// v4.6.16：分类失败此前被静默吞掉，结果少一类但界面看不出搜索不完整。
+			m.lastWarnings = append(m.lastWarnings, kind+"："+err.Error())
+			return
+		}
+		if len(groups) == 0 {
 			return
 		}
 		groups = filterGroupsByRoots(groups, roots)
@@ -871,6 +905,13 @@ func (s *Server) handleRuleSearchExport(w http.ResponseWriter, r *http.Request) 
 		filtered = append(filtered, g)
 	}
 	sortGroupsForResults(filtered, r.URL.Query().Get("sort"), r.URL.Query().Get("order"))
+	// v4.6.16：与 /api/export 同口径截断并给出信号。此前对全量组无上限，
+	// 大库导出可写出数十 GB 撑满缓存卷，之后 SQLite 写入开始失败，用户却拿到「成功」下载。
+	truncated := false
+	if len(filtered) > reportMaxGroups {
+		filtered = filtered[:reportMaxGroups]
+		truncated = true
+	}
 
 	name := fmt.Sprintf("verify-rule-search-%s.csv", time.Now().Format("20060102-150405"))
 	// v4.6.12：先写暂存文件、写完再发。流式直写时响应头（200）已发出，
@@ -903,6 +944,10 @@ func (s *Server) handleRuleSearchExport(w http.ResponseWriter, r *http.Request) 
 	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	if truncated {
+		w.Header().Set("X-Verify-Truncated", "1")
+		w.Header().Set("X-Verify-Truncated-Limit", strconv.Itoa(reportMaxGroups))
+	}
 	http.ServeFile(w, r, tmp.Name())
 	// 下载交给 ServeFile 后删除暂存（ServeFile 已读完文件）。
 	if rerr := os.Remove(tmp.Name()); rerr != nil && !os.IsNotExist(rerr) {

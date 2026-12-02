@@ -137,8 +137,17 @@ func (s *Server) handleImportGroups(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// v3.10.8（P2-11）：可选按组分页；不传 page/page_size 时返回全部，保持旧行为。
-	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
-	pageSize, _ := strconv.Atoi(r.URL.Query().Get("page_size"))
+	// v4.6.16：非法分页参数回 400，不再静默按「未分页」返回整会话（大会话数百 MB）。
+	page, perr := strconv.Atoi(r.URL.Query().Get("page"))
+	if perr != nil && r.URL.Query().Get("page") != "" {
+		writeJSON(w, 400, errorResponse{Error: "分页参数 page 必须是整数"})
+		return
+	}
+	pageSize, pserr := strconv.Atoi(r.URL.Query().Get("page_size"))
+	if pserr != nil && r.URL.Query().Get("page_size") != "" {
+		writeJSON(w, 400, errorResponse{Error: "分页参数 page_size 必须是整数"})
+		return
+	}
 	groups, total, err := s.st.ImportGroups(r.Context(), id, page, pageSize)
 	if err != nil {
 		writeJSON(w, 500, errorResponse{Error: err.Error()})

@@ -160,6 +160,11 @@ func (e *Engine) ioAutoPause() {
 	}
 	e.ioAuto.Store(true)
 	e.userPaused.Store(true)
+	// v4.6.16：同步闸门暂停态，否则自动让路期间冲突文案仍说「正在运行」，
+	// 用户以为卡死（与 P3-7 统一措辞的口径不一致）。
+	if e.guard != nil {
+		e.guard.SetPaused(true)
+	}
 	e.Bus.Publish(Event{Type: "update"})
 	applog.Info("闲时任务自动让路：磁盘出现持续读写，暂停至恢复空闲")
 }
@@ -173,6 +178,9 @@ func (e *Engine) ioAutoResume() {
 		return // 用户在让路期间手动暂停，保持暂停
 	}
 	e.userPaused.Store(false)
+	if e.guard != nil {
+		e.guard.SetPaused(false)
+	}
 	e.wakePaused()
 	applog.Info("磁盘恢复空闲，闲时任务继续")
 }

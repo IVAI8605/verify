@@ -106,6 +106,8 @@ type ruleSearchStatusResponse struct {
 	Total     int64        `json:"total"`
 	Totals    rules.Totals `json:"totals"`
 	CreatedAt int64        `json:"created_at"`
+	// Warnings 是构建期间媒体分类失败的汇总（v4.6.16）：非空说明这次搜索不完整。
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // oplogListResponse 是 GET /api/oplog 的响应（操作记录分页）。

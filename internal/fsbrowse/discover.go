@@ -75,7 +75,12 @@ func discoverOnce() []string {
 	}
 	// 2) 名字 → 真实路径映射 + trimacl 探测（readable 含挂载管辖校验）。
 	// 共享根不可读时用 /fs 视图逐层下探，找到"最上层可读目录"即为授权根。
-	budget := discoverProbeBudget
+	// v4.6.16：预算按共享分配。此前全局共享 2000，前几个大共享吃光预算后，
+	// 后面共享本轮一个都发现不了，而部分结果会被缓存 60 秒——用户以为授权丢了。
+	shareBudget := discoverProbeBudget / len(nameSet)
+	if shareBudget < 50 {
+		shareBudget = 50
+	}
 	var out []string
 	probed := map[string]bool{} // 已探测过的共享根，避免两个前缀重复下探
 	seen := map[string]bool{}   // 已加入结果的目录
@@ -91,7 +96,8 @@ func discoverOnce() []string {
 			// 纳入探测，否则非 1000 布局或挂得更深的共享一个都发现不了，用户以为授权丢了。
 			if subs, serr := os.ReadDir(volRoot); serr == nil {
 				for _, sd := range subs {
-					if !sd.IsDir() || sd.Name() == "1000" {
+					// v4.6.16：隐藏目录（.snapshot/.trash）不当共享探测，只留噪音。
+					if !sd.IsDir() || sd.Name() == "1000" || strings.HasPrefix(sd.Name(), ".") {
 						continue
 					}
 					prefixes = append(prefixes, volRoot+"/"+sd.Name()+"/")
@@ -107,7 +113,8 @@ func discoverOnce() []string {
 					continue // 该卷没有这个共享，或共享名已被删除
 				}
 				probed[p] = true
-				for _, r := range probeAuthorized(p, viewsForName, 0, &budget) {
+				local := shareBudget
+				for _, r := range probeAuthorized(p, viewsForName, 0, &local) {
 					if !seen[r] {
 						seen[r] = true
 						out = append(out, r)

@@ -849,6 +849,14 @@ func (e *Engine) UndoRenameBatch(ctx context.Context, batchID int64) (done, fail
 	if err := json.Unmarshal([]byte(raw), &items); err != nil {
 		return 0, 0, "", nil, fmt.Errorf("改名批数据损坏")
 	}
+	// v4.6.16：明细为空又没有批次任务号，说明这条批次是崩溃在收尾前留下的半成品——
+	// 没有可回放的信息。旧实现会让 undoBatchStatus(0,0) 判成 "undone"（撤销成功），
+	// 实际磁盘上的文件根本没还原。
+	if len(items) == 0 && batchTaskID == 0 && currentStatus != "done" {
+		return 0, 0, "undone_failed", []HealthOpItem{{
+			Error: "批次明细缺失（进程可能在收尾前中断），无法自动撤销，请人工核对这批文件",
+		}}, nil
+	}
 	taskIDs := map[int64]bool{}
 	for _, it := range items {
 		if it.TaskID > 0 {

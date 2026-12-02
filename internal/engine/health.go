@@ -512,6 +512,13 @@ func (e *Engine) runHealth(ctx context.Context, kind health.Kind, taskID int64, 
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
+				// v4.6.16：worker 协程的 panic 必须由自己兜住——StartHealth 的 recover
+				// 只覆盖 runHealth 栈帧，worker panic 会直接崩进程（丢检测结果与未 flush 数据）。
+				defer func() {
+					if r := recover(); r != nil {
+						applog.Error("健康检测 worker panic：%v", r)
+					}
+				}()
 				worker(jobs)
 			}()
 		}
@@ -520,6 +527,12 @@ func (e *Engine) runHealth(ctx context.Context, kind health.Kind, taskID int64, 
 		go func(list []string, jobs chan string) {
 			defer wg.Done()
 			defer close(jobs)
+			// v4.6.16：喂料协程同样兜底 panic，避免半截喂料留下卡死的 jobs 通道。
+			defer func() {
+				if r := recover(); r != nil {
+					applog.Error("健康检测喂料协程 panic：%v", r)
+				}
+			}()
 			for _, p := range list {
 				select {
 				case <-ctx.Done():
