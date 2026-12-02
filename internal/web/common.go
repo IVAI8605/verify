@@ -247,8 +247,17 @@ func validateTokenStrength(v string) string {
 // thumbPruneInterval 是清理节流间隔：避免每次落盘都全目录扫描。
 const thumbPruneInterval = time.Minute
 
+// thumbTmpStaleAfter 是原子写临时文件的回收阈值。
+// v4.6.9：缩略图落盘改走 engine.WriteFileAtomic 后，目录里会短暂出现
+// 「<哈希>.jpg.tmpNNN」这一形态的临时文件，正常 rename 后立即消失；
+// 只有进程被中断（kill / 断电 / 磁盘满）才会残留。旧清理逻辑只认 .jpg 后缀，
+// 这些残留既不计入配额也永不回收，会随中断次数慢慢占空间。
+// 超过该时长才回收，避免误删并发写入中的临时文件。
+const thumbTmpStaleAfter = time.Hour
+
 // thumbCachePrune 按文件 mtime 从旧到新删除缓存文件，直到总大小 ≤ maxBytes。
-// 只删 cacheDir 下的 .jpg（缩略图文件名均为 SHA-256 十六进制 + .jpg，无子目录）。
+// 只删 cacheDir 下的 .jpg（缩略图文件名均为 SHA-256 十六进制 + .jpg，无子目录）；
+// 另外顺带回收原子写遗留的过期 .tmp 临时文件（见 thumbTmpStaleAfter）。
 func thumbCachePrune(dir string, maxBytes int64) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -262,7 +271,18 @@ func thumbCachePrune(dir string, maxBytes int64) {
 	var files []cacheFile
 	var total int64
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".jpg") {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if !strings.HasSuffix(name, ".jpg") {
+			// v4.6.9：回收原子写残留的临时文件（「哈希.jpg.tmpNNN」）。
+			// 其它非 .jpg 文件一律不动（历史上已有用例依赖这一点）。
+			if strings.Contains(name, ".tmp") {
+				if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > thumbTmpStaleAfter {
+					_ = os.Remove(filepath.Join(dir, name)) // #nosec G703 -- 受管 cacheDir 内的目录项
+				}
+			}
 			continue
 		}
 		info, err := e.Info()

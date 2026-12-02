@@ -297,7 +297,7 @@ type transcodeStartResponse struct {
 	Skipped []string `json:"skipped,omitempty"`
 }
 
-// transcodeTasksResponse 是 GET /api/transcode/tasks 的响应。
+// transcodeTasksResponse 是 GET /api/transcode/status 的响应。
 type transcodeTasksResponse struct {
 	Tasks   []engine.TranscodeTask `json:"tasks"`
 	Encoder string                 `json:"encoder"`

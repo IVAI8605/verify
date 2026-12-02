@@ -297,5 +297,55 @@ else
 	printf '%s\n' "$g12" | head -10
 fi
 
+printf '[类别门禁 G13 打包脚本·退出码检查与旧产物清理]\n'
+# 类别：打包命令失败被静默忽略 → 后续 mv 把上一轮残留的 dist/verify.fpk 改名成本轮
+# 版本号，产出「看起来成功、实则是旧包」的假产物（2026-12-02 审查发现，v4.6.9 修）。
+# 断言两条：
+#   1) 每一处真正的打包调用（带 -d 的那次；探测 --help、查询 cert 不算）都必须包在
+#      `if ! fnpack build ...` 里显式检查退出码；
+#   2) 打包前必须删除无版本号的 dist/verify.fpk 残留。
+# 先剔除整行注释，否则说明文字本身会被匹配（与 G11/G12 同一处理）。
+bf=scripts/build-fpk.sh
+if [ ! -f "$bf" ]; then
+	skip "未找到 $bf"
+else
+	g13_unchecked=$(strip_hash_comments "$bf" | grep -nE '^[[:space:]]*fnpack[[:space:]]+build.*[[:space:]]-d[[:space:]]' || true)
+	g13_clean=$(strip_hash_comments "$bf" | grep -cE '^[[:space:]]*rm[[:space:]]+-f[[:space:]]+verify\.fpk' || true)
+	# 3) fpk 自检不能靠 shebang 直接执行：fpk-verify 是 `#!/usr/bin/env python3`，
+	#    Windows 的 Git bash 只有 python，直接跑会整轮 FAIL。必须显式探测解释器。
+	g13_shebang=$(strip_hash_comments "$bf" | grep -cE '^[[:space:]]*"\$FPK_VERIFY"' || true)
+	g13_py=$(strip_hash_comments "$bf" | grep -cE 'command[[:space:]]+-v[[:space:]]+python3' || true)
+	g13_py2=$(strip_hash_comments "$bf" | grep -cE 'command[[:space:]]+-v[[:space:]]+python[[:space:]]' || true)
+	# 4) 包内 manifest 行尾：Windows 版 fnpack 会写成 CRLF，未签名包必须只替换该成员改回
+	#    LF；签名包改不了，必须明确拒绝而不是发出 CRLF 包。
+	g13_norm=$(strip_hash_comments "$bf" | grep -cE 'normalize-fpk-manifest\.py' || true)
+	g13_signed_refuse=$(strip_hash_comments "$bf" | grep -cE '签名包请在 Linux 上打包' || true)
+	if [ -z "$g13_unchecked" ] && [ "${g13_clean:-0}" -ge 1 ] && [ "${g13_shebang:-0}" -eq 0 ] \
+		&& [ "${g13_py:-0}" -ge 1 ] && [ "${g13_py2:-0}" -ge 1 ] \
+		&& [ "${g13_norm:-0}" -ge 1 ] && [ "${g13_signed_refuse:-0}" -ge 1 ]; then
+		ok "打包调用都检查了退出码、清理了旧产物，且 manifest 行尾与解释器都有兜底"
+	else
+		if [ -n "$g13_unchecked" ]; then
+			bad "打包命令未检查退出码（应写成 if ! fnpack build …）："
+			printf '%s\n' "$g13_unchecked" | head -5
+		fi
+		if [ "${g13_clean:-0}" -lt 1 ]; then
+			bad "打包前没有清理无版本号的 verify.fpk 残留（缺少 rm -f verify.fpk）"
+		fi
+		if [ "${g13_shebang:-0}" -ge 1 ]; then
+			bad "fpk-verify 被直接执行（依赖 python3 shebang，Windows 下必挂）：应改为 \"\$FPK_PY\" \"\$FPK_VERIFY\""
+		fi
+		if [ "${g13_py:-0}" -lt 1 ] || [ "${g13_py2:-0}" -lt 1 ]; then
+			bad "打包脚本没有同时探测 python3 与 python 备选"
+		fi
+		if [ "${g13_norm:-0}" -lt 1 ]; then
+			bad "打包脚本没有调用 tools/normalize-fpk-manifest.py（包内 manifest 会被 Windows fnpack 写成 CRLF）"
+		fi
+		if [ "${g13_signed_refuse:-0}" -lt 1 ]; then
+			bad "签名包遇到 CRLF manifest 时没有明确拒绝（会在 Windows 上发出不合规签名包）"
+		fi
+	fi
+fi
+
 printf '\n按类别门禁：%d 项通过，%d 项失败\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

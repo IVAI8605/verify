@@ -65,6 +65,9 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath \
 mkdir -p dist
 # fnpack 只能把 fpk 输出到当前工作目录，因此从 dist/ 调用。
 cd dist
+# 先清掉同名的无版本号产物：fnpack 打包失败时若留着上一轮的 verify.fpk，
+# 后面的 mv 会把旧包改名成本轮版本号，产出「看起来成功、实则是旧包」的假产物。
+rm -f verify.fpk
 # 打包签名策略（加固）：
 #   1) 已导入开发者证书 -> 出「签名正式包」；若产物里没有 META-INF/signature.json 视为失败，
 #      防止「以为签了其实没签」把未签名包当正式包发出去。
@@ -84,25 +87,74 @@ if fnpack cert status 2>/dev/null | grep -q 'is ready'; then
 elif fnpack build --help 2>&1 | grep -q -- '--nosign'; then
 	SIGNED=0
 	echo "WARN: 未检测到开发者证书，产出未签名包（--nosign，仅限本地调试）" >&2
-	fnpack build --nosign -d ../packaging/fpk
+	if ! fnpack build --nosign -d ../packaging/fpk; then
+		echo "FAIL: 未签名打包失败（fnpack build --nosign）" >&2
+		exit 1
+	fi
 else
 	SIGNED=0
-	fnpack build -d ../packaging/fpk
+	if ! fnpack build -d ../packaging/fpk; then
+		echo "FAIL: 打包失败（fnpack build，当前 fnpack 不支持 --nosign 且没有可用证书）" >&2
+		exit 1
+	fi
 fi
 cd ..
 
 # 安装包文件名必须带版本号：dist/ 里会并存多版产物，同名 verify.fpk 无法区分新旧。
 mv -f dist/verify.fpk "dist/verify-$VERSION.fpk"
 
+# 解释器探测提前到自检与行尾归一之前，两处共用一个 python。
+# 不依赖脚本自己的 shebang：fpk-verify 写的是 `#!/usr/bin/env python3`，而 Windows 的
+# Git bash 里通常只有 python、没有 python3，直接执行会报 "No such file or directory"，
+# 让整轮打包在自检这步 FAIL（2026-12-02 实测）。这里显式探测 python3 → python 备选，
+# 与门禁 G11 的口径一致。
+FPK_VERIFY="${FPK_VERIFY:-$(dirname "$ROOT")/_tool/bin/fpk-verify}"
+FPK_PY=""
+if command -v python3 >/dev/null 2>&1; then
+	FPK_PY=python3
+elif command -v python >/dev/null 2>&1; then
+	FPK_PY=python
+fi
+
+# 包内 manifest 行尾归一（2026-12-02 加）：Windows 版 fnpack 1.3.3 会把 manifest 重写成
+# CRLF，哪怕源文件是 LF（v4.6.6 包内实测 CR=18）。飞牛用 shell 解析 manifest，CRLF 会
+# 解析错甚至装不上。未签名包在这里只替换 manifest 这一个成员（其余成员字节、权限、成员数
+# 都不变）；签名包带 checksums 与证书指纹，动一个字节就校验不过 —— 签名包只能在 Linux 上打。
+# 用 wc 统计 CR 而不是 `grep -q`：grep -q 命中后立刻退出会让 tar 收到 SIGPIPE，
+# 在 `set -o pipefail` 下整条管道返回非零，判断会被误判成「没有 CRLF」。
+MF_CR=$(tar -xzf "dist/verify-$VERSION.fpk" -O manifest 2>/dev/null | tr -cd '\r' | wc -c | tr -d '[:space:]')
+if [ "${SIGNED:-0}" = "1" ]; then
+	if [ "${MF_CR:-0}" -gt 0 ]; then
+		echo "FAIL: 签名包内 manifest 含 CRLF（Windows 版 fnpack 固有行为），签名包请在 Linux 上打包" >&2
+		exit 1
+	fi
+elif [ "${MF_CR:-0}" -gt 0 ]; then
+	echo "WARN: 包内 manifest 为 CRLF（Windows 版 fnpack 行为），正在只替换该成员为 LF" >&2
+	if [ -z "$FPK_PY" ]; then
+		echo "FAIL: 修正包内 manifest 行尾需要 python3 / python，本机两者都没有" >&2
+		exit 1
+	fi
+	NORM_TMP=$(mktemp -d)
+	if ! "$FPK_PY" "$ROOT/tools/normalize-fpk-manifest.py" \
+		"dist/verify-$VERSION.fpk" "$NORM_TMP/fixed.fpk"; then
+		echo "FAIL: 包内 manifest 行尾归一失败" >&2
+		rm -rf "$NORM_TMP"
+		exit 1
+	fi
+	mv -f "$NORM_TMP/fixed.fpk" "dist/verify-$VERSION.fpk"
+	rm -rf "$NORM_TMP"
+fi
+
 # 结构 + 校验和自检（2026-12-02 加）：签名包要求 checksums.json 逐文件 SHA-256 对齐、
 # 证书 DER 指纹与 signature.json 一致；未签名包只查结构（--allow-unsigned）。
 # 为什么放在 sha256 之前：自检不过就不该产出「看起来完整」的 .sha256。
-FPK_VERIFY="${FPK_VERIFY:-$(dirname "$ROOT")/_tool/bin/fpk-verify}"
-if [ -x "$FPK_VERIFY" ]; then
-	if [ "${SIGNED:-0}" = "1" ]; then
-		"$FPK_VERIFY" "dist/verify-$VERSION.fpk" || { echo "FAIL: fpk 自检不通过" >&2; exit 1; }
+if [ -f "$FPK_VERIFY" ]; then
+	if [ -z "$FPK_PY" ]; then
+		echo "WARN: 未找到 python3 / python，跳过 fpk 结构自检（本次包未校验）" >&2
+	elif [ "${SIGNED:-0}" = "1" ]; then
+		"$FPK_PY" "$FPK_VERIFY" "dist/verify-$VERSION.fpk" || { echo "FAIL: fpk 自检不通过" >&2; exit 1; }
 	else
-		"$FPK_VERIFY" "dist/verify-$VERSION.fpk" --allow-unsigned || { echo "FAIL: fpk 自检不通过" >&2; exit 1; }
+		"$FPK_PY" "$FPK_VERIFY" "dist/verify-$VERSION.fpk" --allow-unsigned || { echo "FAIL: fpk 自检不通过" >&2; exit 1; }
 	fi
 else
 	echo "WARN: 未找到 fpk-verify，跳过结构/校验和自检：期望 $FPK_VERIFY（可用 FPK_VERIFY 覆盖）" >&2

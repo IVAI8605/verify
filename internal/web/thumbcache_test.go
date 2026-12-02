@@ -52,3 +52,36 @@ func TestThumbCachePrune(t *testing.T) {
 		}
 	}
 }
+
+// TestThumbCachePruneStaleTmp v4.6.9 回归：缩略图改原子写后会留下「<哈希>.jpg.tmpNNN」，
+// 正常 rename 后消失，进程被中断时残留；这些残留既不是 .jpg 也不该永久留在缓存目录。
+// 过期（超过 thumbTmpStaleAfter）要回收，未过期的（可能正在被并发写入）必须保留。
+func TestThumbCachePruneStaleTmp(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string, size int, age time.Duration) {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, make([]byte, size), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		old := time.Now().Add(-age)
+		if err := os.Chtimes(p, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("abc.jpg.tmp123456", 50, 3*time.Hour) // 中断残留，应回收
+	write("def.jpg.tmp999", 50, 2*time.Minute)  // 可能是并发写入中，应保留
+	write("fff.jpg", 100, 2*time.Hour)          // 未超配额，不应删
+
+	// 上限足够大：不触发按体积淘汰，验证临时文件回收与配额判定互不影响
+	thumbCachePrune(dir, 1<<20)
+
+	if _, err := os.Stat(filepath.Join(dir, "abc.jpg.tmp123456")); !os.IsNotExist(err) {
+		t.Fatal("过期的原子写临时文件应被回收")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "def.jpg.tmp999")); err != nil {
+		t.Fatal("未过期的临时文件不应删除（可能正在写入）")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "fff.jpg")); err != nil {
+		t.Fatal("未超配额时不应删除缩略图")
+	}
+}
