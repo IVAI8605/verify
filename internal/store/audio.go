@@ -104,7 +104,10 @@ func (s *Store) SetAudioBatch(ctx context.Context, items []AudioResult) error {
 		}
 		// v4.6.14：乐观条件未命中时清 audio，回到候选集等下一轮重算（假成功修复）。
 		if n, _ := res.RowsAffected(); n == 0 {
-			if _, err := tx.ExecContext(ctx, `UPDATE files SET audio=NULL WHERE id=?`, it.ID); err != nil {
+			// v4.6.15：与视频/片头回队同口径，连 video 状态一起归零，
+			// 否则「内容被替换但 size/mtime 不变」（rsync -t/备份还原）时
+			// 新内容永不重算（video_at 还在旧值上，HasVideoState 判定已分析过）。
+			if _, err := tx.ExecContext(ctx, `UPDATE files SET audio=NULL, video_at=0, video_error=NULL WHERE id=?`, it.ID); err != nil {
 				return err
 			}
 		}

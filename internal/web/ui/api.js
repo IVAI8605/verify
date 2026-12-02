@@ -544,6 +544,9 @@ function scheduleRulePoll(){
 }
 
 async function loadRuleChunk(page, reset, quiet){
+  // v4.6.15：finally 里传的是执行瞬间的 S.tab，恒等于当前页，守卫是死代码；
+  // 必须用发起时的快照。
+  const tab = S.tab;
   const rs = ruleSearchState();
   // v3.11.1：请求代次。切类型 / 切目录 / 改关键字 / 换排序都会 reset=true 并自增，
   // 之前在飞的滚动加载回来时代次已变，结果直接丢弃——否则旧类别数据会追加进新列表。
@@ -580,7 +583,7 @@ async function loadRuleChunk(page, reset, quiet){
     if (gen === S.ruleGen) toast(e.message, 'err');
   }
   // v4.6.13：滚动加载在飞时切页，结果页不得画到新页上（renderGroups 已支持期望 tab）。
-  finally { if (gen === S.ruleGen) { S.loading = false; if (!quiet) renderGroups(S.tab); } }
+  finally { if (gen === S.ruleGen) { S.loading = false; if (!quiet) renderGroups(tab); } }
 }
 
 // v3.10.13：结果快照的收窄口径（按类型 / 按顶层目录计数）。
@@ -1474,6 +1477,8 @@ function opLogParams(){
 }
 
 async function loadOpLog(){
+  // v4.6.15：finally 里传的是执行瞬间的 S.tab（死代码守卫），必须用发起时快照。
+  const tab = S.tab;
   // v3.10.13：操作记录页有两个视图，切页/刷新时按当前视图取数据
   if (S.opView === 'snap') return loadOpSnapshots();
   S.loading = true; renderOpLog();
@@ -1488,8 +1493,7 @@ async function loadOpLog(){
     st.items = r.items || []; st.total = r.total || 0;
     st.page = r.page || 1; st.pageSize = r.page_size || 50;
   } catch(e) { toast(e.message, 'err'); st.items = []; st.total = 0; }
-  // v4.6.13：加载在飞时切页，操作记录页不得覆盖目标页。
-  finally { S.loading = false; renderOpLog(S.tab); }
+  finally { S.loading = false; renderOpLog(tab); }
 }
 
 function opSnapState(){
@@ -1675,12 +1679,18 @@ async function loadTrash(keepSelection){
     S.trashCursor = r.next_cursor || '';
     // v4.6.12：导出备份后触发的刷新要保留勾选，否则用户刚选的条目被清空。
     if (!keepSelection) S.trashSel = new Set();
-  } catch(e) { toast(e.message, 'err'); S.trash = []; S.trashTotal = 0; S.trashCursor = ''; }
+  } catch(e) {
+    toast(e.message, 'err'); S.trash = []; S.trashTotal = 0; S.trashCursor = '';
+    // v4.6.15：失败时清勾选，否则 keepSelection 路径会留下已不存在的 id。
+    S.trashSel = new Set();
+  }
   finally { S.loading = false; renderTrash('trash'); }
 }
 
 // loadMoreTrash 追加下一页：保留已勾选与已展开，按 id 去重防止翻页时出现重复行。
 async function loadMoreTrash(){
+  // v4.6.15：同上，finally 传发起时快照。
+  const tab = S.tab;
   if (!S.trashCursor || S.trashMoreLoading) return;
   S.trashMoreLoading = true;
   try {
@@ -1692,7 +1702,7 @@ async function loadMoreTrash(){
     S.trashCursor = r.next_cursor || '';
   } catch(e) { toast(e.message, 'err'); }
   // v4.6.13：加载更多在飞时切页，隔离区不得覆盖目标页。
-  finally { S.trashMoreLoading = false; renderTrash(S.tab); }
+  finally { S.trashMoreLoading = false; renderTrash(tab); }
 }
 
 function resultItemsFrom(res, successKey){
@@ -1973,7 +1983,8 @@ async function saveSettings(){
     if (r.video_reset) extra += '，忽略区间已变更，请重新分析视频';
     if (r.audio_reset) extra += '，音频比较时长已变更，请重新扫描以重算音频指纹';
     // v4.6.13：设置已保存但附带动作失败（如开启监控后的补扫没启动）要如实提示。
-    if (r.warning) toast('设置已保存，但' + r.warning, 'warn', 6000);
+    // 后端 Warning 已自带「设置已保存，但」前缀，不要重复拼。
+    if (r.warning) toast(r.warning + extra, 'warn', 6000);
     else toast('设置已保存' + extra, 'ok');
     S.introN = Math.min(300, Math.max(1, Number($('sIntroSec').value || 10)));
     await refreshStatus();
@@ -2054,6 +2065,8 @@ function trashExport(ids, all){
   // 不知道是没写成功还是没刷新到；改成提示一次，错误仍不影响下载本身。
   setTimeout(() => {
     // v4.6.12：保留用户已勾选的条目（keepSelection），否则刚选完要重选。
+    // v4.6.15：2 秒后用户可能已切走，此时不得把隔离区画到新页上。
+    if (S.tab !== 'trash') return;
     loadTrash(true).catch(e => toast('备份状态刷新失败：' + ((e && e.message) || e), 'err'));
   }, 2000);
 }
@@ -2107,6 +2120,8 @@ async function loadFuzzy(){
 
 // ===== 语义分组（v1.36 F7）：噪声剥离后核心键精确分组；仅辅助展示 =====
 async function loadSemantic(){
+  // v4.6.15：同上，finally 传发起时快照。
+  const tab = S.tab;
   S.semantic = S.semantic || { page: 1, groups: [], total: 0, loading: false };
   const fz = S.semantic;
   fz.loading = true; renderSemantic(S.tab);
@@ -2115,7 +2130,7 @@ async function loadSemantic(){
     fz.groups = r.groups;
     fz.total = r.total || 0;
     fz.loading = false;
-    renderSemantic(S.tab);
+    renderSemantic(tab);
   } catch(e) {
     fz.loading = false;
     $('view').innerHTML = '<div class="empty">加载失败：' + esc(e && e.message || e) + '</div>';

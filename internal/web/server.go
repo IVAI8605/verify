@@ -45,7 +45,7 @@ import (
 //go:embed ui
 var uiFS embed.FS
 
-const Version = "4.6.14"
+const Version = "4.6.15"
 
 type Server struct {
 	e       *engine.Engine
@@ -66,6 +66,9 @@ type Server struct {
 	// 防止局域网内对访问令牌的无限暴力尝试。成功登录即清零。
 	loginMu    sync.Mutex
 	loginFails map[string]*loginFail
+	// basicFails 是业务接口 Basic 认证的独立失败计数（v4.6.15），
+	// 不与登录页共用，避免脚本轮询旧口令把登录页锁死。
+	basicFails map[string]*loginFail
 
 	// passwdMu 串行化首次设置/修改访问密码，避免两个并发请求都通过「尚未设置」检查。
 	passwdMu sync.Mutex
@@ -134,9 +137,8 @@ func searchMemEntries(budgetMB int) int {
 	if n < 100000 {
 		n = 100000
 	}
-	if n > 3000000 {
-		n = 3000000
-	}
+	// v4.6.15：上限完全由预算决定（每条按 220B 估），不再钳回旧的 300 万硬编码——
+	// 否则 ≥660MB 的预算（含自动路径）换算后仍被钳回旧值，修复形同虚设。
 	return n
 }
 
@@ -545,14 +547,15 @@ func (s *Server) authed(r *http.Request) bool {
 			if ip == "" {
 				ip = r.RemoteAddr
 			}
-			if s.loginThrottleCheck(ip) {
+			// v4.6.15：Basic 失败走独立计数，只挡 Basic 路径本身，不锁登录页。
+			if s.basicThrottleCheck(ip) {
 				return false
 			}
 			if webauth.VerifyPassword(cfg.PasswordHash, pass) {
 				s.loginThrottleReset(ip)
 				return true
 			}
-			s.loginThrottleFail(ip)
+			s.basicThrottleFail(ip)
 			return false
 		}
 		// 可选的脚本/API 令牌仍可用于 Bearer 与 /api/events 查询参数；Web 登录只认密码。

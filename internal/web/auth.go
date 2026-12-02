@@ -24,6 +24,10 @@ const (
 	loginMaxFails = 5
 	loginWindow   = time.Minute
 	loginLockout  = 5 * time.Minute
+	// basicMaxFails 是业务接口 Basic 认证（verifyctl/脚本）的独立阈值：
+	// 旧的实现与登录页共用计数，脚本轮询旧口令 5 次就把登录页锁死 5 分钟。
+	basicMaxFails = 30
+	basicLockout  = 2 * time.Minute
 )
 
 // loginThrottleCheck 返回当前是否处于锁定状态（true=拒绝登录尝试）。
@@ -77,4 +81,50 @@ func (s *Server) loginThrottleReset(ip string) {
 	s.loginMu.Lock()
 	defer s.loginMu.Unlock()
 	delete(s.loginFails, ip)
+	delete(s.basicFails, ip)
+}
+
+// basicThrottleCheck/Fail/Reset 是业务接口 Basic 认证的独立节流：
+// 失败只挡 Basic 路径本身（401），不连带锁登录页。
+func (s *Server) basicThrottleCheck(ip string) bool {
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	f, ok := s.basicFails[ip]
+	if !ok {
+		return false
+	}
+	now := time.Now()
+	if !f.lockedTil.IsZero() {
+		if now.Before(f.lockedTil) {
+			return true
+		}
+		delete(s.basicFails, ip)
+		return false
+	}
+	if now.Sub(f.windowAt) > loginWindow {
+		delete(s.basicFails, ip)
+	}
+	return false
+}
+
+func (s *Server) basicThrottleFail(ip string) {
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	if s.basicFails == nil {
+		s.basicFails = map[string]*loginFail{}
+	}
+	if len(s.basicFails) > 1000 {
+		s.basicFails = map[string]*loginFail{}
+	}
+	now := time.Now()
+	f, ok := s.basicFails[ip]
+	if !ok || now.Sub(f.windowAt) > loginWindow {
+		s.basicFails[ip] = &loginFail{count: 1, windowAt: now}
+		return
+	}
+	f.count++
+	if f.count >= basicMaxFails {
+		f.lockedTil = now.Add(basicLockout)
+		applog.Warn("接口 Basic 认证失败过多（%s），该路径锁定 %d 分钟", ip, int(basicLockout.Minutes()))
+	}
 }

@@ -1230,7 +1230,18 @@ document.addEventListener('click', async (ev) => {
   } else if (act === 'import-back') {
     S.importDetail = null; renderImport();
   } else if (act === 'import-more') {
-    if (S.importDetail) { S.importDetail.shown = (S.importDetail.shown || IMPORT_PAGE) + IMPORT_PAGE; renderImport(); }
+    // v4.6.15：真的翻下一页并拼接，旧实现对已有 200 组重新 slice，永远拿不到第 201 组起的数据。
+    const d = S.importDetail;
+    if (d && d.page != null) {
+      const nextPage = d.page + 1;
+      try {
+        const r = await api('/api/import/groups?session_id=' + d.session.id + '&page=' + nextPage + '&page_size=' + IMPORT_PAGE);
+        d.groups = (d.groups || []).concat(r.groups || []);
+        d.page = nextPage;
+        d.shown = d.groups.length;
+        renderImport('import');
+      } catch(e) { toast('加载更多失败：' + ((e && e.message) || e), 'err'); }
+    }
   } else if (act === 'import-trash') {
     await importTrashPaths([el.dataset.path]);
   } else if (act === 'import-trash-marked') {

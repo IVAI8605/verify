@@ -1012,6 +1012,9 @@ func (e *Engine) runScan(ctx context.Context, mode ScanMode) {
 		}
 		if err := e.st.UpsertBatch(ctx, batch, gen); err != nil {
 			atomic.AddInt64(&errCount, 1)
+			// v4.6.15：入库失败的批数单独累计，收尾摘要要显式呈现——
+			// 旧实现只写 LastError，下一阶段开头又把它清空，用户看到的是一次「成功」扫描。
+			e.stats.flushFails.Add(1)
 			e.updateState(func(s *State) { s.LastError = apperr.Format(err) })
 		}
 		batch = nil
@@ -1116,20 +1119,34 @@ func (e *Engine) runScan(ctx context.Context, mode ScanMode) {
 		close(items)
 	}()
 
+	// v4.6.15：批次只在满 500 时 flush，walker 全停（暂停/慢盘）时进度数小时不动，
+	// 看起来像死机。加一个 2 秒节拍：到点即 flush 并更新进度，无论本批是否满。
+	flushTicker := time.NewTicker(2 * time.Second)
+	defer flushTicker.Stop()
+	publish := func(current string) {
+		e.updateState(func(s *State) {
+			s.Done = done
+			s.Current = current
+			s.ErrCount = atomic.LoadInt64(&errCount)
+			s.ScannedFiles = e.stats.scannedFiles.Load()
+			s.ScannedBytes = e.stats.scannedBytes.Load()
+			s.Types = e.stats.typeStats()
+		})
+		e.publishProgress(false)
+	}
 	for it := range items {
 		batch = append(batch, it.info)
 		done++
 		if len(batch) >= 500 {
 			flush()
-			e.updateState(func(s *State) {
-				s.Done = done
-				s.Current = it.path
-				s.ErrCount = atomic.LoadInt64(&errCount)
-				s.ScannedFiles = e.stats.scannedFiles.Load()
-				s.ScannedBytes = e.stats.scannedBytes.Load()
-				s.Types = e.stats.typeStats()
-			})
-			e.publishProgress(false)
+			publish(it.path)
+			continue
+		}
+		select {
+		case <-flushTicker.C:
+			flush()
+			publish(it.path)
+		default:
 		}
 	}
 	flush()
@@ -1163,12 +1180,20 @@ func (e *Engine) runScan(ctx context.Context, mode ScanMode) {
 	} else {
 		removed, _ = e.st.DeleteMissing(ctx, gen)
 	}
+	// v4.6.15：入库失败时不要清空 LastError，并把失败批数并进消息，
+	// 否则「索引不全」会被伪装成成功扫描。
+	var flushFailMsg string
+	if bad := e.stats.flushFails.Load(); bad > 0 {
+		flushFailMsg = fmt.Sprintf("（%d 批索引入库失败，本次索引可能不全）", bad)
+	}
 	e.updateState(func(s *State) {
 		s.Done = done
 		s.Total = done
 		s.Phase = "quick"
-		s.Message = "正在计算预哈希…"
-		s.LastError = ""
+		s.Message = "正在计算预哈希…" + flushFailMsg
+		if flushFailMsg == "" {
+			s.LastError = ""
+		}
 		s.ErrCount = atomic.LoadInt64(&errCount)
 		s.ScannedFiles = e.stats.scannedFiles.Load()
 		s.ScannedBytes = e.stats.scannedBytes.Load()
@@ -1198,7 +1223,9 @@ func (e *Engine) runScan(ctx context.Context, mode ScanMode) {
 	if mode == ScanModeQuick {
 		// 快速模式到此为止，不再调用 FFmpeg；结果直接由 BLAKE3 分组。
 		e.mu.Lock()
-		e.state.LastScan = time.Now().Unix()
+		if e.state.LastError == "" {
+			e.state.LastScan = time.Now().Unix()
+		}
 		e.mu.Unlock()
 		e.publishProgress(true)
 		return
@@ -1218,8 +1245,12 @@ func (e *Engine) runScan(ctx context.Context, mode ScanMode) {
 	}
 	e.runIntroPass(ctx, cfg)
 
+	// v4.6.15：失败时不置「上次扫描」时间戳，否则界面保鲜提示会据此误判
+	//（取消路径在前面已 return，不会走到这里）。
 	e.mu.Lock()
-	e.state.LastScan = time.Now().Unix()
+	if e.state.LastError == "" {
+		e.state.LastScan = time.Now().Unix()
+	}
 	e.mu.Unlock()
 	e.publishProgress(true)
 }
@@ -1351,7 +1382,13 @@ func (e *Engine) runQuickPass(ctx context.Context, cfg *config.Config) {
 	if !cfg.ContentEnabled {
 		return
 	}
-	total, _ := e.st.CountNeedingQuick(ctx, cfg.MinSize)
+	total, err := e.st.CountNeedingQuick(ctx, cfg.MinSize)
+	if err != nil {
+		// v4.6.15：计数失败必须显式报错（同 RunAudioPass 的 BUG-02 口径），
+		// 静默 total=0 会让预哈希整段消失而界面无任何异常。
+		e.fail(fmt.Errorf("统计预哈希候选失败：%s", apperr.Format(err)))
+		return
+	}
 	e.updateState(func(s *State) { s.Phase = "quick"; s.Total = total; s.Done = 0 })
 	e.publishProgress(true)
 	applog.Info("开始预哈希：待计算 %d 个文件（大小 + 头尾各 4KB）", total)
@@ -1366,7 +1403,9 @@ func (e *Engine) runQuickPass(ctx context.Context, cfg *config.Config) {
 		if ctx.Err() != nil {
 			break
 		}
-		files, err := e.st.FilesNeedingQuick(ctx, cfg.MinSize, after, 300)
+		// v4.6.15：每批重读 min_size，扫描期间改了设置能即时生效，
+		// 不再整轮沿用启动时的快照（上调后白算、下调后不生效）。
+		files, err := e.st.FilesNeedingQuick(ctx, e.cfg.Get().MinSize, after, 300)
 		if err != nil {
 			e.fail(err)
 			return
@@ -1412,7 +1451,12 @@ func (e *Engine) runFullPass(ctx context.Context, cfg *config.Config) {
 		e.fail(fmt.Errorf("准备全量哈希候选失败：%s", apperr.Format(err)))
 		return
 	}
-	total, _ := e.st.CountNeedingFull(ctx, cfg.MinSize)
+	total, err := e.st.CountNeedingFull(ctx, cfg.MinSize)
+	if err != nil {
+		// v4.6.15：同上，全量哈希阶段不得静默跳过。
+		e.fail(fmt.Errorf("统计全量哈希候选失败：%s", apperr.Format(err)))
+		return
+	}
 	e.updateState(func(s *State) {
 		s.Phase = "full"
 		s.Total = total
@@ -1430,7 +1474,8 @@ func (e *Engine) runFullPass(ctx context.Context, cfg *config.Config) {
 		if ctx.Err() != nil {
 			break
 		}
-		files, err := e.st.FilesNeedingFullHash(ctx, cfg.MinSize, after, 300)
+		// v4.6.15：同上，每批重读 min_size。
+		files, err := e.st.FilesNeedingFullHash(ctx, e.cfg.Get().MinSize, after, 300)
 		if err != nil {
 			e.fail(err)
 			return
@@ -1474,6 +1519,8 @@ func hashStageName(quick bool) string {
 // v3.10.4：落库失败时把对应条数从 done 里扣回，并让调用方回退游标重试，
 // 避免「写库失败但进度照走、游标已越过」导致这一批永远漏算。
 func (e *Engine) hashBatch(ctx context.Context, files []store.FileRow, quick bool, done *int64, total int64) int {
+	// v4.6.15：并发数取实时配置——设置页改了 hash_workers 立即生效，
+	// 与同阶段「每批重读 min_size」同口径。
 	workers := e.cfg.Get().HashWorkers
 	if workers < 1 {
 		workers = 4
@@ -2257,14 +2304,8 @@ func (e *Engine) ReindexSubtree(root string) error {
 		// v4.6.14：并发重扫已有 4 个在飞，放弃本轮，由调用方置 dirtyAll 兜底补扫。
 		return errors.New("并发目录重扫已达上限，稍后由监控补偿扫描兜底")
 	}
-	e.reindexInflight.Add(1)
-	defer e.reindexInflight.Add(-1)
-	rel, gerr := e.acquireTask(taskguard.KindScan, "目录子树重扫", taskguard.GroupIO, taskguard.ResDiskIO, taskguard.ResDBWrite)
-	if gerr != nil {
-		return gerr
-	}
-	defer rel("done")
-	// 同一目录并发事件合并：in-flight 期间再来直接跳过，避免事件风暴叠 N 遍遍历。
+	// v4.6.15：合并检查必须在拿闸门之前——否则同一目录并发事件会先把独占组
+	// 拿下来才发现「已在跑」白白占用一轮，事件风暴下把扫描/隔离/恢复全挡掉。
 	e.reindexMu.Lock()
 	if e.reindexing[root] {
 		e.reindexMu.Unlock()
@@ -2277,6 +2318,13 @@ func (e *Engine) ReindexSubtree(root string) error {
 		delete(e.reindexing, root)
 		e.reindexMu.Unlock()
 	}()
+	e.reindexInflight.Add(1)
+	defer e.reindexInflight.Add(-1)
+	rel, gerr := e.acquireTask(taskguard.KindScan, "目录子树重扫", taskguard.GroupIO, taskguard.ResDiskIO, taskguard.ResDBWrite)
+	if gerr != nil {
+		return gerr
+	}
+	defer rel("done")
 	var dirty []string
 	if err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		// v4.6.14：遍历错误必须上抛——部分失败静默跳过会让索引缺行且无补偿。
@@ -2366,7 +2414,15 @@ func (e *Engine) videoWorker() {
 			continue
 		}
 		// 用户暂停优先于一切：暂停期间不跑 ffmpeg，但保留已登记的闸门位置。
-		e.waitIfPaused(e.baseCtx)
+		// v4.6.15：暂停超过 30 分钟仍未恢复就放弃该条目，避免队列永久停摆
+		// （baseCtx 永不过期，waitIfPaused 会一直 park 下去）。
+		pauseDone := make(chan struct{})
+		go func() { e.waitIfPaused(e.baseCtx); close(pauseDone) }()
+		select {
+		case <-pauseDone:
+		case <-time.After(30 * time.Minute):
+			applog.Warn("视频分析暂停超过 30 分钟，放弃当前条目（%d）", id)
+		}
 		func() {
 			defer doneGuard("done")
 			if cfg.VideoEnabled {

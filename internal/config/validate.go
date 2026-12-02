@@ -19,6 +19,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"verify/internal/applog"
 
 	"verify/internal/fname"
 	"verify/internal/health"
@@ -100,6 +101,9 @@ func validateConfig(c *Config, strict bool) error {
 				if strict {
 					return fmt.Errorf("扫描根必须是 /vol 下的目录：%s", v)
 				}
+				// v4.6.15：宽松模式（启动 Load）丢弃非法卷必须留痕——此前静默 continue，
+				// 该卷的索引与用户标签会在下次扫描收尾被 DeleteMissing 连带清掉，全程无告警。
+				applog.Warn("配置中的扫描根不是 /volN 目录，已忽略：%s", v)
 				continue
 			}
 			vols = append(vols, path.Clean(v))

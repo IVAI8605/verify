@@ -27,6 +27,9 @@ type scanStats struct {
 	readErrors   atomic.Int64 // WalkDir 错误与 d.Info() 失败
 	smallFiles   atomic.Int64 // 小于最小文件大小（仍入库，不参与查重）
 	hashFailures atomic.Int64 // 预哈希或 BLAKE3 单文件失败
+	// flushFails 是枚举阶段索引批量入库失败的批数（v4.6.15）：
+	// 这些批的文件没进索引，但扫描会照常「完成」，必须在摘要里显式说明。
+	flushFails   atomic.Int64
 	excludedDirs atomic.Int64 // 按目录名/路径/隔离区被跳过的文件夹
 	// badNames：路径原始字节不是合法 UTF-8 的文件数（v3.11.0）。
 	// 这类文件照常入库与参与分组，只在响应里带 name_encoding 标记，扫描结束记一条汇总日志。
@@ -42,6 +45,7 @@ func (s *scanStats) reset() {
 	s.scannedBytes.Store(0)
 	s.nonRegular.Store(0)
 	s.readErrors.Store(0)
+	s.flushFails.Store(0)
 	s.smallFiles.Store(0)
 	s.hashFailures.Store(0)
 	s.excludedDirs.Store(0)

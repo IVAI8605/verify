@@ -250,7 +250,9 @@ function importDetailHtml(){
   const detailColHtml = '<colgroup>' + detailCols.map(c => { const w = colWidthFor(c.id, detailCols); return `<col data-col="${c.id}"${w ? ` style="width:${w}px"` : ''}>`; }).join('') + '</colgroup>';
   const detailHeadHtml = '<thead><tr>' + thCells(detailCols) + '</tr></thead>';
   const groups = d.groups || [];
-  const shown = groups.slice(0, d.shown || IMPORT_PAGE);
+  // v4.6.15：分页口径按后端 total_groups 算——旧实现拿「本页条数 > shown」判断，
+  // 而 shown 初始就是 IMPORT_PAGE，等于本页条数，「显示更多」永远不出现。
+  const shown = groups.slice(0, Math.min(d.shown || IMPORT_PAGE, groups.length));
   const body = shown.map(g => {
     const label = g.group_no === 0 ? '唯一 / 孤组' : '组 ' + g.group_no;
     const rows = (g.rows || []).map(r => {
@@ -271,8 +273,9 @@ function importDetailHtml(){
         <span class="badge mono">${label}</span><span class="hint">${(g.rows||[]).length} 个文件</span></div>
       <table class="rtable" data-sortkey="import-detail">${detailColHtml}${detailHeadHtml}<tbody>${rows}</tbody></table></div>`;
   }).join('');
-  const more = groups.length > (d.shown || IMPORT_PAGE)
-    ? `<div class="toolbar"><span class="hint">已显示 ${Math.min(d.shown||IMPORT_PAGE, groups.length)} / ${groups.length} 组</span>
+  const total = Number(d.total || groups.length);
+  const more = total > groups.length
+    ? `<div class="toolbar"><span class="hint">已显示 ${groups.length} / ${total} 组</span>
        <button class="btn" data-act="import-more">显示更多</button></div>` : '';
   return back + body + more;
 }

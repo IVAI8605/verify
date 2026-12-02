@@ -481,6 +481,8 @@ func (e *Engine) pagedGroups(ctx context.Context, q store.GroupQuery, exact bool
 	// 避免「总数正好 10000」被误拦（上一版用 > 恰好把 10000 放过去、把 10001 静默漏掉）。
 	if len(out) == 50*q.PageSize {
 		q.Page = 51
+		// v4.6.15：探测页不需要 COUNT（省一次全量聚合），且 PageSize 先用 store 的钳入口径。
+		q.SkipTotal = true
 		var probe []store.Group
 		var err error
 		if exact {
