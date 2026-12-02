@@ -2057,7 +2057,14 @@ async function emptyTrash(){
   try {
     // 清空与逐条删除走同一份预览，让用户先看到每一项及不可执行原因（P-02）
     const pv = await postJSON('/api/trash/preview', { action:'delete', ids });
-    showPreviewModal('清空隔离区预览（永久删除，不可恢复）', pv.items || [], '确认清空隔离区', async () => {
+    // v4.6.10：/api/trash/empty 会清空整库，但预览只能用已加载的条目（首屏 limit=200）。
+    // 隔离区超过已加载数时，确认框必须写明「将清空全部 N 项（含未显示）」，否则用户
+    // 看到的条数偏少，未加载项被静默一并永久删除。
+    const total = (typeof S.trashTotal === 'number' && S.trashTotal > ids.length) ? S.trashTotal : ids.length;
+    const title = total > ids.length
+      ? `清空隔离区预览（共 ${total} 项，仅显示已加载的 ${ids.length} 项；确认后将全部 ${total} 项永久删除）`
+      : '清空隔离区预览（永久删除，不可恢复）';
+    showPreviewModal(title, pv.items || [], '确认清空隔离区', async () => {
       let r;
       // v3.10.6：后端要求显式 confirm，避免跨站 GET 触发永久删除。
       try { r = await postJSON('/api/trash/empty', { confirm: true }); }

@@ -46,7 +46,7 @@ func TestAudioCandidatesSQL(t *testing.T) {
 	}
 
 	// 写入指纹后该文件不再进入候选。
-	if err := s.SetAudioBatch(ctx, []AudioResult{{ID: cands[0].ID, Audio: []byte{1, 2, 3}}}); err != nil {
+	if err := s.SetAudioBatch(ctx, []AudioResult{{ID: cands[0].ID, Audio: []byte{1, 2, 3}, Size: 10, Mtime: 1, Ctime: 1}}); err != nil {
 		t.Fatal(err)
 	}
 	left, err := s.CountAudioCandidates(ctx)
@@ -79,8 +79,8 @@ func TestAudioGroupsDurationTolerance(t *testing.T) {
 	// 完全相同的指纹字节，Cosine = 1；先用相差 90 秒的时长写库。
 	same := []byte{9, 9, 9, 9}
 	if err := s.SetAudioBatch(ctx, []AudioResult{
-		{ID: ids[0], Audio: same, Duration: 10},
-		{ID: ids[1], Audio: same, Duration: 100},
+		{ID: ids[0], Audio: same, Size: 100, Mtime: 1, Ctime: 1, Duration: 10},
+		{ID: ids[1], Audio: same, Size: 100, Mtime: 1, Ctime: 1, Duration: 100},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestAudioGroupsDurationTolerance(t *testing.T) {
 	}
 
 	// 时长拉近到容差内应恢复成组，确认不是把音频分组整体关掉。
-	if err := s.SetAudioBatch(ctx, []AudioResult{{ID: ids[1], Audio: same, Duration: 11}}); err != nil {
+	if err := s.SetAudioBatch(ctx, []AudioResult{{ID: ids[1], Audio: same, Size: 100, Mtime: 1, Ctime: 1, Duration: 11}}); err != nil {
 		t.Fatal(err)
 	}
 	groups, _, err = s.AudioGroups(ctx, 0.9)

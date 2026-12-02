@@ -600,6 +600,13 @@ func (e *Engine) checkHealthTrashPath(ctx context.Context, p string) string {
 //
 // 逆序回放：后发生的改名先还原，避免 A→B、B→C 这类链式改名冲突。
 func (e *Engine) UndoHealthTask(ctx context.Context, taskID int64) (*HealthOpResult, error) {
+	// v4.6.10：撤销改名要登记任务闸门，否则扫描/转码可与它并发改同一批文件
+	// （opMu 只和进程内其它写操作互斥，扫描不取 opMu）。与 RenameHealthFiles 同口径。
+	rel, gerr := e.acquireTask(taskguard.KindRename, "撤销健康改名", taskguard.GroupIO, taskguard.ResDiskIO)
+	if gerr != nil {
+		return nil, gerr
+	}
+	defer rel("done")
 	unlock := e.lockWrites()
 	defer unlock()
 	wctx, cancel := detachCtx(ctx)

@@ -697,6 +697,12 @@ func (e *Engine) collectHealthCandidateGroups(ctx context.Context, roots []strin
 						}
 						return nil
 					}
+					// v4.6.10：只收普通文件。FIFO/socket/设备文件会让下游 os.Open
+					// 永久阻塞（命名管道读端无写者），把检测 worker 逐个卡死、
+					// wg.Wait 永不返回；软链接则会越卷读取目标文件。与扫描枚举同口径。
+					if !d.Type().IsRegular() {
+						return nil
+					}
 					if kind == health.KindBroken && !health.HasBrokenExt(d.Name()) {
 						return nil
 					}

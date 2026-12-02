@@ -107,7 +107,7 @@ func (e *Engine) RunAudioPass(ctx context.Context, cfg *config.Config) {
 				done++
 				e.updateState(func(s *State) { s.Done = done })
 				mu.Unlock()
-				res := store.AudioResult{ID: f.ID, Duration: dur}
+				res := store.AudioResult{ID: f.ID, Size: f.Size, Mtime: f.Mtime, Ctime: f.Ctime, Duration: dur}
 				switch {
 				case aerr != nil:
 					res.Err = "无法解析音频：" + aerr.Error()

@@ -39,6 +39,9 @@ const MaxPixels = 100_000_000
 // 或 800MB 未压缩 TIFF，Decode 仍会把整份数据读进内存。这里按真实文件大小兜住。
 const maxDecodeBytes = 512 << 20
 
+// MaxDecodeBytes 导出同一上限，供健康检测等其它包复用，避免各自写死。
+const MaxDecodeBytes = maxDecodeBytes
+
 // grayW/grayH 是灰度采样尺寸：dHash 输入 9×8，为支持 4 方向旋转多采样一行/列到 9×9。
 const (
 	grayW = 9

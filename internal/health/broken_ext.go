@@ -109,6 +109,13 @@ func probeImage(path string) *BrokenFinding {
 	}
 	defer func() { _ = f.Close() }()
 
+	// v4.6.10：先按真实文件大小拦截。DecodeConfig 只读文件头声明的尺寸，
+	// 声明 10×10 实际几百 MB 的图片能骗过 MaxPixels，随后 image.Decode 会把
+	// 整份数据读进内存；健康检测多路并发时可能打满内存/OOM。与 photo 包同一上限。
+	if fi, statErr := f.Stat(); statErr == nil && fi.Size() > photo.MaxDecodeBytes {
+		return &BrokenFinding{Reason: ReasonOversized, Detail: "图片文件过大，未检测"}
+	}
+
 	cfg, format, err := image.DecodeConfig(f)
 	if err != nil {
 		return &BrokenFinding{Reason: ReasonImageBroken, Detail: "头部无法解析（" + err.Error() + "）"}

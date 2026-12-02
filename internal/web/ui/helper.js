@@ -1635,7 +1635,8 @@ function listFilterQuery(){
   if (exts.length) parts.push('exts=' + encodeURIComponent(exts.join(',')));
   if (lf.q) parts.push('q=' + encodeURIComponent(lf.q));
   if (lf.since) parts.push('since_ms=' + new Date(lf.since + 'T00:00:00').getTime());
-  if (lf.until) parts.push('until_ms=' + new Date(lf.until + 'T00:00:00').getTime());
+  // v4.6.10：结束日期按当天 23:59:59.999 计（后端 mtime<until，用当天 0 点会把结束日整天排除）。
+  if (lf.until) parts.push('until_ms=' + new Date(lf.until + 'T23:59:59.999').getTime());
   return parts.length ? '&' + parts.join('&') : '';
 }
 

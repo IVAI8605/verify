@@ -1636,7 +1636,8 @@ function reportBody(){
     q: lf.q || '',
     // files.mtime 是纳秒，JS getTime() 是毫秒
     since: lf.since ? new Date(lf.since + 'T00:00:00').getTime() * 1e6 : 0,
-    until: lf.until ? new Date(lf.until + 'T00:00:00').getTime() * 1e6 : 0,
+    // v4.6.10：结束日期按当天 23:59:59.999 计，否则后端 mtime<until 会漏掉结束日当天。
+    until: lf.until ? new Date(lf.until + 'T23:59:59.999').getTime() * 1e6 : 0,
     n: Number(S.introN || 10)
   };
 }

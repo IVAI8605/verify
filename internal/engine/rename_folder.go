@@ -203,7 +203,12 @@ func (e *Engine) FolderRename(ctx context.Context, dir string, opt FolderRenameO
 	// v3.10.10（第五轮 P1-3）：磁盘改名成功后，审计与索引写入不再依赖请求 ctx。
 	wctx, cancel := detachCtx(ctx)
 	defer cancel()
-	taskID, _ := e.st.NewAuditTaskID(wctx)
+	taskID, terr := e.st.NewAuditTaskID(wctx)
+	if terr != nil {
+		// v4.6.10：取号失败必须中止，不能带 task_id=0 改名——否则本批不可撤销，
+		// 且撤销 task 0 会命中所有历史 folder_rename 的 task 0 行，跨批次回放。
+		return nil, &appErr{"获取审计任务号失败：" + terr.Error()}
+	}
 	done := 0
 	for i := range preview.Items {
 		it := &preview.Items[i]

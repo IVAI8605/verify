@@ -48,11 +48,28 @@ func (e *Engine) ConvertNames(ctx context.Context, paths []string, toTraditional
 		return res
 	}
 	defer rel("done")
+	// v4.6.10：繁简改名必须同时持有全局写锁（opMu）。taskguard 只挡登记了任务的
+	// 长任务，挡不住只拿 lockWrites 的写入口（健康撤销/忽略等），不占写锁会与它们
+	// 并发对同一批 files 行与文件名动手，导致索引与磁盘错位。
+	unlock := e.lockWrites()
+	defer unlock()
 	conv := dictconv.T2S()
 	if toTraditional {
 		conv = dictconv.S2T()
 	}
-	taskID, _ := e.st.NewAuditTaskID(ctx)
+	// v4.6.10：取审计任务号失败必须中止，不能带 task_id=0 继续改名。否则整批改名
+	// 不可撤销，且撤销 task 0 时会命中所有历史 task 0 的行，跨批次误改文件。
+	// 用不可取消上下文取号：用户断网/关页不应让审计任务号丢失。
+	taskID, terr := e.st.NewAuditTaskID(context.WithoutCancel(ctx))
+	if terr != nil {
+		errMsg := "获取审计任务号失败：" + terr.Error()
+		for _, p := range paths {
+			cp := filepath.Clean(p)
+			res.Failed = append(res.Failed, cp)
+			res.Errors[cp] = errMsg
+		}
+		return res
+	}
 	// v3.10.5：繁简改名是不可逆写操作，动手前先按本次涉及路径拍快照。
 	snap := e.beginOpSnapshot(ctx, "fanjian", paths)
 
@@ -228,6 +245,10 @@ func (e *Engine) UndoFanjian(ctx context.Context, taskID int64) (done, failed in
 		return 0, 0, nil, gerr
 	}
 	defer rel("done")
+	// v4.6.10：与 ConvertNames 同口径——必须持全局写锁，避免与只拿 lockWrites 的
+	// 写入口（健康撤销/忽略）并发改同一批文件与索引。
+	unlock := e.lockWrites()
+	defer unlock()
 	entries, err := e.st.ListAuditByTask(ctx, taskID)
 	if err != nil {
 		return 0, 0, nil, err

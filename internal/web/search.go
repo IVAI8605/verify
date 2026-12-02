@@ -88,6 +88,12 @@ func (s *Server) handleFileSearch(w http.ResponseWriter, r *http.Request) {
 		res = s.searchSQLFallback(r.Context(), qp)
 		notice = "索引未就绪或超出内存上限，已回退数据库模糊匹配（仅支持子串）"
 	}
+	// v4.6.10：正则/通配符编译失败时 search.Result.Items 为 nil，直接写进响应会
+	// 变成 "items":null，前端 st.items.length 会抛 TypeError 崩掉搜索页。
+	// 统一兜成空数组。
+	if res.Items == nil {
+		res.Items = []search.Item{}
+	}
 
 	writeJSON(w, 200, searchSQLResponse{
 		Total:     res.Total,

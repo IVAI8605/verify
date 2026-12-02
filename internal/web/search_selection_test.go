@@ -151,3 +151,36 @@ func TestFileSearchCursor(t *testing.T) {
 		t.Fatalf("第二页不应重复第一页的 %s", p)
 	}
 }
+
+// TestFileSearchInvalidRegexReturnsEmptyArray 回归 v4.6.10：
+// 正则编译失败时 search.Result.Items 为 nil，JSON 会编码成 null；前端
+// st.items.length 对 null 取属性会抛 TypeError，整个搜索页崩掉。
+func TestFileSearchInvalidRegexReturnsEmptyArray(t *testing.T) {
+	s := newSearchServer(t)
+	req := httptest.NewRequest(http.MethodGet, "/api/search?q=%28%28&mode=regex", nil)
+	rec := httptest.NewRecorder()
+	s.handleFileSearch(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("非法正则应 200（降级），实际 %d %s", rec.Code, rec.Body.String())
+	}
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"items", "files"} {
+		v, ok := out[key]
+		if !ok {
+			t.Fatalf("响应缺少 %s", key)
+		}
+		if v == nil {
+			t.Fatalf("非法正则时 %s 必须是空数组，不能是 null", key)
+		}
+		arr, ok := v.([]any)
+		if !ok {
+			t.Fatalf("%s 应为数组，实际 %T", key, v)
+		}
+		if len(arr) != 0 {
+			t.Fatalf("非法正则时 %s 应为空，实际 %d 条", key, len(arr))
+		}
+	}
+}

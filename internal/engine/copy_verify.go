@@ -182,6 +182,8 @@ func copyTreeVerified(src, dst string) error {
 			return err
 		}
 	}
+	var copied []copiedSrc
+	var dirs []string
 	walkErr := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -207,21 +209,61 @@ func copyTreeVerified(src, dst string) error {
 					applog.Warn("跨卷复制后还原目录属主失败（%s）：%v", target, err)
 				}
 			}
+			dirs = append(dirs, p)
 			return nil
 		}
 		if !d.Type().IsRegular() {
 			return fmt.Errorf("包含非普通文件（%s），跨卷移动暂不支持", p)
 		}
-		return copyFileVerified(p, target, false)
+		if err := copyFileVerified(p, target, false); err != nil {
+			return err
+		}
+		if fi, e := d.Info(); e == nil {
+			copied = append(copied, copiedSrc{path: p, size: fi.Size(), mod: fi.ModTime()})
+		}
+		return nil
 	})
 	if walkErr != nil {
 		cleanup()
 		return walkErr
 	}
-	if err := os.RemoveAll(src); err != nil {
-		return fmt.Errorf("复制校验已完成，但删除源目录失败（源仍在 %s）：%w", src, err)
+	// v4.6.10（数据安全）：只删本次已复制成功的源条目，绝不 RemoveAll 整个源目录。
+	// WalkDir 只枚举遍历瞬间的条目；大目录复制期间用户/进程新写入的文件不会被复制，
+	// 旧实现最后 os.RemoveAll(src) 会把它们永久删除（不进隔离区、无审计）。
+	// 逐条删除前复核 size+mtime 未变，防止删掉复制期间被就地修改的新内容。
+	for _, c := range copied {
+		fi, err := os.Lstat(c.path)
+		if err != nil {
+			continue // 已不存在
+		}
+		if !fi.Mode().IsRegular() || fi.Size() != c.size || !fi.ModTime().Equal(c.mod) {
+			applog.Warn("跨卷移动：源文件在复制后已变化，保留不删（%s）", c.path)
+			continue
+		}
+		if err := os.Remove(c.path); err != nil {
+			applog.Warn("跨卷移动：删除源文件失败（%s）：%v", c.path, err)
+		}
+	}
+	// 目录由深到浅删除；仍含复制后新增内容的目录（非空）会保留，不丢数据。
+	for i := len(dirs) - 1; i >= 0; i-- {
+		if err := os.Remove(dirs[i]); err != nil && !os.IsNotExist(err) {
+			// ENOTEMPTY 说明复制期间有新增内容，保留该目录即可；其它错误记日志。
+			if !errors.Is(err, syscall.ENOTEMPTY) {
+				applog.Warn("跨卷移动：删除源目录失败（%s）：%v", dirs[i], err)
+			}
+		}
+	}
+	if err := os.Remove(src); err != nil && !os.IsNotExist(err) {
+		applog.Warn("跨卷移动：源目录仍有未复制内容，已保留（%s）：%v", src, err)
 	}
 	return nil
+}
+
+// copiedSrc 记录跨卷复制时源文件的 stat 快照，供删源前复核是否被改动。
+type copiedSrc struct {
+	path string
+	size int64
+	mod  time.Time
 }
 
 // treeLogicalSize 汇总目录树的逻辑大小（用于复制前总量空间检查）。

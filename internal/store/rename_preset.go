@@ -8,6 +8,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"time"
 )
 
@@ -46,8 +48,13 @@ func (s *Store) GetRenamePreset(ctx context.Context, id int64) (*RenamePreset, e
 	err := s.db.QueryRowContext(ctx, `SELECT id,name,description,methods,created_at,updated_at
 		FROM rename_presets WHERE id=?`, id).
 		Scan(&p.ID, &p.Name, &p.Description, &p.Methods, &p.CreatedAt, &p.UpdatedAt)
-	if err != nil {
+	// v4.6.10：只有「查无此行」才当作预设不存在；其它错误（锁超时/IO/schema）
+	// 必须如实返回，不能伪装成「预设不存在」掩盖真实 DB 故障。
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
+	}
+	if err != nil {
+		return nil, err
 	}
 	return &p, nil
 }

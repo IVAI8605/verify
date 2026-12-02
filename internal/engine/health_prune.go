@@ -114,11 +114,26 @@ func (e *Engine) PruneMissingHealth(ctx context.Context, kind string) (HealthPru
 		}
 	}
 	// v4.2.1：忽略记录背后的文件被删掉后也不该一直挂着，顺手清掉（只删忽略行）。
+	// v4.6.10：必须与主循环同口径先判卷可信。卷离线时该卷下所有路径 Lstat 都是
+	// ENOENT，旧实现会把用户的「标记误报」记录整批删光（用户数据丢失）。
 	if ignores, ierr := e.st.ListHealthIgnore(ctx); ierr == nil && len(ignores) > 0 {
 		var stalePaths []string
 		for _, it := range ignores {
 			if ctx.Err() != nil {
 				break
+			}
+			vol := volumeOf(it.Path, vols)
+			if vol == "" {
+				continue
+			}
+			st := states[vol]
+			if st == nil {
+				usable, reason := volumeTrustFn(vol)
+				st = &volState{usable: usable, reason: reason}
+				states[vol] = st
+			}
+			if !st.usable {
+				continue
 			}
 			if _, serr := os.Lstat(it.Path); errors.Is(serr, fs.ErrNotExist) {
 				stalePaths = append(stalePaths, it.Path)

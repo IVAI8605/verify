@@ -1042,13 +1042,16 @@ func (e *Engine) runScan(ctx context.Context, mode ScanMode) {
 					if ctx.Err() != nil {
 						return ctx.Err()
 					}
-					if d.IsDir() {
-						e.waitIfPaused(ctx) // v1.21：暂停检查点（目录边界）
-					}
+					// v4.6.10：必须先判 walkErr 再解引用 d。filepath.WalkDir 在
+					// os.Lstat(root) 失败时会以 d==nil 调用回调；旧顺序先 d.IsDir()
+					// 会空指针 panic，而本回调跑在无 recover 的子协程里，会拖垮整进程。
 					if walkErr != nil {
 						atomic.AddInt64(&errCount, 1)
 						e.stats.readErrors.Add(1)
 						return nil
+					}
+					if d.IsDir() {
+						e.waitIfPaused(ctx) // v1.21：暂停检查点（目录边界）
 					}
 					name := d.Name()
 					if d.IsDir() {

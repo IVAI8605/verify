@@ -30,6 +30,11 @@ type AudioResult struct {
 	ID    int64
 	Audio []byte
 	Err   string
+	// Size/Mtime/Ctime 是分析时文件的 stat 三元组，用于落库乐观条件（v4.6.10）：
+	// 分析期间文件被覆盖/替换时，旧指纹不得无条件写到同一行上。
+	Size  int64
+	Mtime int64
+	Ctime int64
 	// Duration 是文件总时长（秒，ffprobe 结果）。0 表示探测失败或旧数据，
 	// 此时分组不做时长约束（v3.10.10，P2-7）。
 	Duration float64
@@ -83,15 +88,17 @@ func (s *Store) SetAudioBatch(ctx context.Context, items []AudioResult) error {
 	now := time.Now().Unix()
 	for _, it := range items {
 		if it.Err != "" {
-			if _, err := tx.ExecContext(ctx, `UPDATE files SET audio=NULL, video_error=?, video_at=?, video_tries=video_tries+1 WHERE id=?`,
-				it.Err, now, it.ID); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE files SET audio=NULL, video_error=?, video_at=?, video_tries=video_tries+1
+				WHERE id=? AND size=? AND mtime=? AND (ctime=0 OR ?=0 OR ctime=?)`,
+				it.Err, now, it.ID, it.Size, it.Mtime, it.Ctime, it.Ctime); err != nil {
 				return err
 			}
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE files SET audio=?, video_error=NULL, video_at=?, video_tries=video_tries+1,
-			duration=CASE WHEN ? > 0 THEN ? ELSE duration END WHERE id=?`,
-			it.Audio, now, it.Duration, it.Duration, it.ID); err != nil {
+			duration=CASE WHEN ? > 0 THEN ? ELSE duration END
+			WHERE id=? AND size=? AND mtime=? AND (ctime=0 OR ?=0 OR ctime=?)`,
+			it.Audio, now, it.Duration, it.Duration, it.ID, it.Size, it.Mtime, it.Ctime, it.Ctime); err != nil {
 			return err
 		}
 	}
