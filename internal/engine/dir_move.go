@@ -148,10 +148,12 @@ func (e *Engine) MoveDir(ctx context.Context, srcDir, dstDir string, opts ...OpO
 	// 拒绝时不能留下一条指向没发生的移动的审计行。
 	if !o.AllowHardlink {
 		var blocked []string
-		_ = filepath.WalkDir(srcDir, func(path string, d os.DirEntry, werr error) error {
+		walkErr := filepath.WalkDir(srcDir, func(path string, d os.DirEntry, werr error) error {
 			if werr != nil {
-				// 读不到的项交给后续 rename 去报错，这里不拦
-				return nil
+				// v4.6.17：遍历失败不能按「没有硬链接」放行——读不到的子树里可能正有
+				// 未放行的硬链接成员，整目录搬走后跨卷复制成独立副本，占盘翻倍。
+				// 与 protectedReasonDir 的保守口径一致。
+				return werr
 			}
 			if d.IsDir() {
 				return nil
@@ -161,6 +163,12 @@ func (e *Engine) MoveDir(ctx context.Context, srcDir, dstDir string, opts ...OpO
 			}
 			return nil
 		})
+		if walkErr != nil {
+			// v4.6.17：遍历失败不能按「没有硬链接」放行——读不到的子树里可能正有
+			// 未放行的硬链接成员，整目录搬走后跨卷复制成独立副本，占盘翻倍。
+			res.Error = "硬链接预检遍历失败，已拒绝移动：" + walkErr.Error()
+			return res
+		}
 		if len(blocked) > 0 {
 			res.Skipped = blocked
 			return res
@@ -226,6 +234,10 @@ func (e *Engine) MoveDir(ctx context.Context, srcDir, dstDir string, opts ...OpO
 		res.Error = "目录已移动、索引已改写，但健康结论前缀改写失败（请重新做一次健康检测或撤销移动）：" + herr.Error()
 	}
 
+	// v4.6.17：整目录移动后目录名来源的标签值过时，标签分组会按旧值聚出假组。
+	if res.Files > 0 {
+		e.recomputeGroupTags()
+	}
 	_ = e.finishOpSnapshot(snap)
 	e.bumpVersion()
 	e.Bus.Publish(Event{Type: "update"})
@@ -257,10 +269,13 @@ func (e *Engine) UndoMoveDir(ctx context.Context, taskID int64) (done, failed in
 		// 新位置必须有目录才能撤销；原位置已存在同名时不覆盖（记录失败，用户自行处理）
 		if _, serr := os.Stat(a.NewPath); serr != nil {
 			failed++
+			// v4.6.17：失败原因此前不进任何输出，界面只看到 failed=1 无从下手。
+			applog.Warn("撤销目录移动失败：新位置不存在 %s（%v）", a.NewPath, serr)
 			continue
 		}
 		if _, oerr := os.Lstat(a.OriginalPath); oerr == nil {
 			failed++
+			applog.Warn("撤销目录移动失败：原位置已有同名 %s，请先清理后再撤销", a.OriginalPath)
 			continue
 		}
 		// v3.25.2：撤销目录移动同样不能裸改名，避免抢占外部刚创建的同名目录。

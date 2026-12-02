@@ -606,8 +606,15 @@ function groupCardHtml(g, gi){
 
 function renderVirtual(force){
   const list = $('groupList');
+  // v4.6.17：虚拟列表按筛选后的列表渲染，与空态判定/勾选/批量操作同口径。
+  const shown = visibleGroups();
+  const sig = JSON.stringify([S.listFilter, S.scopeUnmarkedOnly]);
+  if (!S.vlist || S.vlistSig !== sig || S.vlist.length !== shown.length) {
+    resetVirtualList(shown);
+    S.vlistSig = sig;
+  }
   const v = S.vlist;
-  if (!list || !v || !S.groups.length) return;
+  if (!list || !v || !shown.length) return;
   const viewTop = list.scrollTop;
   const viewH = list.clientHeight || 600;
   const start = indexForOffset(v, Math.max(0, viewTop - 300));
@@ -617,7 +624,7 @@ function renderVirtual(force){
   const top = v.prefix[start] || 0;
   const bottom = Math.max(0, v.sum - (v.prefix[end] || v.sum));
   list.innerHTML = `<div class="vtop" style="height:${top}px"></div>`
-    + S.groups.slice(start, end).map((g, i) => groupCardHtml(g, start + i)).join('')
+    + shown.slice(start, end).map((g, i) => groupCardHtml(g, start + i)).join('')
     + `<div class="vbot" style="height:${bottom}px"></div>`;
   // 重新渲染后恢复各分组表格的排序状态（虚拟滚动会反复重建卡片）
   applyTableSort(S.tab);

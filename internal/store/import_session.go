@@ -89,7 +89,9 @@ func (s *Store) CreateImportSession(ctx context.Context, name, source string, ro
 		return fail(err)
 	}
 	// 路径匹配用预编译语句逐行查，走 files.path 的 UNIQUE 索引；导入不频繁，可接受。
-	match, err := tx.PrepareContext(ctx, `SELECT 1 FROM files WHERE path=?`)
+	// v4.6.17：只匹配活动文件——一旦将来引入「隔离后保留索引行」之类的状态，
+	// 未过滤会把已隔离文件判成 matched，隔离入口「只允许 matched 行执行操作」的防线就漏了。
+	match, err := tx.PrepareContext(ctx, `SELECT 1 FROM files WHERE path=? AND status='active'`)
 	if err != nil {
 		_ = ins.Close()
 		return fail(err)

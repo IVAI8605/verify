@@ -149,19 +149,34 @@ func (e *Engine) freshnessWatch(ctx context.Context, r config.QuietRange, today 
 		e.setFreshState(today, now.Unix(), "健康巡检未启动："+err.Error(), false)
 		return
 	}
-	e.setFreshState(today, now.Unix(), "保鲜完成", false)
+	// v4.6.17：StartHealth 是异步启动，立即返回 nil 不代表巡检跑完——此前
+	// 这里直接写「保鲜完成」是假成功；同时让路监控此前根本没启动（巡检期间
+	// 磁盘忙不会触发自动让路，与文件头承诺相反）。
+	ioCtx, ioCancel := context.WithCancel(context.Background())
+	go e.IOLetWayMonitor(ioCtx)
+	defer ioCancel()
+	done := time.NewTicker(30 * time.Second)
+	defer done.Stop()
+	for e.HealthRunning() {
+		select {
+		case <-ioCtx.Done():
+			return
+		case <-done.C:
+		}
+	}
+	e.setFreshState(today, time.Now().Unix(), "保鲜完成", false)
 }
 
 // ioAutoPause 闲时任务磁盘让路自动暂停（v1.32）。
 // 仅当当前未暂停时生效；用户手动暂停优先级更高，不会被自动恢复覆盖。
 func (e *Engine) ioAutoPause() {
-	if e.userPaused.Load() {
+	if e.userPaused.Load() || e.ioAutoPaused.Load() {
 		return
 	}
 	e.ioAuto.Store(true)
-	e.userPaused.Store(true)
-	// v4.6.16：同步闸门暂停态，否则自动让路期间冲突文案仍说「正在运行」，
-	// 用户以为卡死（与 P3-7 统一措辞的口径不一致）。
+	// v4.6.17：让路暂停走独立标志，不再借用 userPaused——此前用户手动暂停
+	// 会被静默吞掉（manualPause 没机会置位），磁盘恢复后又自己活过来。
+	e.ioAutoPaused.Store(true)
 	if e.guard != nil {
 		e.guard.SetPaused(true)
 	}
@@ -171,13 +186,13 @@ func (e *Engine) ioAutoPause() {
 
 // ioAutoResume 磁盘恢复空闲，继续闲时任务。手动暂停不被覆盖。
 func (e *Engine) ioAutoResume() {
-	if !e.ioAuto.Swap(false) {
+	if !e.ioAutoPaused.Swap(false) {
 		return
 	}
-	if e.manualPause.Load() {
+	e.ioAuto.Store(false)
+	if e.manualPause.Load() || e.userPaused.Load() {
 		return // 用户在让路期间手动暂停，保持暂停
 	}
-	e.userPaused.Store(false)
 	if e.guard != nil {
 		e.guard.SetPaused(false)
 	}

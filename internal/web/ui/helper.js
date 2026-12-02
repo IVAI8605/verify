@@ -1158,18 +1158,25 @@ function estimateGroupHeight(g){
   return 96 + ((g.files || []).length || 0) * 38;
 }
 
-function resetVirtualList(){
-  const heights = (S.groups || []).map(estimateGroupHeight);
+function resetVirtualList(groups){
+  // v4.6.17：虚拟列表必须按「筛选后」的列表建——此前按 S.groups 全量建，
+  // 而空态判定/勾选裁剪/批量操作都走 visibleGroups()，筛选器开着时列表显示全量、
+  // 操作按筛选口径走，所见与所处理不一致。
+  const src = groups || (S.groups || []);
+  const heights = src.map(estimateGroupHeight);
   const prefix = [0];
   let sum = 0;
   heights.forEach(h => { sum += h; prefix.push(sum); });
-  S.vlist = { heights, prefix, sum, range: [-1, -1] };
+  S.vlist = { heights, prefix, sum, range: [-1, -1], length: src.length };
 }
 
 function extendVirtualList(){
   if (!S.vlist) { resetVirtualList(); return; }
+  // 筛选激活时虚拟列表由 renderVirtual 按筛选结果重建，这里增量追加会混入未筛选项。
+  if (S.vlist.length !== (S.groups || []).length) return;
   const v = S.vlist;
   for (let i = v.heights.length; i < S.groups.length; i++) v.heights.push(estimateGroupHeight(S.groups[i]));
+  v.length = S.groups.length;
   rebuildPrefix();
 }
 

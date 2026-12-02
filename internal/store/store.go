@@ -772,6 +772,11 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 	}
+	// v4.6.17：图片指纹候选的常用分支（img_at=0）此前无索引可用，每批全表扫描，
+	// 10 万张图约 25 亿次行访问（「图片分析卡死」的根因形态）。
+	if _, err := db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_files_img_cand ON files(path) WHERE status='active' AND img_at=0`); err != nil {
+		return err
+	}
 	if _, err := db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_files_img ON files(img_hash)`); err != nil {
 		return err
 	}

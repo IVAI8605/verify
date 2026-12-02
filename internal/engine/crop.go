@@ -5,6 +5,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 
 	"verify/internal/applog"
 	"verify/internal/store"
@@ -25,7 +26,12 @@ func (e *Engine) CropLabelBatch(ctx context.Context, limit int) (int, int, error
 	// v3.19.0：接入 ffmpegGate，与损坏探测错峰，避免两边同时抢解码器导致探测超时。
 	// 优先级沿用闸门约定：ffmpeg 类任务优先，损坏探测让路。
 	if !e.acquireFFmpegTask(ctx) {
-		return 0, 0, ctx.Err()
+		if ctx.Err() != nil {
+			return 0, 0, ctx.Err()
+		}
+		// v4.6.17：闸门占用与用户取消此前混成同一个 ctx.Err()，前端拿到
+		// 500「context canceled」看不到占用者；分开表述。
+		return 0, 0, fmt.Errorf("ffmpeg 解码正被其它任务占用（损坏探测等），请稍后再试")
 	}
 	defer e.releaseFFmpegTask()
 	if limit <= 0 || limit > 200 {
@@ -50,9 +56,14 @@ func (e *Engine) CropLabelBatch(ctx context.Context, limit int) (int, int, error
 		labeled++
 	}
 	if len(entries) > 0 {
-		if err := e.st.SetCropLabels(ctx, entries); err != nil {
+		// v4.6.17：取消时已跑完的结果照常落库——用脱钩 ctx，否则这批
+		// ffmpeg 结果全部丢失，下次点击从头重跑。
+		wctx, wcancel := detachCtx(ctx)
+		if err := e.st.SetCropLabels(wctx, entries); err != nil {
+			wcancel()
 			return labeled, 0, err
 		}
+		wcancel()
 	}
 	// 剩余数在打标之后统计：前端拿到的「已处理 + 剩余」才是完整的进度分母。
 	remaining, err := e.st.CountCropCandidates(ctx)

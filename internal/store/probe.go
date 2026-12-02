@@ -104,13 +104,23 @@ func (s *Store) MigrateProbeAlgo(ctx context.Context, version int) (int64, error
 	if err == nil && cur == fmt.Sprint(version) {
 		return 0, nil
 	}
-	res, err := s.db.ExecContext(ctx, `DELETE FROM probe_cache WHERE status<>?`, ProbeOK)
+	// v4.6.17：DELETE 与 meta 标记必须同事务——此前两步分离，meta 写失败时 DELETE
+	// 已生效，下次启动重跑会把两次迁移之间新探测的非 OK 结论一并删掉。
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM probe_cache WHERE status<>?`, ProbeOK)
+	if err != nil {
+		_ = tx.Rollback()
+		return 0, err
+	}
 	n, _ := res.RowsAffected()
-	_, err = s.db.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES('probe_algo',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, fmt.Sprint(version))
-	return n, err
+	if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES('probe_algo',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, fmt.Sprint(version)); err != nil {
+		_ = tx.Rollback()
+		return 0, err
+	}
+	return n, tx.Commit()
 }
 
 // PruneProbeCache 删除不存在的文件的缓存，控制表体积。

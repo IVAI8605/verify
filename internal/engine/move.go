@@ -185,6 +185,8 @@ func (e *Engine) MoveFiles(ctx context.Context, targetDir string, paths []string
 		e.syncMovedIndex(wctx, pairs)
 	}
 	if len(res.Done) > 0 {
+		// v4.6.17：移动后目录名来源的标签值过时，标签分组会按旧值聚出假组。
+		e.recomputeGroupTags()
 		res.TaskID = taskID
 		e.bumpVersion()
 		e.Bus.Publish(Event{Type: "update"})

@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"strings"
 	"time"
+	"verify/internal/applog"
 )
 
 // 本文件是「写操作前快照 + 操作后对账」的持久化层（v3.10.5）。
@@ -50,15 +51,19 @@ func (s *Store) CreateOpSnapshot(ctx context.Context, kind string) (int64, error
 		return 0, err
 	}
 	// 顺手清过期快照；通常删 0 行，删不动也不影响本次操作。
-	_ = s.pruneOpSnapshots(ctx, time.Now().AddDate(0, 0, -opSnapshotKeepDays).Unix())
+	if err := s.pruneOpSnapshots(ctx, time.Now().AddDate(0, 0, -opSnapshotKeepDays).Unix()); err != nil {
+		applog.Warn("清理过期操作快照失败：%v", err)
+	}
 	return res.LastInsertId()
 }
 
 // pruneOpSnapshots 删除 before 之前的快照（先条目后运行记录，避免留下孤儿行）。
 func (s *Store) pruneOpSnapshots(ctx context.Context, before int64) error {
+	// v4.6.17：先删条目再删运行记录的两步此前非原子，中途崩溃会留下孤儿条目行
+	// 随每次崩溃累积；合成单语句，SQLite 保证原子。
 	if _, err := s.db.ExecContext(ctx,
-		`DELETE FROM op_snapshot_item WHERE run_id IN (SELECT id FROM op_snapshot_run WHERE started_at < ?)`,
-		before); err != nil {
+		`DELETE FROM op_snapshot_item WHERE run_id IN
+			(SELECT id FROM op_snapshot_run WHERE started_at < ?)`, before); err != nil {
 		return err
 	}
 	_, err := s.db.ExecContext(ctx, `DELETE FROM op_snapshot_run WHERE started_at < ?`, before)

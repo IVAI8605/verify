@@ -117,8 +117,11 @@ type Engine struct {
 	// 让路自动恢复不得覆盖用户的手动暂停意图。
 	manualPause atomic.Bool
 	// ioAuto 当前暂停是否由磁盘让路触发（v1.32）。
-	ioAuto    atomic.Bool
-	pauseWake chan struct{}
+	ioAuto atomic.Bool
+	// ioAutoPaused 是让路暂停的独立标志（v4.6.17）：此前让路借用 userPaused，
+	// 用户手动暂停会被静默吞掉（manualPause 没机会置位），恢复后又自己活过来。
+	ioAutoPaused atomic.Bool
+	pauseWake    chan struct{}
 	// pauseMu 保护 pauseWake 的关闭与重建（v3.10.3 改成广播唤醒）。
 	pauseMu  sync.Mutex
 	diskBusy atomic.Bool
@@ -709,14 +712,16 @@ func (e *Engine) PauseTasks() {
 
 // ResumeTasks 恢复：从断点继续（扫描/哈希按 size+mtime 失效机制跳过已完成项）。
 func (e *Engine) ResumeTasks() {
-	if !e.userPaused.Swap(false) {
-		return
-	}
+	e.userPaused.Store(false)
+	e.ioAutoPaused.Store(false)
 	e.manualPause.Store(false)
-	e.ioAuto.Store(false)
+	// v4.6.17：闸门暂停态跟随「用户暂停 ∪ 让路暂停」的有效态，
+	// 不能无条件 SetPaused(false)——手动暂停还在时会把闸门提前放开。
+	if !e.userPaused.Load() && !e.ioAutoPaused.Load() {
+		e.guard.SetPaused(false)
+	}
 	// v3.10.3：恢复时广播唤醒所有等待者。旧实现只发一个信号，
 	// 并行枚举的其余 goroutine 只能靠 2 秒兜底轮询，恢复最多慢 2 秒。
-	e.guard.SetPaused(false)
 	e.wakePaused()
 	applog.Info("任务已恢复")
 	e.Bus.Publish(Event{Type: "update"})
@@ -743,8 +748,9 @@ func (e *Engine) wakePaused() {
 }
 
 // waitIfPaused 在批/文件边界调用：暂停期间阻塞，恢复或 ctx 取消后返回。
+// v4.6.17：用户暂停与让路暂停都阻塞（此前只认 userPaused，让路暂停靠借用该标志才生效）。
 func (e *Engine) waitIfPaused(ctx context.Context) {
-	for e.userPaused.Load() && ctx.Err() == nil {
+	for (e.userPaused.Load() || e.ioAutoPaused.Load()) && ctx.Err() == nil {
 		e.pauseMu.Lock()
 		wake := e.pauseWake
 		e.pauseMu.Unlock()

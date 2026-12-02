@@ -102,10 +102,20 @@ func (s *Store) SetImgBatch(ctx context.Context, items []ImgResult) error {
 		if it.Hash != "" {
 			hash = it.Hash
 		}
-		if _, err := stmt.ExecContext(ctx, hash, it.Err, it.W, it.H, it.Size, it.Mtime, it.ID, it.Size, it.Mtime); err != nil {
+		res, err := stmt.ExecContext(ctx, hash, it.Err, it.W, it.H, it.Size, it.Mtime, it.ID, it.Size, it.Mtime)
+		if err != nil {
 			_ = stmt.Close()
 			_ = tx.Rollback()
 			return fmt.Errorf("写入图片指纹 %d: %w", it.ID, err)
+		}
+		// v4.6.17：乐观条件未命中（分析期间文件被替换）必须回队——
+		// 与 SetVideoBatch/SetAudioBatch 同口径，否则旧结果被静默丢弃。
+		if n, _ := res.RowsAffected(); n == 0 {
+			if _, err := tx.ExecContext(ctx, `UPDATE files SET img_at=0 WHERE id=?`, it.ID); err != nil {
+				_ = stmt.Close()
+				_ = tx.Rollback()
+				return fmt.Errorf("回队图片指纹 %d: %w", it.ID, err)
+			}
 		}
 	}
 	_ = stmt.Close()

@@ -338,9 +338,12 @@ func (s *Store) AttachFileTags(ctx context.Context, groups []Group) error {
 			args = append(args, id)
 		}
 		// #nosec G202 -- 占位符由固定 "?," 拼接，值全部走参数绑定
+		// v4.6.17：只挂活动文件——已隔离/删除文件的标签此前仍展示为幽灵条目，
+		// 标签组计数虚高，整组隔离时会把不存在的路径当保留候选。
 		rows, err := s.db.QueryContext(ctx, `SELECT ft.file_id, t.name, ft.value
 			FROM file_tags ft JOIN video_tags t ON t.id=ft.tag_id
 			WHERE ft.file_id IN (`+ph+`) AND ft.value<>'' AND t.join_group=1
+			AND EXISTS (SELECT 1 FROM files f2 WHERE f2.id=ft.file_id AND f2.status='active')
 			ORDER BY t.sort_order, t.id`, args...)
 		if err != nil {
 			return err

@@ -440,7 +440,11 @@ async function loadMoreGroups(){
       renderVirtual(true);
     }
     if (!list.length || S.groups.length >= S.total) S.hasMore = false;
-  } catch(e) { toast(e.message, 'err'); S.hasMore = false; }
+  } catch(e) {
+    // v4.6.17：翻页失败不再把 hasMore 永久置死——否则列表停在半截、点「加载剩余全部」
+    // 直接跳过，用户以为做完了（假成功）。保留 hasMore让用户可重试。
+    toast(e.message + '（可再滚动重试）', 'err');
+  }
   finally { S.loadingMore = false; updateListStatus(); }
 }
 

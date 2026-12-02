@@ -243,6 +243,11 @@ func (e *Engine) FolderRename(ctx context.Context, dir string, opt FolderRenameO
 		if _, rerr := e.st.RenameFilePathsBatch(wctx, [][2]string{{it.Path, newPath}}); rerr != nil {
 			applog.Warn("重命名已完成，但索引更新失败：%s（%v）", newPath, rerr)
 		}
+		// v4.6.17：探测缓存也要跟着改路径，否则下次健康检测对这些文件重跑 ffmpeg，
+		// 缓存形同虚设（与 move.go 的 syncMovedIndex 同口径）。
+		if perr := e.st.UpdateProbePathsBatch(wctx, [][2]string{{it.Path, newPath}}); perr != nil {
+			applog.Warn("重命名已完成，但探测缓存路径更新失败：%s（%v）", newPath, perr)
+		}
 		if err := e.st.DropHealthByPath(wctx, it.Path); err != nil {
 			applog.Warn("改名已完成，但旧路径健康记录删除失败：%s（%v）", it.Path, err)
 		}
@@ -250,6 +255,9 @@ func (e *Engine) FolderRename(ctx context.Context, dir string, opt FolderRenameO
 		done++
 	}
 	if done > 0 {
+		// v4.6.17：改名后目录名来源的标签值还挂在旧目录名上，标签分组会按
+		// 过期值聚出假组（到下次扫描才重算）。改名持着闸门，顺手重算一次。
+		e.recomputeGroupTags()
 		preview.TaskID = taskID
 		e.bumpVersion()
 		e.Bus.Publish(Event{Type: "update"})
@@ -297,8 +305,15 @@ func (e *Engine) UndoFolderRename(ctx context.Context, taskID int64) (done, fail
 			continue
 		}
 		// v3.10.8：撤销同样只回改路径字段，保住挂在 files.id 上的指纹与打标。
+		// v4.6.17：索引更新失败必须计入 failed——此前只 Warn 后照样 done++，
+		// 接口报「撤销成功」而索引仍指旧路径，文件从结果页消失到下次扫描（假成功）。
 		if _, rerr := e.st.RenameFilePathsBatch(wctx, [][2]string{{a.NewPath, a.OriginalPath}}); rerr != nil {
+			failed++
 			applog.Warn("撤销改名已完成，但索引更新失败：%s（%v）", a.OriginalPath, rerr)
+			continue
+		}
+		if perr := e.st.UpdateProbePathsBatch(wctx, [][2]string{{a.NewPath, a.OriginalPath}}); perr != nil {
+			applog.Warn("撤销改名已完成，但探测缓存路径更新失败：%s（%v）", a.OriginalPath, perr)
 		}
 		if err := e.st.DropHealthByPath(wctx, a.NewPath); err != nil {
 			applog.Warn("撤销改名已完成，但健康记录删除失败：%s（%v）", a.NewPath, err)
