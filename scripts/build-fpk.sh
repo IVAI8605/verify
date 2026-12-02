@@ -10,6 +10,25 @@ if ! command -v fnpack >/dev/null 2>&1; then
 	exit 1
 fi
 
+# Windows 上拒绝 fnpack 1.3.x（2026-12-03 实测）。
+# 1.3.3 的 Windows 构建在压缩落盘阶段必失败：
+#   Packing failed. Compress ... file error : sync ...: Access is denied.
+# 更危险的是它 **失败仍返回退出码 0、不产出 .fpk**，只靠 if ! fnpack build 抓不到。
+# 现象已由社区复现（同一文件 SHA256 一致），官方 2026-11-25 起"跟进"、截至 12-02 未修。
+# 所以这里按「宿主是 Windows 且主版本 1.3.x」硬拦，逼人回到 1.2.3 或改用 Linux 打包。
+FN_VER=$(fnpack 2>/dev/null | sed -n 's/^Version \([0-9][0-9.]*\).*/\1/p' | head -1)
+case "$(uname -s 2>/dev/null || echo unknown)" in
+	MINGW*|MSYS*|CYGWIN*)
+		case "$FN_VER" in
+			1.3.*)
+				echo "FAIL: 检测到 Windows 上的 fnpack $FN_VER，该版本打包必失败（sync: Access is denied，且退出码为 0）" >&2
+				echo "      请改用 fnpack 1.2.3 打包，或把打包放到 Linux 侧（NAS 系统自带 1.3.3 可正常打包）" >&2
+				exit 1
+				;;
+		esac
+		;;
+esac
+
 # 版本号硬编码在 manifest 与 internal/web/server.go 两处。
 # v3.10.9：构建前先核对，漏同步时会产出「文件名版本 ≠ /api/status 版本」的包，
 # 只有装到真机上才会发现，浪费一整轮验证。
