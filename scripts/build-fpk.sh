@@ -24,6 +24,13 @@ if [ "$VERSION" != "$GO_VERSION" ]; then
 	exit 1
 fi
 
+# manifest 行尾必须全 LF：飞牛用 shell 解析 manifest，CRLF 会解析错甚至装不上。
+# Windows 上编辑过的基本都是 CRLF，这里在建之前拦截，别等装到真机才发现。
+if grep -q $'\r' packaging/fpk/manifest; then
+	echo "FAIL: packaging/fpk/manifest 含 CRLF，请先转成 LF 再打包" >&2
+	exit 1
+fi
+
 # 发版前门禁（默认执行）：检查器默认取仓库上一级的 _tool/spec-check/check-spec.ps1。
 # 为什么默认开启：漏跑门禁是静默失败，代价比多一条 WARN 高得多。
 # 为什么找不到时只告警：该检查器只存在于维护者的工作区，公开克隆下不保证存在，
@@ -58,21 +65,48 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath \
 mkdir -p dist
 # fnpack 只能把 fpk 输出到当前工作目录，因此从 dist/ 调用。
 cd dist
-# fnpack 1.3.3 起默认要求开发者证书签名；无证书时打包会直接失败。
-# 本地迭代没有证书，显式 --nosign 才能保证构建跑通；拿到飞牛官方证书并
-# `fnpack cert import` 后，去掉 --nosign 即为正式上架包。
-# 注意 --nosign 不能和 --key/--cert 同时用，所以这里只能二选一。
-# v4.4.0：本机装的是 fnpack 1.2.3，还不认识 --nosign（传了会直接报未知参数）。
-# 按版本探测一下，旧版不带该参数，新版才带，避免「换台机器就打不出包」。
-if fnpack build --help 2>&1 | grep -q -- '--nosign'; then
+# 打包签名策略（加固）：
+#   1) 已导入开发者证书 -> 出「签名正式包」；若产物里没有 META-INF/signature.json 视为失败，
+#      防止「以为签了其实没签」把未签名包当正式包发出去。
+#   2) 未导入证书 -> 退回 --nosign 出未签名包，仅限本地调试（构建不中断）。
+#   --nosign 不能与 --key/--cert 同时用，故按「证书是否就绪」二选一。
+if fnpack cert status 2>/dev/null | grep -q 'is ready'; then
+	if ! fnpack build -d ../packaging/fpk; then
+		echo "FAIL: 签名打包失败（fnpack build）" >&2
+		exit 1
+	fi
+	if ! tar tzf verify.fpk 2>/dev/null | grep -qx 'META-INF/signature.json'; then
+		echo "FAIL: 开发者证书已就绪，但产物缺少 META-INF/signature.json（未签名）" >&2
+		exit 1
+	fi
+	SIGNED=1
+	echo "已签名：本包使用开发者证书签名"
+elif fnpack build --help 2>&1 | grep -q -- '--nosign'; then
+	SIGNED=0
+	echo "WARN: 未检测到开发者证书，产出未签名包（--nosign，仅限本地调试）" >&2
 	fnpack build --nosign -d ../packaging/fpk
 else
+	SIGNED=0
 	fnpack build -d ../packaging/fpk
 fi
 cd ..
 
 # 安装包文件名必须带版本号：dist/ 里会并存多版产物，同名 verify.fpk 无法区分新旧。
 mv -f dist/verify.fpk "dist/verify-$VERSION.fpk"
+
+# 结构 + 校验和自检（2026-12-02 加）：签名包要求 checksums.json 逐文件 SHA-256 对齐、
+# 证书 DER 指纹与 signature.json 一致；未签名包只查结构（--allow-unsigned）。
+# 为什么放在 sha256 之前：自检不过就不该产出「看起来完整」的 .sha256。
+FPK_VERIFY="${FPK_VERIFY:-$(dirname "$ROOT")/_tool/bin/fpk-verify}"
+if [ -x "$FPK_VERIFY" ]; then
+	if [ "${SIGNED:-0}" = "1" ]; then
+		"$FPK_VERIFY" "dist/verify-$VERSION.fpk" || { echo "FAIL: fpk 自检不通过" >&2; exit 1; }
+	else
+		"$FPK_VERIFY" "dist/verify-$VERSION.fpk" --allow-unsigned || { echo "FAIL: fpk 自检不通过" >&2; exit 1; }
+	fi
+else
+	echo "WARN: 未找到 fpk-verify，跳过结构/校验和自检：期望 $FPK_VERIFY（可用 FPK_VERIFY 覆盖）" >&2
+fi
 
 # 校验文件与包并排（规范 5.6），在 dist/ 内生成以保持内容是「哈希 + 纯文件名」，
 # 这样把两件一起拷到别处后 sha256sum -c 仍然有效。

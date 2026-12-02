@@ -3,18 +3,19 @@
 LOG_FILE="${TRIM_PKGVAR}/info.log"
 PID_FILE="${TRIM_PKGVAR}/app.pid"
 
-# 端口优先级（v4.4.0）：安装向导里的 wizard_port → 系统解析后的 TRIM_SERVICE_PORT → 18898。
-# 为什么要再校验一次：向导值只是环境变量，可能为空、带空格或越界；端口非法时宁可用默认值，
-# 也不要让服务监听在 0 或 70000 这种必然失败的值上（那会变成「装好了但打不开」）。
-PORT="${wizard_port:-}"
-[ -z "${PORT}" ] && PORT="${TRIM_SERVICE_PORT:-}"
+# 端口（2026-12-02 改为固定 18898）：不再依赖安装向导的 wizard_port。
+# 原因：manifest.service_port 里的向导变量替换需要 fnOS >= 1.2.1200，而本应用 os_min_version
+# 仍是 1.2.1000，老系统上变量不会被替换，会出现「应用中心按 ${wizard_port} 打开、服务却监听
+# 18898」的错位。故 manifest/ui 写死 18898，这里以 TRIM_SERVICE_PORT（=18898）为准，
+# 非法/越界时回落到 18898，保证任何 fnOS 版本都能正常打开。
+PORT="${TRIM_SERVICE_PORT:-18898}"
 case "${PORT}" in
     ''|*[!0-9]*) PORT=18898 ;;
 esac
 if [ "${PORT}" -lt 1024 ] || [ "${PORT}" -gt 65535 ] 2>/dev/null; then
     PORT=18898
 fi
-echo "$(date '+%Y-%m-%d %H:%M:%S') - 解析服务端口为 ${PORT}（wizard_port=${wizard_port:-空}，TRIM_SERVICE_PORT=${TRIM_SERVICE_PORT:-空}）" >> "${LOG_FILE}" 2>/dev/null
+echo "$(date '+%Y-%m-%d %H:%M:%S') - 解析服务端口为 ${PORT}（TRIM_SERVICE_PORT=${TRIM_SERVICE_PORT:-空}，固定默认 18898）" >> "${LOG_FILE}" 2>/dev/null
 
 # write the command to start your program here
 mkdir -p "${TRIM_PKGVAR}/data/logs" "${TRIM_PKGVAR}/data/cache"

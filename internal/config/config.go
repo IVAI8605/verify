@@ -527,7 +527,7 @@ func (m *Manager) Replace(c *Config) error {
 
 // SetAddr 只更新内存里的监听地址，不落盘（v4.6.2，全局 --addr 的语义）。
 //
-// 端口来自安装向导的 wizard_port，已经落在 fpk 的启动参数里；把它写进 config.json
+// 端口来自 cmd/main 透传的 --addr（2026-12-02 起固定 18898，不再走安装向导的 wizard_port）；把它写进 config.json
 // 会让「上次用 --addr 覆盖过的端口」在下次换端口时残留成与实际监听不一致的旧值。
 // 另外旧实现走 Replace 落盘，且把 Replace 的返回错误直接丢掉——写盘失败无人知晓。
 // 这里只改内存指针，错误仅剩「地址非法」一种，调用方可以老实处理。

@@ -72,8 +72,15 @@
   - `manifest` 上架审核会看 `maintainer_url`、`os_min_version`、`changelog`、`platform`（只有 amd64 二进制就写 `x86`，不要写 `all`）；字段名是 `changelog` 不是 `change_log`
   - `os_min_version` 填**能支持的最低系统版本**，别照抄开发机版本：v4.2.1 曾按开发机填成 `1.2.1200`，结果 1.2.1000 用户被应用中心拦下装不上，v4.3.1 已下调为 `1.2.1000`。本应用是静态 Go 二进制，只用文档级稳定接口（`TRIM_PKGVAR`/`TRIM_APPDEST`/`TRIM_SERVICE_PORT`、`service_port`、`type=url`、系统 ffmpeg），不随系统小版本变化；调低前仍要在目标版本真机装一次
   - 应用入口 `type=url` 是官方文档认可的打开方式（浏览器标签页），不是只能用 `iframe`；管理员专属用 `allUsers=false` + `control.accessPerm=readonly`
-  - **端口由安装向导收集（v4.4.0 起）**：`manifest` 的 `service_port` 与 `app/ui/config` 的 `port` 都写 `${wizard_port}`，`wizard/install` 与 `wizard/upgrade` 用 `text` 字段 `wizard_port` 收集（默认 18898，正则限 1024–65535）；`cmd/main` 启动时按 `wizard_port → TRIM_SERVICE_PORT → 18898` 解析并再次校验，非法值回退 18898。改默认端口时这几处必须一起改，否则会出现「应用监听 A 端口、应用中心按 B 端口开」的错位
-  - fnpack **1.3.3** 起默认要求开发者证书签名：无证书时 `fnpack build` 会直接失败，`scripts/build-fpk.sh` 显式加 `--nosign` 打本地调试包；拿到飞牛官方证书并 `fnpack cert import` 后去掉 `--nosign` 即为上架包（`--nosign` 不能与 `--key`/`--cert` 同用）。自签证书导入会被拒（`Invalid certificate`），证书只能从飞牛官方申请
+  - **端口固定 18898（2026-12-02 改）**：`manifest` 的 `service_port` 与 `app/ui/config` 的 `port` 都写死 `18898`，安装/升级向导不再收集端口；`cmd/main` 以 `TRIM_SERVICE_PORT`（=18898）为准、非法回退 18898。原因：`service_port` 的向导变量替换需 fnOS ≥1.2.1200，而 `os_min_version` 仍是 1.2.1000，老系统会端口错位。`scripts/check-agents-md.sh` 断言 manifest/ui/cmd 三处一致 18898、且 wizard 不得再出现 `wizard_port`
+  - fnpack **1.3.3** 起默认要求开发者证书签名。`scripts/build-fpk.sh` 已按证书状态自适应（2026-12-02 加固）：
+    - 已 `fnpack cert import` 开发者证书 → 自动出**签名正式包**；打包后校验包内 `META-INF/signature.json`，**缺失即 FAIL 退出**（防止「以为签了其实没签」把未签名包当正式包发）
+    - 未导入证书 → 退回 `--nosign` 出未签名包（仅限本地调试，打 WARN，构建不中断）
+    - `--nosign` 不能与 `--key`/`--cert` 同用；自签证书导入会被拒（`Invalid certificate`），证书只能从飞牛官方申请
+    - 注：签名只解决上架/信任，不改变本机 CLI 安装行为（仍打印 `Accepting package signature risk for local application`、仍需先卸载再装，2026-12-02 实测）
+    - **打包后自检（2026-12-02 加）**：产物交给共享自检器 `AI/_tool/bin/fpk-verify`——已签名包查 `checksums.json` 逐文件 SHA-256 与证书 DER 指纹，未签名包加 `--allow-unsigned` 只查结构；不通过即 FAIL。另在构建前拦截 manifest 的 CRLF（飞牛用 shell 解析，CRLF 会解析错甚至装不上）
+    - 打包硬约束见 `AI/_tool/docs/2026-12-02_飞牛FPK签名自检与上架要点.md`：入口 ID ≤32 字符且与 `ui/config` 一致、`appname` 升级时不能改、**签名后不要再动包**（补执行位/转行尾必须挪到打包前）
+  - **平台规则（2026-12-02 官方更新）**：`service_port` 用向导变量（`${wizard_port}`）或多端口时，`os_min_version` 必须 ≥ `1.2.1200`。本包已定：`os_min_version` 保持 1.2.1000，端口改为固定 18898、不再依赖 `${wizard_port}`（v4.6.8）；`platform=all` 需同时提供双架构产物；`run-as=root` 无法上架（GPU 用 `join-groups`）；文件接口按真实 `/vol*` + 授权目录 + 卷边界校验，读/写/删分别校验；**不能用 `st_dev+inode` 长期识别文件**（用文件系统 UUID）；可选 `feature.app` 配 App WebUI 容器（App ≥1.36.0）。规则速查：`AI/_tool/docs/2026-12-02_飞牛开放平台更新解读与上架规则.md`，官方原文存 `AI/_tool/docs/fnos-platform/llms-full.txt`
   - 上架提交走飞牛粉丝群 → 社区主理人 → 「应用中心开发者先锋交流群」，另需真实界面截图；手动安装仅用于本地测试，不作为公开分发方式
 
 ### 长任务并发（v3.18.0 起硬约束）
@@ -148,7 +155,7 @@ bash scripts/build-fpk.sh
 
 - 使用飞牛官方 CLI（`trim-cli`）通过 HTTP API 访问 NAS（OAuth PKCE 登录，禁止索取/代填账号密码）
 - 应用数据目录：fnOS 默认 `@appdata/verify/data`（`verify.db`、`logs/verify.log`、`cache/`）
-- Web UI：`http://<NAS>:18898`（端口由安装/升级向导的 `wizard_port` 决定，默认 18898），`/api/status` 可用于只读探测
+- Web UI：`http://<NAS>:18898`（端口固定 18898），`/api/status` 可用于只读探测
 - 写操作前先做只读探测（`system info`、`file ls`、`storage pools`），写后立即回归；一次只做一个可解释的写操作
 
 ### 版本与发布

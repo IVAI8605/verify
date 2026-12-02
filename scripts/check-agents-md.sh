@@ -138,17 +138,22 @@ else
 	ok "登录 Cookie 未保存明文令牌"
 fi
 
-section "端口下限一致性（向导正则 vs 启动校验）"
-# I1：wizard/install 收集端口用的正则下界，必须等于 cmd/main 启动时的 -lt 阈值，
-# 否则用户填一个介于两者之间的端口（如 1000）会「装好却打不开」（应用实际监听 18898，入口却指向 1000）。
-port_pattern=$(sed -n 's/^[[:space:]]*"pattern": "\(.*\)",$/\1/p' packaging/fpk/wizard/install | head -1)
-port_main_lo=$(sed -n 's/.*PORT}" -lt \([0-9][0-9]*\).*/\1/p' packaging/fpk/cmd/main | head -1)
-if [ -z "$port_pattern" ] || [ -z "$port_main_lo" ]; then
-	bad "未能提取端口正则或 cmd/main 的 -lt 阈值（正则=\"$port_pattern\" 阈值=\"$port_main_lo\"）"
-elif printf '%s\n' "$port_main_lo" | grep -qE "$port_pattern" && ! printf '%s\n' "$((port_main_lo - 1))" | grep -qE "$port_pattern"; then
-	ok "端口下界一致：wizard/install 正则下界 = cmd/main -lt 阈值 = $port_main_lo"
+section "端口固定 18898 一致性"
+# 2026-12-02 起放弃 wizard_port 向导变量：manifest.service_port 的向导变量替换需要 fnOS>=1.2.1200，
+# 而本应用 os_min_version 仍是 1.2.1000。故 manifest / ui 配置 / cmd 默认必须三处一致为 18898，
+# 且 wizard 不得再收集 wizard_port（否则老系统会出现入口端口与服务端口错位）。
+p_manifest=$(sed -nE 's/^service_port=([0-9]+)$/\1/p' packaging/fpk/manifest | head -1)
+p_ui=$(sed -nE 's/.*"port": *"([0-9]+)".*/\1/p' packaging/fpk/app/ui/config | head -1)
+p_main=$(grep -oE 'TRIM_SERVICE_PORT:-[0-9]+' packaging/fpk/cmd/main | head -1 | grep -oE '[0-9]+')
+if [ "$p_manifest" = "18898" ] && [ "$p_ui" = "18898" ] && [ "$p_main" = "18898" ]; then
+	ok "端口固定 18898：manifest/ui/cmd 三处一致"
 else
-	bad "端口下界不一致：wizard/install 正则与 cmd/main -lt 阈值（$port_main_lo）不符（正则须含 $port_main_lo、不含 $((port_main_lo - 1))）"
+	bad "端口不一致：manifest=$p_manifest ui=$p_ui cmd默认=$p_main（应均为 18898）"
+fi
+if grep -rq 'wizard_port' packaging/fpk/wizard 2>/dev/null; then
+	bad "wizard 仍收集 wizard_port（本版应为固定端口，不应再依赖向导变量）"
+else
+	ok "wizard 不再收集 wizard_port"
 fi
 
 section "版本号一致性"
