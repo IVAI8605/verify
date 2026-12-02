@@ -1841,6 +1841,8 @@ let reloadTimer = null;
 function connectSSE(){
   // 断线自动重连，但非首次断线要提示用户，避免静默丢失进度更新而没察觉（P-16）
   let _everConnected = false;
+  // v4.6.13：重连退避间隔（毫秒），onopen 后复位。
+  let sseDelay = 5000;
   const es = new EventSource('/api/events');
   es.addEventListener('progress', (ev) => {
     try {
@@ -1917,12 +1919,14 @@ function connectSSE(){
       }
     }, 1600);
   });
-  es.onopen = () => { _everConnected = true; };
+  es.onopen = () => { _everConnected = true; sseDelay = 5000; };
   es.onerror = () => {
     es.close();
     // 只提示「建连后断开」的情况，首次建连失败或服务端未就绪不打扰（P-16）
     if (_everConnected) toast('与服务器的实时更新连接中断，正在自动重连…', 'err', 4000);
-    setTimeout(connectSSE, 5000);
+    // v4.6.13：指数退避到 30 秒封顶，服务端长期不可达时不再每 5 秒一次建连失败。
+    setTimeout(connectSSE, sseDelay);
+    sseDelay = Math.min(30000, (sseDelay || 5000) * 2);
   };
 }
 

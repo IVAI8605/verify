@@ -45,7 +45,7 @@ import (
 //go:embed ui
 var uiFS embed.FS
 
-const Version = "4.6.12"
+const Version = "4.6.13"
 
 type Server struct {
 	e       *engine.Engine
@@ -2279,8 +2279,10 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// 从关闭切换到启用监控时补一次扫描，避免关闭期间的文件变更永久漏索引。
+	var watchScanErr error
 	if body.Watch != nil && *body.Watch && !oldWatch {
-		_ = s.e.StartScan()
+		// v4.6.13：补扫启动失败要如实告知，不能静默（用户以为监控已就位）。
+		watchScanErr = s.e.StartScan()
 	}
 	// 音频比较时长变化后旧指纹不可比较，清空等待重算（v2.3.0）。
 	audioReset := false
@@ -2289,7 +2291,11 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			audioReset = true
 		}
 	}
-	writeJSON(w, 200, watchRestartResponse{OK: true, RestartWatch: body.Volumes != nil || (body.Watch != nil && *body.Watch != oldWatch), IntroReset: introReset, VideoReset: videoReset, AudioReset: audioReset})
+	resp := watchRestartResponse{OK: true, RestartWatch: body.Volumes != nil || (body.Watch != nil && *body.Watch != oldWatch), IntroReset: introReset, VideoReset: videoReset, AudioReset: audioReset}
+	if watchScanErr != nil {
+		resp.Warning = "设置已保存，但开启监控后的补扫启动失败：" + watchScanErr.Error() + "；稍后自动重试"
+	}
+	writeJSON(w, 200, resp)
 }
 
 // handleAuthToken 把当前访问令牌返回给已登录用户（v3.7.2，设置页「查看」用）。

@@ -1078,13 +1078,14 @@ interface VolumeSkipResp {
   reason: string;
 }
 
-/** 后端 watchRestartResponse（5 个字段）。 */
+/** 后端 watchRestartResponse（6 个字段）。 */
 interface WatchRestartResp {
   ok: boolean;
   restart_watch: boolean;
   intro_reset: boolean;
   video_reset: boolean;
   audio_reset: boolean;
+  warning?: string;
 }
 
 

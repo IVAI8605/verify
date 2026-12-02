@@ -222,9 +222,13 @@ func (w *Watcher) loop() {
 					// v4.6.12：新建目录里已有文件（watchRoot 完成前写入）不会逐个报事件，
 					// 补一次定向重扫；失败必须置 dirtyAll 让 debounceLoop 触发补偿全扫，
 					// 否则事件已消费、索引未补、无任何告警。
-					if rerr := w.e.ReindexSubtree(ev.Name); rerr != nil {
-						w.markDirty()
-					}
+					// v4.6.13：重扫要对每个文件做 Lstat + 预哈希，大目录要跑几分钟，必须放后台——
+					// 事件循环是单 goroutine，同步执行会让所有卷的事件堵在缓冲里并溢出。
+					go func(p string) {
+						if rerr := w.e.ReindexSubtree(p); rerr != nil {
+							w.markDirty()
+						}
+					}(ev.Name)
 				}
 				w.queue(ev.Name)
 			case fsnotify.Write:
@@ -236,12 +240,8 @@ func (w *Watcher) loop() {
 				// v4.6.11：目录改名/删除时 inotify 只报目录事件，UpdatePath 对目录只能
 				// 精确删一行；按前缀清掉整棵子树的索引与健康结论，避免旧路径幽灵行。
 				w.e.DeleteIndexUnderPrefix(ev.Name)
-				if ev.Op == fsnotify.Rename {
-					// 改名后新路径下的文件没有逐个事件，补一次定向重扫；失败置 dirtyAll 兜底。
-					if rerr := w.e.ReindexSubtree(ev.Name); rerr != nil {
-						w.markDirty()
-					}
-				}
+				// v4.6.13：不再对 ev.Name 重扫——Rename 事件的 Name 是旧路径，
+				// 新路径由随后的 Create 事件处理（上面那个分支），对旧路径 walk 只会空跑。
 				w.queue(ev.Name)
 			}
 		case err, ok := <-w.fw.Errors:
@@ -414,6 +414,11 @@ func (w *Watcher) periodicLoop() {
 		case <-pollTicker.C:
 			if w.isClosed() {
 				return
+			}
+			// v4.6.13：恢复静默时段/休眠友好门禁，避免半夜被补偿扫描唤醒磁盘
+			// （与上面 volTicker 分支同口径）。
+			if !w.cfg.Get().AutoScanAllowed(time.Now()) {
+				continue
 			}
 			w.compensate()
 		}

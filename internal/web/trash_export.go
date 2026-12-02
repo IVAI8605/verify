@@ -51,6 +51,12 @@ func (s *Server) handleTrashExport(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "未指定导出条目"})
 		return
 	}
+	// v4.6.13：all 与 ids 同时给出时 ids 会被静默忽略（用户以为只导那几条，
+	// 实际导出整库），直接拒绝更安全。
+	if wantAll && len(ids) > 0 {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "all 与 ids 不能同时指定"})
+		return
+	}
 
 	all, err := s.st.ListTrash(r.Context())
 	if err != nil {

@@ -97,7 +97,7 @@ fi
 
 printf '[类别门禁 G4 吞错·JS 空 catch 指标（只降不升）]\n'
 # 空 catch / .catch(()=>{}) 等于把前端错误吞掉；历史同类缺陷会造成「界面无反应/假成功」。
-js_catch=$(grep -rE "catch[[:space:]]*\([^)]*\)[[:space:]]*\{[[:space:]]*\}|\.catch\([[:space:]]*\([[:space:]]*\)[[:space:]]*=>[[:space:]]*\{[[:space:]]*\}[[:space:]]*\)" "$BUILD"/ui/*.js 2>/dev/null | wc -l | tr -d ' ')
+js_catch=$(grep -rE "catch[[:space:]]*\([^)]*\)[[:space:]]*\{[[:space:]]*\}|\.catch\([[:space:]]*\([[:space:]]*\)[[:space:]]*=>[[:space:]]*\{[[:space:]]*\}[[:space:]]*\)|catch[[:space:]]*\{[[:space:]]*\}" "$BUILD"/ui/*.js 2>/dev/null | wc -l | tr -d ' ')
 js_base=$(baseline_of JS_EMPTY_CATCH)
 if [ -z "$js_base" ]; then
 	skip "未找到 G4 基线（先跑 --update-baseline）；当前 JS_EMPTY_CATCH=$js_catch"

@@ -103,6 +103,9 @@ type watchRestartResponse struct {
 	IntroReset   bool `json:"intro_reset"`
 	VideoReset   bool `json:"video_reset"`
 	AudioReset   bool `json:"audio_reset"`
+	// Warning 是「设置已保存但附带动作没跑成」的说明（v4.6.13，例如开启监控后的补扫
+	// 启动失败）。空串表示没有需要提示的问题。
+	Warning string `json:"warning,omitempty"`
 }
 
 // countOKResponse 是「成功 + 计数」的响应。

@@ -12,6 +12,8 @@ import (
 	"errors"
 	"path/filepath"
 	"time"
+
+	"verify/internal/fname"
 )
 
 // RenamePreset 是一套可保存/加载的重命名方法列表（Methods 为 JSON 数组字符串）。
@@ -168,7 +170,9 @@ func (s *Store) UpdatePathsBatch(ctx context.Context, pairs [][2]string) error {
 	}
 	for _, p := range pairs {
 		base := filepath.Base(p[1])
-		ext := filepath.Ext(base) // 含点，与 files.ext 口径一致
+		// v4.6.13：ext 必须走 fname.Ext（去点 + 小写），与 engine 写入、renameFilePathsChunk
+		// 同口径；用 filepath.Ext 会写进 ".mp4"，扩展名筛选/音频分组/清理计划全部匹配不到。
+		ext := fname.Ext(base)
 		if _, err := stmt.ExecContext(ctx, p[1], base, ext, p[0]); err != nil {
 			_ = stmt.Close()
 			return err

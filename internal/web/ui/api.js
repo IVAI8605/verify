@@ -479,7 +479,7 @@ async function loadRuleResults(reset){
     Object.assign(rs, st || {});
     if (st.state === 'none') { renderRuleSearchProgress({ state:'none' }); await startRuleSearch(); return; }
     if (st.state === 'building') { renderRuleSearchProgress(st); scheduleRulePoll(); return; }
-    if (st.state === 'error') { renderRuleSearchError(st.error || '搜索失败'); return; }
+    if (st.state === 'error') { if (S.tab === 'results') renderRuleSearchError(st.error || '搜索失败'); return; }
     // ready：从快照取首页
     if (rulePoll) { rulePoll.stop(); rulePoll = null; }
     await loadRuleChunk(1, true);
@@ -487,7 +487,7 @@ async function loadRuleResults(reset){
     loadFacets();
     // v3.16.0：片头类型的「已分析 / 待分析」来自独立接口，首屏渲染后补一次。
     if ((S.resultType || 'all') === 'intro') ensureIntroStats();
-  } catch(e) { toast(e.message, 'err'); renderRuleSearchError(e.message); }
+  } catch(e) { toast(e.message, 'err'); if (S.tab === 'results') renderRuleSearchError(e.message); }
 }
 
 async function startRuleSearch(){
@@ -504,7 +504,7 @@ async function startRuleSearch(){
     scheduleRulePoll();
   } catch(e) {
     rs.state = 'error'; rs.error = e.message;
-    renderRuleSearchError(e.message);
+    if (S.tab === 'results') renderRuleSearchError(e.message);
   }
 }
 
@@ -532,8 +532,8 @@ function scheduleRulePoll(){
       toast('搜索完成：共 ' + (st.totals && st.totals.groups || 0) + ' 组，可释放 ' + fmtB(st.totals && st.totals.waste || 0), 'ok', 5000);
       return false;
     }
-    if (st.state === 'error') { rulePoll = null; renderRuleSearchError(st.error || '搜索失败'); return false; }
-    if (st.state === 'canceled') { rulePoll = null; renderRuleSearchError('搜索已取消'); return false; }
+    if (st.state === 'error') { rulePoll = null; if (S.tab === 'results') renderRuleSearchError(st.error || '搜索失败'); return false; }
+    if (st.state === 'canceled') { rulePoll = null; if (S.tab === 'results') renderRuleSearchError('搜索已取消'); return false; }
     if (S.tab === 'results') renderRuleSearchProgress(st);
     const loaded = Number(st.loaded || 0);
     const changed = loaded > lastLoaded;
@@ -579,7 +579,8 @@ async function loadRuleChunk(page, reset, quiet){
   } catch(e) {
     if (gen === S.ruleGen) toast(e.message, 'err');
   }
-  finally { if (gen === S.ruleGen) { S.loading = false; if (!quiet) renderGroups(); } }
+  // v4.6.13：滚动加载在飞时切页，结果页不得画到新页上（renderGroups 已支持期望 tab）。
+  finally { if (gen === S.ruleGen) { S.loading = false; if (!quiet) renderGroups(S.tab); } }
 }
 
 // v3.10.13：结果快照的收窄口径（按类型 / 按顶层目录计数）。
@@ -1487,7 +1488,8 @@ async function loadOpLog(){
     st.items = r.items || []; st.total = r.total || 0;
     st.page = r.page || 1; st.pageSize = r.page_size || 50;
   } catch(e) { toast(e.message, 'err'); st.items = []; st.total = 0; }
-  finally { S.loading = false; renderOpLog(); }
+  // v4.6.13：加载在飞时切页，操作记录页不得覆盖目标页。
+  finally { S.loading = false; renderOpLog(S.tab); }
 }
 
 function opSnapState(){
@@ -1689,7 +1691,8 @@ async function loadMoreTrash(){
     S.trashTotal = (typeof r.total === 'number') ? r.total : S.trash.length;
     S.trashCursor = r.next_cursor || '';
   } catch(e) { toast(e.message, 'err'); }
-  finally { S.trashMoreLoading = false; renderTrash(); }
+  // v4.6.13：加载更多在飞时切页，隔离区不得覆盖目标页。
+  finally { S.trashMoreLoading = false; renderTrash(S.tab); }
 }
 
 function resultItemsFrom(res, successKey){
@@ -1969,7 +1972,9 @@ async function saveSettings(){
     if (r.intro_reset) extra += '，片头长度已变更，请重新扫描以重算片头指纹';
     if (r.video_reset) extra += '，忽略区间已变更，请重新分析视频';
     if (r.audio_reset) extra += '，音频比较时长已变更，请重新扫描以重算音频指纹';
-    toast('设置已保存' + extra, 'ok');
+    // v4.6.13：设置已保存但附带动作失败（如开启监控后的补扫没启动）要如实提示。
+    if (r.warning) toast('设置已保存，但' + r.warning, 'warn', 6000);
+    else toast('设置已保存' + extra, 'ok');
     S.introN = Math.min(300, Math.max(1, Number($('sIntroSec').value || 10)));
     await refreshStatus();
     updateTabVisibility();
@@ -2104,13 +2109,13 @@ async function loadFuzzy(){
 async function loadSemantic(){
   S.semantic = S.semantic || { page: 1, groups: [], total: 0, loading: false };
   const fz = S.semantic;
-  fz.loading = true; renderSemantic();
+  fz.loading = true; renderSemantic(S.tab);
   try {
     const r = /** @type {GroupsResp} */ (await api('/api/groups/semantic?page=' + fz.page + '&page_size=20' + advFilterParams()));
     fz.groups = r.groups;
     fz.total = r.total || 0;
     fz.loading = false;
-    renderSemantic();
+    renderSemantic(S.tab);
   } catch(e) {
     fz.loading = false;
     $('view').innerHTML = '<div class="empty">加载失败：' + esc(e && e.message || e) + '</div>';

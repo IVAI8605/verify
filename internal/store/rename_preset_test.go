@@ -88,7 +88,7 @@ func TestRenameBatchFullAndPathUpdate(t *testing.T) {
 		t.Fatal("路径未更新")
 	}
 	// v4.6.12：name/ext 必须跟着更新，旧实现只改 path 会留空串。
-	if row.Name != "b.mp4" || row.Ext != ".mp4" {
+	if row.Name != "b.mp4" || row.Ext != "mp4" {
 		t.Fatalf("name/ext 未随路径更新：%q %q", row.Name, row.Ext)
 	}
 	if row, _ := s.GetFileByPath(ctx, "/v/a.mp4"); row != nil {

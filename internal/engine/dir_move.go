@@ -89,7 +89,9 @@ func (e *Engine) protectedReasonDir(dir string) string {
 	var first string
 	if err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return nil
+			// v4.6.13：遍历失败按「存在未判定」保守处理——读不到的子树没做保护判定，
+			// 继续移动可能把保护目录一起搬走；宁可拒绝移动。
+			return err
 		}
 		if reason := e.protectedReasonResolved(p); reason != "" {
 			if first == "" {
@@ -100,6 +102,8 @@ func (e *Engine) protectedReasonDir(dir string) string {
 		return nil
 	}); err != nil {
 		applog.Warn("目录保护判定遍历出错（%s）：%v", dir, err)
+		// 保守拒绝：遍历没走完，不能保证子树里没有保护内容。
+		return "子树遍历失败，为避免误搬保护目录已拒绝移动"
 	}
 	return first
 }

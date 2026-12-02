@@ -36,7 +36,8 @@ const fmtB = (n) => {
 };
 
 const fmtT = (ns) => {
-  if (!ns) return '—';
+  // v4.6.13：非法时间戳（0/缺失/NaN）一律显示占位，不渲染「NaN-NaN」串。
+  if (!ns || !isFinite(Number(ns))) return '—';
   const d = new Date(Number(ns) / 1e6);
   const p = x => String(x).padStart(2, '0');
   return d.getFullYear() + '-' + p(d.getMonth()+1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());

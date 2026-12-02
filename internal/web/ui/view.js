@@ -1682,7 +1682,9 @@ function renderFuzzy(expectedTab){
     (rows || '<div class="empty">没有模糊重复组</div>') + pager;
 }
 
-function renderSemantic(){
+function renderSemantic(expectedTab){
+  // v4.6.13：切页竞态防护（与其余 render* 同口径）。
+  if (expectedTab && S.tab !== expectedTab) return;
   const fz = S.semantic;
   if (!fz) return;
   if (fz.loading) { $('view').innerHTML = '<div class="empty">计算中…（按库大小可能需要几十秒，完成后有缓存）</div>'; return; }

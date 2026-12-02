@@ -49,6 +49,12 @@ fi
 
 if [ ! -f "${GRUB_FILE}.verify.bak" ]; then
     cp -f "${GRUB_FILE}" "${GRUB_FILE}.verify.bak" 2>/dev/null
+    # v4.6.13：备份失败必须中止。没有备份就改 GRUB，卸载时（uninstall_callback
+    # 明确承诺不动 GRUB）用户无从恢复原内核参数。
+    if [ ! -f "${GRUB_FILE}.verify.bak" ]; then
+        log_msg "备份 ${GRUB_FILE} 失败，已中止 GuC 配置（未做任何修改）"
+        exit 1
+    fi
 fi
 
 # v4.6.3（I3）：无引号的 `GRUB_CMDLINE_LINUX_DEFAULT=quiet` 若直接追加 i915.enable_guc=3，

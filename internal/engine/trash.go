@@ -269,14 +269,19 @@ func (e *Engine) TrashFiles(ctx context.Context, paths []string, groups []TrashG
 // trashFilesLocked 是 TrashFiles 的实际实现，不加闸门，供已持有任务的内部流程复用。
 // allowHardlink 为 true 时放行硬链接文件（v4.6.0）。
 func (e *Engine) trashFilesLocked(ctx context.Context, paths []string, groups []TrashGroup, allowHardlink bool) (*TrashResult, error) {
+	// v4.6.13：拆出无锁版本，供已经持有 opMu 的调用方（剪除片头的替换段）复用，
+	// 否则 opMu 不可重入会自锁。
+	unlock := e.lockWrites()
+	defer unlock()
+	return e.trashFilesNoLock(ctx, paths, groups, allowHardlink)
+}
+
+// trashFilesNoLock 是不加写锁的实现：调用方必须已持有 opMu（e.lockWrites）。
+func (e *Engine) trashFilesNoLock(ctx context.Context, paths []string, groups []TrashGroup, allowHardlink bool) (*TrashResult, error) {
 	start := time.Now()
 	if len(paths) == 0 {
 		return nil, fmt.Errorf("未选择文件")
 	}
-	// v3.10.10（第五轮 P1-5）：keep-one 校验与移动放进同一临界区，
-	// 避免另一个标签的写请求插在「校验通过」与「真正移走」之间。
-	unlock := e.lockWrites()
-	defer unlock()
 	if err := e.checkKeepOne(ctx, groups, paths); err != nil {
 		return nil, err
 	}
@@ -703,9 +708,14 @@ func (e *Engine) Restore(ctx context.Context, ids []int64) *RestoreResult {
 
 // restoreLocked 是 Restore 的实际实现，不加闸门，供已持有任务的内部回滚复用。
 func (e *Engine) restoreLocked(ctx context.Context, ids []int64) *RestoreResult {
-	start := time.Now()
 	unlock := e.lockWrites()
 	defer unlock()
+	return e.restoreNoLock(ctx, ids)
+}
+
+// restoreNoLock 是不加写锁的实现：调用方必须已持有 opMu（e.lockWrites）。
+func (e *Engine) restoreNoLock(ctx context.Context, ids []int64) *RestoreResult {
+	start := time.Now()
 	// v3.10.10（第五轮 P2-1）：文件已恢复后，隔离记录与索引必须写完。
 	wctx, cancel := detachCtx(ctx)
 	defer cancel()

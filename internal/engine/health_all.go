@@ -63,6 +63,18 @@ func (e *Engine) probeBrokenHealth(ctx context.Context, path, base string, size,
 // runHealthAll 一次遍历同时完成全部 7 类检测（v3.9.3）。
 // 与单类型检测的区别：候选是所有文件，每个文件依次跑各类判定，结果按 kind 分组落库。
 // 空目录的对象是目录树，复用独立的判定逻辑，但同样只由用户点一次扫描触发。
+// healthKindNames 把 health.AllKinds() 转成 store 层用的字符串集合。
+// v4.6.13：此前这里手抄了一份 7 个 kind 的清单，新增类型时全量清理不会覆盖它，
+// 旧结论会静默堆积。
+func healthKindNames() []string {
+	ks := health.AllKinds()
+	out := make([]string, len(ks))
+	for i, k := range ks {
+		out[i] = string(k)
+	}
+	return out
+}
+
 func (e *Engine) runHealthAll(ctx context.Context, taskID int64, opt HealthOptions) {
 	workers := opt.Workers
 	if workers <= 0 {
@@ -266,9 +278,7 @@ func (e *Engine) runHealthAll(ctx context.Context, taskID int64, opt HealthOptio
 	if status == HealthDone && atomic.LoadInt64(&storeErr) == 0 {
 		// v4.6.12：只清本轮覆盖的类型，单类检测刚写入的结论不能被抹掉。
 		if err := e.st.DeleteHealthDetectedBefore(context.Background(), startedAt,
-			[]string{string(health.KindEmpty), string(health.KindEmptyDir), string(health.KindExt),
-				string(health.KindBroken), string(health.KindName), string(health.KindTraditional),
-				string(health.KindTemp)}); err != nil {
+			healthKindNames()); err != nil {
 			applog.Warn("清理本轮之前的历史健康结果失败: %v", err)
 		}
 	}

@@ -6,7 +6,10 @@ package web
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+
+	"verify/internal/applog"
 	"verify/internal/engine"
 	"verify/internal/health"
 )
@@ -42,7 +45,16 @@ func (s *Server) handleHealthScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body healthScanRequest
-	_ = json.NewDecoder(r.Body).Decode(&body)
+	// v4.6.13：畸形 JSON 不再静默当默认值，与全站 friendlyDecodeError 口径一致。
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: friendlyDecodeError(err)})
+		return
+	}
+	// v4.6.13：workers 直透到引擎的 goroutine 数量，必须钳上界，
+	// 否则一个请求就能起百万级 goroutine 把进程拖垮（0 = 用引擎默认值）。
+	if body.Workers < 0 || body.Workers > 64 {
+		body.Workers = 0
+	}
 
 	kind := health.Kind(body.Kind)
 	if !kind.Valid() && !health.IsAll(kind) {
@@ -104,10 +116,18 @@ func (s *Server) handleHealthStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	counts, err := s.st.HealthCounts(r.Context())
 	if err != nil {
-		counts = map[string]int64{}
+		// v4.6.13：统计失败不能伪装成空库（用户会以为没检测过），如实报错。
+		writeJSON(w, 500, errorResponse{Error: "读取健康统计失败：" + err.Error()})
+		return
 	}
-	lastAudit, _ := s.e.HealthLastAuditTask(r.Context())
-	probedTotal, probedBroken, _ := s.st.ProbeStats(r.Context())
+	lastAudit, err := s.e.HealthLastAuditTask(r.Context())
+	if err != nil {
+		applog.Warn("读取上次健康检测任务失败：%v", err)
+	}
+	probedTotal, probedBroken, err := s.st.ProbeStats(r.Context())
+	if err != nil {
+		applog.Warn("读取探测缓存统计失败：%v", err)
+	}
 	// v3.15.0：把「无法确定」的条目单独统计，界面用 counts - uncertain 显示可处理数量。
 	// 只有扩展名（内容认不出）与损坏文件（超时/过大未检）会产生这类结论。
 	uncertain := map[string]int64{}

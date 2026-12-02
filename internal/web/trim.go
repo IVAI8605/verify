@@ -86,6 +86,14 @@ func (s *Server) handleTrimProbe(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, trimProbeResponse{Boundary: sec, Status: st, Cached: true})
 		return
 	}
+	// v4.6.13：探测会把路径直接交给 ffmpeg 读，必须走与 trim 相同的三步防线，
+	// 否则卷外路径/软链逃逸可让 ffmpeg 去读受管卷外的文件。
+	for _, p := range body.Paths {
+		if !s.e.ValidPath(p) {
+			writeJSON(w, 400, errorResponse{Error: "成员路径不在受管卷内或无法解析：" + p})
+			return
+		}
+	}
 	if body.Threshold <= 0 {
 		body.Threshold = s.cfg.Get().AudioThreshold
 	}

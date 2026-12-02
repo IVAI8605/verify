@@ -5,6 +5,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -2209,6 +2210,13 @@ func (e *Engine) UpdatePath(path string) {
 	e.Bus.Publish(Event{Type: "update"})
 }
 
+// errPaused 表示用户手动暂停：调用方应把事件标记为待补偿，而非静默丢弃。
+var errPaused = errors.New("用户已暂停")
+
+// IsPaused 报告用户是否手动暂停（v4.6.13）：监控据此决定是否把目录事件
+// 标记为「待补偿」，避免暂停期间静默丢索引更新。
+func (e *Engine) IsPaused() bool { return e.userPaused.Load() }
+
 // DeleteIndexUnderPrefix 删除某路径（含子目录）下的索引行与健康结论。
 // 目录被移走/删除/改名时，inotify 只报目录事件、不逐个子文件报；
 // UpdatePath 对目录只删精确一行，必须按前缀清掉整棵子树，否则旧路径残留幽灵行。
@@ -2219,8 +2227,10 @@ func (e *Engine) DeleteIndexUnderPrefix(path string) {
 		return
 	}
 	// v4.6.12：单事务删 files + 健康结论 + 标签 + 探测缓存，避免半途中断留孤儿行。
+	// v4.6.13：失败时不再发「已更新」——否则 UI 以为索引已收敛，实际幽灵行还在。
 	if _, err := e.st.DeleteIndexUnderPrefix(ctx, path); err != nil {
 		applog.Warn("删除目录索引失败（%s）：%v", path, err)
+		return
 	}
 	e.bumpVersion()
 	e.Bus.Publish(Event{Type: "update"})
@@ -2234,8 +2244,11 @@ func (e *Engine) ReindexSubtree(root string) error {
 	root = filepath.Clean(root)
 	// v4.6.12：重扫是吃磁盘与 DB 写的长任务，必须走任务闸门（与扫描同组互斥），
 	// 并尊重用户暂停/休眠友好窗口；拿不到闸门就放弃本轮，由调用方置 dirtyAll 兜底。
-	if e.IsRunning() || e.userPaused.Load() {
-		return nil
+	if e.IsRunning() {
+		return errors.New("扫描进行中，稍后再试")
+	}
+	if e.userPaused.Load() {
+		return errPaused
 	}
 	rel, gerr := e.acquireTask(taskguard.KindScan, "目录子树重扫", taskguard.GroupIO, taskguard.ResDiskIO, taskguard.ResDBWrite)
 	if gerr != nil {

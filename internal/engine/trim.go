@@ -333,7 +333,12 @@ func (e *Engine) trimOne(ctx context.Context, j TrimJob) (*TrimDone, string) {
 			// 决策 B1：保护目录禁止替换，保留 _trimmed 新文件（不算失败）
 			return done, ""
 		}
-		tr, terr := e.trashFilesLocked(ctx, []string{j.Path}, nil, j.AllowHardlink)
+		// v4.6.13：替换段（隔离原文件 → 顶替原位 → 重建索引 → 打标记）必须整体持写锁。
+		// 旧实现只靠 trashFilesLocked 内部临时拿锁，rename 与索引写入落在锁外，
+		// 与并发的移动/隔离交错时会留下索引与磁盘错位。这里已持锁，故调用 NoLock 版本。
+		unlockReplace := e.lockWrites()
+		defer unlockReplace()
+		tr, terr := e.trashFilesNoLock(ctx, []string{j.Path}, nil, j.AllowHardlink)
 		if terr != nil || len(tr.Moved) == 0 {
 			// M5：失败文案必须带新文件路径，否则用户只看到「新文件已生成」却不知道去哪找。
 			msg := fmt.Sprintf("原文件隔离失败，替换中止（新文件：%s）", out)
@@ -354,7 +359,7 @@ func (e *Engine) trimOne(ctx context.Context, j TrimJob) (*TrimDone, string) {
 			rollback := "已回滚"
 			if row, ok := e.st.LatestTrashByOrig(ctx, j.Path); ok {
 				// v3.25.2（P3-5）：剪除任务已持 FFmpeg 独占组，回滚走无闸门版本。
-				rr := e.restoreLocked(ctx, []int64{row.ID})
+				rr := e.restoreNoLock(ctx, []int64{row.ID})
 				if rr == nil || len(rr.Restored) == 0 {
 					rollback = "回滚失败，原文件仍在隔离区，请到隔离区恢复"
 					applog.Error("片头剪除替换失败且回滚失败：%s（%v）", j.Path, err)
@@ -366,7 +371,7 @@ func (e *Engine) trimOne(ctx context.Context, j TrimJob) (*TrimDone, string) {
 			entry.Status, entry.ErrorMessage = "replace_failed", msg
 			return nil, msg
 		}
-		// 替换模式下原文件的索引行已被 trashFilesLocked → dropIndexPath 删掉，
+		// 替换模式下原文件的索引行已被 trashFilesNoLock → dropIndexPath 删掉，
 		// 新文件顶替原位后必须先 UpdatePath 重建行，否则 MarkTrimmed 更新的是
 		// 不存在的行（RowsAffected=0 且返回 nil），该视频会从结果页/分组/搜索里
 		// 一直消失到下次全量扫描，trimmed 标记也丢失。口径与 transcode 替换一致。

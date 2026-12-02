@@ -42,6 +42,19 @@ if [ "$VERSION" != "$GO_VERSION" ]; then
 	echo "版本号不一致：manifest=$VERSION，internal/web/server.go=$GO_VERSION，请先同步" >&2
 	exit 1
 fi
+# v4.6.13：界面版本、README、manifest 的 changelog 前缀也参与核对。此前只查两处，
+# 直接跑本脚本（不经 quick-check）时，界面会显示旧版本号却照样出包。
+UI_VERSION=$(sed -n 's/.*id="ver">v\([^<]*\)<.*/\1/p' internal/web/ui/index.html | head -1 | tr -d '[:space:]')
+README_VERSION=$(sed -n 's/.*当前版本 \*\*v\([^*]*\)\*\*.*/\1/p' README.md | head -1 | tr -d '[:space:]')
+MANIFEST_CL=$(sed -n 's/^changelog=v\([^ ]*\) .*/\1/p' packaging/fpk/manifest | head -1 | tr -d '[:space:]')
+for pair in "index.html=$UI_VERSION" "README.md=$README_VERSION" "manifest.changelog=$MANIFEST_CL"; do
+	name=${pair%%=*}
+	got=${pair#*=}
+	if [ "$got" != "$VERSION" ]; then
+		echo "版本号不一致：$name=$got，manifest=$VERSION，请先同步（共 6 处）" >&2
+		exit 1
+	fi
+done
 
 # manifest 行尾必须全 LF：飞牛用 shell 解析 manifest，CRLF 会解析错甚至装不上。
 # Windows 上编辑过的基本都是 CRLF，这里在建之前拦截，别等装到真机才发现。
@@ -108,6 +121,12 @@ elif fnpack build --help 2>&1 | grep -q -- '--nosign'; then
 	echo "WARN: 未检测到开发者证书，产出未签名包（--nosign，仅限本地调试）" >&2
 	if ! fnpack build --nosign -d ../packaging/fpk; then
 		echo "FAIL: 未签名打包失败（fnpack build --nosign）" >&2
+		exit 1
+	fi
+	# v4.6.13：与签名分支同口径——fnpack 有「退出码 0 但没产物」的已知故障
+	# （Windows 1.3.x 实测），不检查的话后面 CRLF/自检/sha256 都在操作不存在的文件。
+	if [ ! -f verify.fpk ]; then
+		echo "FAIL: fnpack 返回成功但没有产出 verify.fpk" >&2
 		exit 1
 	fi
 else

@@ -112,8 +112,12 @@ func (s *Store) ListOps(ctx context.Context, q OpQuery) ([]OpRow, int, error) {
 		page = 1
 	}
 	size := q.PageSize
-	if size < 1 || size > 200 {
+	// v4.6.13：契约口径是「超上界自动钳到 200」，不是静默回落 50——
+	// 传 201 拿 50 条会误导调用方以为分页正常。
+	if size < 1 {
 		size = 50
+	} else if size > 200 {
+		size = 200
 	}
 	queryArgs := append([]any(nil), args...)
 	// #nosec G202 -- where 只由 opWhere 里的固定条件片段拼成，外部输入全部走 ? 参数
