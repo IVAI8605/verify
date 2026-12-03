@@ -33,6 +33,12 @@ for v in true 1 yes on TRUE; do
     rm -rf "$base"
 done
 
+echo "[B2：删前记账（路径+字节数+文件数）写进 TRIM_TEMP_LOGFILE]"
+setup; logf="$base/ulog.txt"; echo -n > "$logf"
+TRIM_PKGVAR="$base/vol1/@appdata/verify/var" wizard_purge_data=true TRIM_TEMP_LOGFILE="$logf" bash "$SCRIPT" >/dev/null 2>&1
+grep -q "即将删除应用数据" "$logf" && grep -q "字节" "$logf" && ok "删前写入路径/字节数/文件数" || bad "缺删前记账（实际：$(tr '\n' ' ' < "$logf" | head -c 120)）"
+rm -rf "$base"
+
 echo "[C：路径非法 → 拒绝]"
 base=$(mktemp -d); mkdir -p "$base/other/verify/data"; echo x > "$base/other/verify/data/f"
 run "$base/other/verify" "true"

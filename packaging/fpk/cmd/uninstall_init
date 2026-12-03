@@ -30,7 +30,11 @@ if [ "$PURGE" = "1" ]; then
     case "$DATA_DIR" in
         */@appdata/verify)
             if [ -d "$DATA_DIR" ]; then
-                echo "$(date '+%Y-%m-%d %H:%M:%S') uninstall_init：用户选择删除应用数据，正在删除 ${DATA_DIR}" >> /tmp/verify-fpk-hook.log 2>/dev/null
+                # v4.8.2：删前先记账（路径 + 字节数 + 文件数），删失败留证便于人工补救。
+                _bytes=$(du -sb "$DATA_DIR" 2>/dev/null | awk '{print $1}')
+                _files=$(find "$DATA_DIR" -type f 2>/dev/null | wc -l | tr -d ' ')
+                [ -n "${TRIM_TEMP_LOGFILE}" ] && echo "即将删除应用数据：${DATA_DIR}（约 ${_bytes:-未知} 字节 / ${_files:-未知} 个文件）" >> "${TRIM_TEMP_LOGFILE}" 2>/dev/null
+                echo "$(date '+%Y-%m-%d %H:%M:%S') uninstall_init：用户选择删除应用数据，正在删除 ${DATA_DIR}（${_bytes:-?}B / ${_files:-?} 文件）" >> /tmp/verify-fpk-hook.log 2>/dev/null
                 [ -n "${TRIM_TEMP_LOGFILE}" ] && echo "正在删除应用数据：${DATA_DIR}" >> "${TRIM_TEMP_LOGFILE}" 2>/dev/null
                 rm -rf "$DATA_DIR" 2>/dev/null
                 if [ -d "$DATA_DIR" ]; then
