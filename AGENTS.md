@@ -28,6 +28,7 @@
 ### 跨项目经验教训（2026-12-04）
 
 - **跑别人给的测试脚本先核 SCRIPT 路径**（dirvault 实测）：测试脚本里 `SCRIPT=../fpk/cmd/...` 假设它在 `packaging/fpk-tests/` 下，对方项目在 `pack/` 下时路径解析失败 → bash 静默找不到文件 → 断言「没删」反而假通过。核法：`bash -x` 跑一遍或先 `ls` 脚本路径存在性；断言「应删」的用例还要确认脚本真执行了（`bash -x` 看有没有 rm 调用）。
+- **`wizard/uninstall` 与 CLI 卸载的交互（2026-12-04 dirvault 实测）**：带 `wizard/uninstall` 的应用，`appcenter-cli uninstall` 可能被禁（报 `please uninstall it from Web UI`，卸载要走 Web UI 弹向导表单）。**实测差异在字段必填性**：Verify 的 `wizard_purge_data` 是纯可选开关（无 `rules.required`），CLI 卸载正常（v4.8.0–4.8.2 三次 fnos-fpk-install 全过）；字段若带 required 会强制 Web UI。CLI 无传 wizard 值的隐藏参数；绕法=升级前临时 `mv /var/apps/<app>/wizard/uninstall /tmp/`、装完恢复（dirvault 已写进其 RELEASE §6）。
 - **共享门禁脚本改动会影响所有项目**：`AI/_tool/bin/fnos-release-gate` 加 #41 时先拿 dirvault/tongchuan 包回归确认不误伤（都是 INFO、整体仍 PASS）才合入；设计成「无该功能则 INFO 不误伤」。
 
 ### 脚本化与文档同步（2026-12-03 立规）
