@@ -325,8 +325,12 @@ func opQueryFromRequest(r *http.Request) store.OpQuery {
 	if q.Page < 1 {
 		q.Page = 1
 	}
-	if q.PageSize < 1 || q.PageSize > 200 {
+	// v4.6.30：契约口径是「超上界自动钳到 200」（store 层已钳），
+	// 此前 web 层把 >200 回落 50，与 store/契约不一致。
+	if q.PageSize < 1 {
 		q.PageSize = 50
+	} else if q.PageSize > 200 {
+		q.PageSize = 200
 	}
 	return q
 }

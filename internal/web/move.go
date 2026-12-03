@@ -156,7 +156,14 @@ func (s *Server) handleMoveDir(w http.ResponseWriter, r *http.Request) {
 	if body.AllowHardlink {
 		opts = append(opts, engine.WithAllowHardlink())
 	}
-	writeJSON(w, 200, toMoveDirResultResp(s.e.MoveDir(r.Context(), body.Src, body.Dst, opts...)))
+	res := s.e.MoveDir(r.Context(), body.Src, body.Dst, opts...)
+	// v4.6.30：res.Error 非空表示部分失败（健康前缀改写失败等），
+	// 此前无条件 200 是假成功——调用方以为全部完成，不再处理。
+	if res != nil && res.Error != "" {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: res.Error})
+		return
+	}
+	writeJSON(w, 200, toMoveDirResultResp(res))
 }
 
 // handleMoveDirUndo 撤销一次目录移动（rename 回原位 + 索引前缀改回）。

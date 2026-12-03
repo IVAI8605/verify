@@ -614,3 +614,14 @@ else
 	bad "applog 持锁路径里出现 log.Printf（会重入 Writer 死锁）："
 	printf '%s\n' "$g26_hits" | head -5
 fi
+
+printf '[类别门禁 G27 公开把关的文件清单必须按行读入]\n'
+# 类别（第二十轮审计，中危）：scan_files $list 直接展开会在空格处按词拆分，
+# 含空格路径静默跳过——门禁绿但没扫（check-public-safety.sh 两处）。
+g27_hits=$(grep -nE 'scan_files \$[a-z_]+' scripts/check-public-safety.sh || true)
+if [ -z "$g27_hits" ]; then
+	ok "公开把关的文件清单按数组传参"
+else
+	bad "scan_files 直接展开变量（空格路径会被按词拆分跳过）："
+	printf '%s\n' "$g27_hits" | head -5
+fi

@@ -77,6 +77,11 @@ func discoverOnce() []string {
 	// 共享根不可读时用 /fs 视图逐层下探，找到"最上层可读目录"即为授权根。
 	// v4.6.16：预算按共享分配。此前全局共享 2000，前几个大共享吃光预算后，
 	// 后面共享本轮一个都发现不了，而部分结果会被缓存 60 秒——用户以为授权丢了。
+	// v4.6.30：nameSet 为空（ftp 视图全部不可列）时除零 panic——
+	// 前置短路，探测无从谈起，返回空授权列表。
+	if len(nameSet) == 0 {
+		return nil
+	}
 	shareBudget := discoverProbeBudget / len(nameSet)
 	if shareBudget < 50 {
 		shareBudget = 50

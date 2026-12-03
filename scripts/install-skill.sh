@@ -3,7 +3,9 @@
 # 技能由项目自身维护：改 skills/<name>/SKILL.md → 跑本脚本 → DSH 技能目录更新。
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DEST="${DSH_HOME:-/vol1/1000/SSD/DSH/FeiYu Home/home}/skills"
+# v4.6.30：默认值不得硬编码维护者本机路径（公开仓库会泄露 NAS 目录布局，
+# 换机器也跑不通）。未设 DSH_HOME 时落到 ~/.dsh/skills。
+DEST="${DSH_HOME:-$HOME/.dsh}/skills"
 
 [ -d "$ROOT/skills" ] || { echo "仓库里没有 skills/ 目录"; exit 1; }
 

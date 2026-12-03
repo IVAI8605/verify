@@ -149,6 +149,15 @@ func copyFileVerified(src, dst string, removeSrc bool) error {
 //
 // 只支持普通文件与目录：遇到符号链接/设备文件等直接报错，
 // 因为跨卷复制无法保证这些特殊文件的语义，宁可让用户改走同卷或手工处理。
+// emptyDir 判断目录当前是否为空（v4.6.30）。
+func emptyDir(p string) bool {
+	entries, err := os.ReadDir(p)
+	if err != nil {
+		return false
+	}
+	return len(entries) == 0
+}
+
 func copyTreeVerified(src, dst string) error {
 	sfi, err := os.Stat(src)
 	if err != nil {
@@ -168,11 +177,18 @@ func copyTreeVerified(src, dst string) error {
 		}
 		return fmt.Errorf("创建目标目录失败：%w", err)
 	}
-	// 只在「根目录由本次创建」的前提下，失败时才允许整体清理。
-	createdRoot := true
+	// v4.6.30：清理只删「本次创建」的路径。此前 createdRoot 恒真、注释承诺的
+	// 护栏不存在——Mkdir 与遍历之间外部进程往 dst 写入的文件会被 RemoveAll(dst)
+	// 一并删掉。逐条记录本次产物，失败时由深到浅清理，再视空目录决定是否删根。
+	createdTargets := []string{dst}
 	cleanup := func() {
-		if createdRoot {
-			_ = os.RemoveAll(dst)
+		// 先删本次创建的深层路径；根目录只在清空后删——外部进程在
+		// Mkdir 与遍历之间写入的文件不能被连带删除。
+		for i := len(createdTargets) - 1; i >= 1; i-- {
+			_ = os.RemoveAll(createdTargets[i])
+		}
+		if emptyDir(dst) {
+			_ = os.Remove(dst)
 		}
 	}
 	// 先按整棵树的逻辑大小做一次总量检查，避免复制到一半才 ENOSPC 白跑。
@@ -184,6 +200,7 @@ func copyTreeVerified(src, dst string) error {
 	}
 	var copied []copiedSrc
 	var dirs []string
+	// createdTargets 记录本次在目标侧创建的路径（v4.6.30）。
 	walkErr := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -204,6 +221,7 @@ func copyTreeVerified(src, dst string) error {
 			if err := os.Mkdir(target, fi.Mode().Perm()|0o700); err != nil {
 				return fmt.Errorf("创建子目录失败（%s）：%w", target, err)
 			}
+			createdTargets = append(createdTargets, target)
 			if uid, gid, ok := ownerOf(fi); ok {
 				if err := os.Lchown(target, uid, gid); err != nil {
 					applog.Warn("跨卷复制后还原目录属主失败（%s）：%v", target, err)
@@ -218,6 +236,7 @@ func copyTreeVerified(src, dst string) error {
 		if err := copyFileVerified(p, target, false); err != nil {
 			return err
 		}
+		createdTargets = append(createdTargets, target)
 		if fi, e := d.Info(); e == nil {
 			copied = append(copied, copiedSrc{path: p, size: fi.Size(), mod: fi.ModTime()})
 		}

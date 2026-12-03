@@ -119,7 +119,13 @@ func folderRenamePlan(dir string, opt FolderRenameOptions) (*FolderRenamePreview
 	// B 类顺序编号兜底（原名无数字时）
 	serial := 0
 	for _, de := range des {
-		if de.IsDir() || len(preview.Items) >= opt.MaxFiles {
+		// v4.6.30：目录跳过而不是中断——ReadDir 顺序不保证，子目录排在前面时
+		// 此前会把后面的待改名文件整批漏掉（preview 与执行一致所以不会改错，
+		// 但用户以为整目录都处理了）。MaxFiles 截断语义保留。
+		if de.IsDir() {
+			continue
+		}
+		if len(preview.Items) >= opt.MaxFiles {
 			break
 		}
 		name := de.Name()

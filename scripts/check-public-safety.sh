@@ -338,8 +338,10 @@ run_tree() {
 		echo "  SKIP  无 HEAD"
 		return
 	fi
-	# shellcheck disable=SC2086
-	scan_files $list
+	# v4.6.30：必须按行读入再传数组——直接展开会在空格处按词拆分，
+	# 含空格的文件名静默跳过（门禁绿但没扫，正是它要防的漏网）。
+	mapfile -t file_list <<<"$list"
+	scan_files "${file_list[@]}"
 }
 
 run_diff() {
@@ -350,8 +352,9 @@ run_diff() {
 		echo "  SKIP  无待提交改动"
 		return
 	fi
-	# shellcheck disable=SC2086
-	scan_files $list
+	# v4.6.30：同上——按行读入数组，含空格路径不再被按词拆分跳过。
+	mapfile -t file_list <<<"$list"
+	scan_files "${file_list[@]}"
 }
 
 run_history() {

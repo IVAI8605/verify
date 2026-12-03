@@ -10,6 +10,7 @@
 """
 import json
 import os
+import sys
 import shutil
 import subprocess
 import sys
@@ -42,15 +43,23 @@ def p(*parts):
 
 
 def clean():
-    if os.path.isdir(ROOT):
-        # 先把可能存在的不可读目录放开，再整体删
-        for dirpath, dirnames, _ in os.walk(ROOT, topdown=True, onerror=lambda e: None):
-            for d in dirnames:
-                try:
-                    os.chmod(os.path.join(dirpath, d), 0o700)
-                except OSError:
-                    pass
-        shutil.rmtree(ROOT)
+    # v4.6.30：ROOT 来自命令行参数，rmtree 前必须确认它是「测试语料根」——
+    # 传错根即永久删除且不进隔离区。仅在语料根存在时才允许删。
+    if not os.path.isdir(ROOT):
+        os.makedirs(ROOT)
+        return
+    if not os.path.basename(ROOT) == "corpus" and "--yes" not in sys.argv:
+        print("拒绝删除 %s：不是标准语料根（basename 非 corpus）。"
+             "确需删除请追加 --yes。" % ROOT)
+        sys.exit(2)
+    # 先把可能存在的不可读目录放开，再整体删
+    for dirpath, dirnames, _ in os.walk(ROOT, topdown=True, onerror=lambda e: None):
+        for d in dirnames:
+            try:
+                os.chmod(os.path.join(dirpath, d), 0o700)
+            except OSError:
+                pass
+    shutil.rmtree(ROOT)
     os.makedirs(ROOT)
 
 
