@@ -112,6 +112,7 @@
       - **Windows 上的 fnpack 1.3.x 一律不许用**（2026-12-03 实测定论）：1.3.3 Windows 版打包必失败（`sync: Access is denied`），而且**失败仍返回退出码 0、不产出文件**，`if ! fnpack build` 抓不到。`build-fpk.sh` 已按「宿主 Windows + 主版本 1.3」硬拦。要 1.3.3 的能力就去 Linux 侧——NAS 系统自带的 `/usr/trim/bin/fnpack` 就是 1.3.3，打包与签名都在那边做
     - 打包硬约束见 `AI/_tool/docs/2026-12-02_飞牛FPK签名自检与上架要点.md`：入口 ID ≤32 字符且与 `ui/config` 一致、`appname` 升级时不能改、**签名后不要再动包**（补执行位/转行尾必须挪到打包前）
   - **平台规则（2026-12-02 官方更新）**：`service_port` 里写向导变量（`${wizard_port}`）或多端口时，`os_min_version` 必须 ≥ `1.2.1200`。本包已定：`os_min_version` 保持 1.2.1000，**不声明 `service_port`、走统一网关**（见上条，v4.8.0），无多端口/向导端口诉求；`platform=all` 需同时提供双架构产物；`run-as=root` 无法上架（GPU 用 `join-groups`）；文件接口按真实 `/vol*` + 授权目录 + 卷边界校验，读/写/删分别校验；**不能用 `st_dev+inode` 长期识别文件**（用文件系统 UUID）；可选 `feature.app` 配 App WebUI 容器（App ≥1.36.0）。规则速查：`AI/_tool/docs/2026-12-02_飞牛开放平台更新解读与上架规则.md`，官方原文存 `AI/_tool/docs/fnos-platform/llms-full.txt`
+  - **卸载可选删除数据（v4.8.2）**：`wizard/uninstall` 提供「同时删除应用数据」开关，**默认关闭**（不勾选保留数据，重装可续用）；`uninstall_init` 读 `wizard_purge_data`，仅 `true/1/on/yes` 才删，且只删严格匹配的 `*/@appdata/verify`（`TRIM_PKGVAR` 不符即拒绝，防越界）。**fnpack 坑**：`switch` 的 `initValue` 必须是字符串 `"false"`，写布尔 `false` 会报「JSON format or content validation failure」打不了包。共享门禁 `fnos-release-gate` **#41** 断言：声明了删数据选项则默认必须保留 + 有卸载脚本（变异测试 M5/M6）。
   - 上架提交走飞牛粉丝群 → 社区主理人 → 「应用中心开发者先锋交流群」，另需真实界面截图；手动安装仅用于本地测试，不作为公开分发方式
 
 ### 长任务并发（v3.18.0 起硬约束）
