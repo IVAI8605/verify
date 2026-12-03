@@ -316,14 +316,24 @@ func main() {
 	}
 
 	tcpSrv := newSrv()
-	tcpLn, err := net.Listen("tcp", cfgMgr.Get().Addr)
+	// v4.8.0：网关模式下本机 TCP 通道必须只绑 loopback。老版本 config.Addr 可能是
+	// ":18898"（=0.0.0.0）或 "0.0.0.0:18898"，升级后若不收敛，带病启动会把端口
+	// 暴露到所有网卡，绕过统一网关直接访问——必须强制收敛到 127.0.0.1。
+	bindAddr := cfgMgr.Get().Addr
+	if *unixSocket != "" {
+		bindAddr = forceLoopback(bindAddr)
+		if bindAddr != cfgMgr.Get().Addr {
+			applog.Info("网关模式：TCP 本机通道地址 %s 收敛为 %s（不对外监听）", cfgMgr.Get().Addr, bindAddr)
+		}
+	}
+	tcpLn, err := net.Listen("tcp", bindAddr)
 	if err != nil {
-		applog.Error("TCP 监听 %s 失败: %v", cfgMgr.Get().Addr, err)
+		applog.Error("TCP 监听 %s 失败: %v", bindAddr, err)
 		applog.Flush()
 		os.Exit(1)
 	}
 	go func() {
-		applog.Info("Web UI 监听 TCP %s", cfgMgr.Get().Addr)
+		applog.Info("Web UI 监听 TCP %s", bindAddr)
 		if err := tcpSrv.Serve(tcpLn); err != nil && err != http.ErrServerClosed {
 			// v3.10.9：同数据库失败路径，先落盘日志再退出，避免原因随缓冲一起丢失。
 			applog.Error("HTTP 服务失败: %v", err)
@@ -420,4 +430,17 @@ func startOpLogRetention(ctx context.Context, st *store.Store, cfg *config.Manag
 			}
 		}
 	}()
+}
+
+// forceLoopback 把监听地址收敛到 loopback：空 host / 0.0.0.0 / :: 一律改成 127.0.0.1，
+// 保留端口；解析失败时回退 127.0.0.1:18898。用于网关模式下确保本机 CLI 端口不对外。
+func forceLoopback(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "127.0.0.1:18898"
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" || host == "[::]" {
+		return net.JoinHostPort("127.0.0.1", port)
+	}
+	return addr
 }
