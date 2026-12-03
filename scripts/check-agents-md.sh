@@ -143,22 +143,48 @@ fi
 # 读文件统一先剥 CR。
 norm() { tr -d '\r' < "$1"; }
 
-section "端口固定 18898 一致性"
-# 2026-12-02 起放弃 wizard_port 向导变量：manifest.service_port 的向导变量替换需要 fnOS>=1.2.1200，
-# 而本应用 os_min_version 仍是 1.2.1000。故 manifest / ui 配置 / cmd 默认必须三处一致为 18898，
-# 且 wizard 不得再收集 wizard_port（否则老系统会出现入口端口与服务端口错位）。
+section "端口：向导自选 + 固定兜底（v4.7.0）"
+# 设计（2026-12-03 v4.7.0 改回自选端口）：
+#   manifest.service_port 固定 18898 —— 平台端口检查与兜底值，不依赖平台替换向导变量
+#     （manifest 里写 ${wizard_port} 的替换需 fnOS>=1.2.1200，而 os_min_version=1.2.1000）。
+#   ui/config 的 port 写 ${wizard_port} —— 1.2.1200+ 平台直接替换；老系统由
+#     cmd/apply-wizard-port.sh 在 install/upgrade 钩子里按 $wizard_port 重写（通用向导能力，无版本限制）。
+#   cmd/main 优先读 ui/config 实际值，回退 TRIM_SERVICE_PORT，再回退 18898。
+#   wizard/install 与 wizard/upgrade 必须收集 wizard_port，否则上面两处无从取值。
 p_manifest=$(sed -nE 's/^service_port=([0-9]+)$/\1/p' <(norm packaging/fpk/manifest) | head -1)
-p_ui=$(sed -nE 's/.*"port": *"([0-9]+)".*/\1/p' <(norm packaging/fpk/app/ui/config) | head -1)
+p_ui=$(sed -nE 's/.*"port": *"([^"]*)".*/\1/p' <(norm packaging/fpk/app/ui/config) | head -1)
 p_main=$(grep -oE 'TRIM_SERVICE_PORT:-[0-9]+' packaging/fpk/cmd/main | head -1 | grep -oE '[0-9]+')
-if [ "$p_manifest" = "18898" ] && [ "$p_ui" = "18898" ] && [ "$p_main" = "18898" ]; then
-	ok "端口固定 18898：manifest/ui/cmd 三处一致"
+if [ "$p_manifest" = "18898" ]; then
+	ok "manifest.service_port 固定 18898（平台兜底，不依赖向导变量替换）"
 else
-	bad "端口不一致：manifest=$p_manifest ui=$p_ui cmd默认=$p_main（应均为 18898）"
+	bad "manifest.service_port 应为 18898 兜底值，实际 $p_manifest"
 fi
-if grep -rq 'wizard_port' packaging/fpk/wizard 2>/dev/null; then
-	bad "wizard 仍收集 wizard_port（本版应为固定端口，不应再依赖向导变量）"
+if [ "$p_ui" = '${wizard_port}' ]; then
+	ok "ui/config 端口取向导变量 \${wizard_port}"
 else
-	ok "wizard 不再收集 wizard_port"
+	bad "ui/config 端口应为 \${wizard_port}，实际 $p_ui"
+fi
+if [ "$p_main" = "18898" ]; then
+	ok "cmd/main 最终兜底 18898"
+else
+	bad "cmd/main 兜底端口应为 18898，实际 $p_main"
+fi
+if grep -q 'apply-wizard-port.sh' packaging/fpk/cmd/install_init 2>/dev/null && \
+   grep -q 'apply-wizard-port.sh' packaging/fpk/cmd/upgrade_init 2>/dev/null; then
+	ok "安装/升级钩子按向导端口重写 ui/config"
+else
+	bad "install_init/upgrade_init 未调用 apply-wizard-port.sh（老系统上端口不会被写入）"
+fi
+wiz_missing=""
+for f in packaging/fpk/wizard/install packaging/fpk/wizard/upgrade; do
+	if ! grep -q '"wizard_port"' "$f" 2>/dev/null; then
+		wiz_missing="$wiz_missing $f"
+	fi
+done
+if [ -z "$wiz_missing" ]; then
+	ok "wizard/install 与 wizard/upgrade 均收集 wizard_port"
+else
+	bad "向导表单缺 wizard_port 字段：$wiz_missing（平台/脚本无从取端口）"
 fi
 
 section "版本号一致性"

@@ -1,10 +1,26 @@
 [
   {
+    "stepTitle": "访问端口",
+    "items": [
+      {
+        "type": "text",
+        "field": "wizard_port",
+        "label": "Web 访问端口",
+        "defaultValue": "18898",
+        "helpText": "查重助手的 Web 界面端口，默认 <b>18898</b>。范围 1024–65535；若该端口已被占用，请换一个。安装后可在飞牛「应用中心 → 查重助手 → 设置」里查看实际端口。",
+        "rules": [
+          { "required": true, "message": "请填写端口" },
+          { "pattern": "^[0-9]{4,5}$", "message": "端口只能是 4–5 位数字" }
+        ]
+      }
+    ]
+  },
+  {
     "stepTitle": "核显加速（可选）",
     "items": [
       {
         "type": "tips",
-        "helpText": "查重助手会调用飞牛系统自带的 FFmpeg。若你的设备为 Intel 核显（如 N5105、J4125 等），开启下面选项可在安装时写入内核参数 <b>i915.enable_guc=3</b>，启用 GuC/HuC 微控制器，让 QSV 硬解更稳定。<br><br>修改后<b>需要重启飞牛系统</b>才会生效；应用会在软解失败时自动回退，不会影响正常使用。<br><br>本应用 Web 端口固定为 <b>18898</b>，安装时无需选择。"
+        "helpText": "查重助手会调用飞牛系统自带的 FFmpeg。若你的设备为 Intel 核显（如 N5105、J4125 等），开启下面选项可在安装时写入内核参数 <b>i915.enable_guc=3</b>，启用 GuC/HuC 微控制器，让 QSV 硬解更稳定。<br><br>修改后<b>需要重启飞牛系统</b>才会生效；应用会在软解失败时自动回退，不会影响正常使用。"
       },
       {
         "type": "switch",

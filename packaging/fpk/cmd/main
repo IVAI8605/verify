@@ -3,12 +3,25 @@
 LOG_FILE="${TRIM_PKGVAR}/info.log"
 PID_FILE="${TRIM_PKGVAR}/app.pid"
 
-# 端口（2026-12-02 改为固定 18898）：不再依赖安装向导的 wizard_port。
-# 原因：manifest.service_port 里的向导变量替换需要 fnOS >= 1.2.1200，而本应用 os_min_version
-# 仍是 1.2.1000，老系统上变量不会被替换，会出现「应用中心按 ${wizard_port} 打开、服务却监听
-# 18898」的错位。故 manifest/ui 写死 18898，这里以 TRIM_SERVICE_PORT（=18898）为准，
-# 非法/越界时回落到 18898，保证任何 fnOS 版本都能正常打开。
-PORT="${TRIM_SERVICE_PORT:-18898}"
+# 端口（v4.7.0 改为「向导自选 + 固定兜底」）：manifest.service_port 保持固定 18898
+# （平台端口检查与兜底，不依赖平台替换向导变量——那需 fnOS >= 1.2.1200，而 os_min_version
+# 是 1.2.1000）。ui/config 的 port 写 ${wizard_port}：1.2.1200+ 由平台直接替换；老系统由
+# cmd/apply-wizard-port.sh 在安装/升级时按向导实际收集的值重写（通用向导能力，无版本限制）。
+# 这里按 ui/config 实际值启动，非法/越界回落到 TRIM_SERVICE_PORT 再回落到 18898。
+# v4.7.0：端口优先级 = ui/config 实际端口（安装/升级时已按向导值重写）→
+# TRIM_SERVICE_PORT → 18898。老系统平台不替换 ${wizard_port}，ui/config 的值由
+# apply-wizard-port.sh 在安装/升级时写入；1.2.1200+ 平台直接替换，数值相同幂等。
+PORT=""
+if [ -n "${TRIM_APPDEST:-}" ] && [ -f "${TRIM_APPDEST}/ui/config" ]; then
+    _p=$(sed -n 's/.*"port": "\([0-9][0-9]*\)".*/\1/p' "${TRIM_APPDEST}/ui/config" | head -1)
+    case "$_p" in
+        ''|*[!0-9]*) ;;
+        *) PORT="$_p" ;;
+    esac
+fi
+if [ -z "$PORT" ]; then
+    PORT="${TRIM_SERVICE_PORT:-18898}"
+fi
 # v4.6.47：超长数字（如 99999999999999999999）能过数字过滤，-gt 整数溢出报错
 # 被 2>/dev/null 吞掉，绕过 65535 上限保留非法端口。位数也拦一道。
 case "${PORT}" in
@@ -20,7 +33,7 @@ fi
 if [ "${PORT}" -lt 1024 ] || [ "${PORT}" -gt 65535 ] 2>/dev/null; then
     PORT=18898
 fi
-echo "$(date '+%Y-%m-%d %H:%M:%S') - 解析服务端口为 ${PORT}（TRIM_SERVICE_PORT=${TRIM_SERVICE_PORT:-空}，固定默认 18898）" >> "${LOG_FILE}" 2>/dev/null
+echo "$(date '+%Y-%m-%d %H:%M:%S') - 解析服务端口为 ${PORT}（ui/config=${_p:-未读到}，TRIM_SERVICE_PORT=${TRIM_SERVICE_PORT:-空}，兜底 18898）" >> "${LOG_FILE}" 2>/dev/null
 
 # write the command to start your program here
 mkdir -p "${TRIM_PKGVAR}/data/logs" "${TRIM_PKGVAR}/data/cache"
