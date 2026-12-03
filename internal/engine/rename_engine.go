@@ -715,6 +715,9 @@ func (e *Engine) ExecuteRenamePlan(ctx context.Context, plan []RenamePlanItem, m
 			for _, idx := range auditIdxs {
 				if items[idx].Error == "" {
 					items[idx].Error = "改名已完成，但操作记录写入失败（需人工核对）"
+					// v4.6.43：collect 里已 done++（磁盘改名确实成功），这里再 failed++
+					// 会让 Done+Failed 超过总数——回退 done，保持计数守恒。
+					done--
 					failed++
 					snap.MarkProblem(exec[idx].OldPath, opExpectRenamed, exec[idx].NewPath, "审计写入失败，撤销入口缺失")
 				}

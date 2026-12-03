@@ -16,6 +16,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"verify/internal/applog"
@@ -130,12 +131,17 @@ func (e *Engine) reconcileRenameBatchIntents(ctx context.Context, batchID int64)
 				// 否则会误判 ambiguous、跳过审计与索引补写。
 				if ofi, oerr := os.Lstat(it.OriginalPath); oerr == nil {
 					if nfi, nerr := os.Lstat(it.NewPath); nerr == nil && os.SameFile(ofi, nfi) {
-						if rerr := e.repairRenamedIntent(ctx, it); rerr != nil {
-							return repaired, failed, ambiguous, rerr
+						// v4.6.43：SameFile 分不清「大小写不敏感卷上的同名文件」与
+						// 「硬链接对」——后者 rename 根本没发生（被 renameNoOverwrite 拒绝），
+						// 补写审计就是假记录。仅在新旧名仅大小写不同时认作改名成功。
+						if strings.EqualFold(it.OriginalPath, it.NewPath) && it.OriginalPath != it.NewPath {
+							if rerr := e.repairRenamedIntent(ctx, it); rerr != nil {
+								return repaired, failed, ambiguous, rerr
+							}
+							doneIDs = append(doneIDs, it.ID)
+							repaired++
+							break
 						}
-						doneIDs = append(doneIDs, it.ID)
-						repaired++
-						break
 					}
 				}
 				ambiguousIDs = append(ambiguousIDs, it.ID)

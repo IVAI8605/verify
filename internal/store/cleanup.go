@@ -91,16 +91,28 @@ func (s *Store) SaveCleanupPlan(ctx context.Context, p *CleanupPlan) error {
 		p.ID, _ = res.LastInsertId()
 		return nil
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE cleanup_plans SET name=?,enabled=?,schedule=?,match_mode=?,min_size=?,
+	res, err := s.db.ExecContext(ctx, `UPDATE cleanup_plans SET name=?,enabled=?,schedule=?,match_mode=?,min_size=?,
 		min_count=?,extensions=?,retain_strategy=?,max_keep_gb=?,rules_json=? WHERE id=?`,
 		p.Name, enabled, p.Schedule, p.MatchMode, p.MinSize, p.MinCount, p.Extensions, p.RetainStrategy, p.MaxKeepGB, p.RulesJSON, p.ID)
-	return err
+	if err != nil {
+		return err
+	}
+	// v4.6.43：更新影响 0 行（id 不存在）必须报错——否则回 200 + 计划对象，
+	// 界面提示「已保存」而计划列表里根本没有这条（假成功）。
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errors.New("清理计划不存在")
+	}
+	return nil
 }
 
-// DeleteCleanupPlan 删除计划。
-func (s *Store) DeleteCleanupPlan(ctx context.Context, id int64) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM cleanup_plans WHERE id=?`, id)
-	return err
+// DeleteCleanupPlan 删除计划，返回受影响行数（0 = 计划不存在，v4.6.43）。
+func (s *Store) DeleteCleanupPlan(ctx context.Context, id int64) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM cleanup_plans WHERE id=?`, id)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
 }
 
 // UpdateCleanupPlanResult 写入一次执行结果（成功与失败都记录）。

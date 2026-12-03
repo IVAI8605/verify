@@ -837,3 +837,33 @@ if [ -z "$g38_missing" ]; then
 else
 	bad "类型生成器漏登记或产物缺类型：$g38_missing"
 fi
+
+printf '[类别门禁 G39 分页参数 page_size=0 必须拒绝]\n'
+# 类别（第三十五轮审计，中危）：import 接口 page_size=0 放行——store 层
+# paged := page>0 && pageSize>0 为假走「未分页」分支，整会话全量返回（数百 MB）。
+if grep -q 'pageSize <= 0' internal/web/import.go 2>/dev/null; then
+	ok "import 分页拒绝 page_size=0/负数"
+else
+	bad "import 分页放行 page_size=0（store 会走未分页分支整会话返回）"
+fi
+
+printf '[类别门禁 G40 清理计划更新/删除必须检查 RowsAffected]\n'
+# 类别（第三十五轮审计，中危）：UPDATE/DELETE 影响 0 行（id 不存在）时 err 为 nil，
+# 回 200 假成功——界面提示「已保存/已删除」而计划列表里没有这条。
+g40_bad=""
+for f in internal/store/cleanup.go; do
+	[ -f "$f" ] || continue
+	# SaveCleanupPlan 的 UPDATE 后必须有 RowsAffected 检查
+	if ! sed -n '/UPDATE cleanup_plans SET/,/^}/p' "$f" | grep -q 'RowsAffected'; then
+		g40_bad+="SaveCleanupPlan "
+	fi
+	# DeleteCleanupPlan 必须返回行数
+	if ! grep -A6 'DELETE FROM cleanup_plans' "$f" | grep -q 'RowsAffected'; then
+		g40_bad+="DeleteCleanupPlan "
+	fi
+done
+if [ -z "$g40_bad" ]; then
+	ok "清理计划更新/删除检查 RowsAffected"
+else
+	bad "清理计划路径缺 RowsAffected 检查：$g40_bad"
+fi

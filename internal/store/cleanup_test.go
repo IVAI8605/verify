@@ -53,8 +53,8 @@ func TestCleanupPlanCRUD(t *testing.T) {
 		t.Fatalf("结果未写入：%+v", got)
 	}
 
-	if err := s.DeleteCleanupPlan(ctx, p.ID); err != nil {
-		t.Fatal(err)
+	if n, err := s.DeleteCleanupPlan(ctx, p.ID); err != nil || n != 1 {
+		t.Fatalf("删除应影响 1 行，实际 n=%d err=%v", n, err)
 	}
 	if got, _ := s.GetCleanupPlan(ctx, p.ID); got != nil {
 		t.Fatal("删除后仍能读到计划")

@@ -70,7 +70,12 @@ func (s *Server) handleCleanupPlans(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := s.st.SaveCleanupPlan(r.Context(), &p); err != nil {
-			writeJSON(w, 500, errorResponse{Error: err.Error()})
+			// v4.6.43：更新影响 0 行（id 不存在）回 404，而不是 500 假成功。
+			if strings.Contains(err.Error(), "不存在") {
+				writeJSON(w, 404, errorResponse{Error: err.Error()})
+			} else {
+				writeJSON(w, 500, errorResponse{Error: err.Error()})
+			}
 			return
 		}
 		writeJSON(w, 200, cleanupPlanResponse{Plan: p})
@@ -92,8 +97,8 @@ func (s *Server) handleCleanupDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, errorResponse{Error: "id 无效"})
 		return
 	}
-	if err := s.st.DeleteCleanupPlan(r.Context(), body.ID); err != nil {
-		writeJSON(w, 500, errorResponse{Error: err.Error()})
+	if n, err := s.st.DeleteCleanupPlan(r.Context(), body.ID); err != nil || n == 0 {
+		writeJSON(w, 404, errorResponse{Error: "清理计划不存在"})
 		return
 	}
 	writeJSON(w, 200, okResponse{OK: true})

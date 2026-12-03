@@ -4,6 +4,26 @@
 >
 > 以下版本均已通过单元测试与真机冒烟验证，逐次验证记录不随仓库分发。
 
+## v4.6.43（2026-12-03）
+
+### 修复
+
+- **import 分页拒绝 page_size=0**：`page_size=0` 此前放行——store 层 `paged := page>0 && pageSize>0` 为假走「未分页」分支，`page=1&page_size=0` 的组合绕过 v4.6.16 的 400 防护，大会话一次拉全量（数百 MB）。现在与 limit 同口径拒绝。
+- **清理计划的保存/删除检查 RowsAffected**：更新影响 0 行（id 不存在）时 err 为 nil、回 200——界面提示「已保存/已删除」而计划列表里根本没有这条（假成功）。现在回 404。
+- **组改名回滚成功后快照跟上**：回滚成功分支此前只记日志——快照仍认为已改名，对账见新路径不在判「改名后的文件不存在」并给恢复建议，与 res.Errors「已回滚」矛盾。现在 `snap.Skip`。
+- **批次收尾用未取消的 ctx**：`cancelIntent()` 在 `FinishRenameBatchState` 之前执行——用的是已取消的 ctx，状态 UPDATE 直接 context.Canceled 失败，批次永远停在 running（启动告警常驻、撤销入口指向空批次）。
+- **恢复判定区分硬链接对**：`os.SameFile` 分不清「大小写不敏感卷上的同名文件」与「硬链接对」——后者 rename 根本没发生，补写审计就是假记录。仅在新旧名仅大小写不同时认作改名成功。
+- **flush 计数守恒**：审计批量写失败时条目此前 `failed++` 但 collect 里已 `done++`——Done+Failed 超过总数。现在回退 done。
+
+### 门禁
+
+- G39：import 分页拒绝 page_size=0（反向验证 FAIL）。台账 C48。
+- G40：清理计划更新/删除检查 RowsAffected（反向验证 FAIL）。台账 C49。
+
+### 低危记录（不修）
+
+retain 打分信任客户端的媒体字段（建议是纯提示）；trash 导出全部跳过时仍回 200 空 zip；cleanup Extensions 无长度上限；import page 无上界（本轮已加上界 100 万）。
+
 ## v4.6.42（2026-12-03）
 
 ### 修复

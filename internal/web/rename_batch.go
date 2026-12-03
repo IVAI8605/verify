@@ -237,14 +237,18 @@ func (s *Server) handleRenameExecute(w http.ResponseWriter, r *http.Request) {
 	}
 	intentCtx, cancelIntent := context.WithTimeout(context.WithoutCancel(r.Context()), 60*time.Second)
 	ierr := s.st.AddRenameIntents(intentCtx, batchID, 0, intentPairs)
-	cancelIntent()
 	if ierr != nil {
-		// v4.6.42：意图行是崩溃恢复的唯一依据——写失败必须中止（与
-		// ExecuteRenamePlan 的 fail-closed 同口径），不能带病继续改名。
-		_ = s.st.FinishRenameBatchState(intentCtx, batchID, "failed", 0)
+		// v4.6.43：收尾必须用未取消的 ctx——cancelIntent 在下面才调，
+		// 用已取消的 intentCtx 写状态 UPDATE 会直接 context.Canceled 失败，
+		// 批次永远停在 running（启动告警常驻、撤销入口指向空批次）。
+		finishCtx, cancelFinish := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Second)
+		_ = s.st.FinishRenameBatchState(finishCtx, batchID, "failed", 0)
+		cancelFinish()
+		cancelIntent()
 		writeJSON(w, 400, errorResponse{Error: "记录改名意图失败，已中止：" + ierr.Error()})
 		return
 	}
+	cancelIntent()
 	for i, f := range req.Files {
 		orig := filepath.Base(f.Path)
 		target := f.Name

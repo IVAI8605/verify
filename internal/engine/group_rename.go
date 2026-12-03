@@ -135,6 +135,9 @@ func (e *Engine) RenameGroupTo(ctx context.Context, basePath string, targets []s
 				res.Errors[t] = "改名已回滚失败（操作记录写入失败），需人工核对：" + err.Error()
 			} else {
 				applog.Warn("组改名已回滚（操作记录写入失败：%s → %s）：%v", t, newPath, err)
+				// v4.6.43：回滚成功后快照要跟着改——否则对账见新路径不在、
+				// 旧路径在，判「改名后的文件不存在」并给恢复建议，与 res.Errors 矛盾。
+				snap.Skip(t, "审计写入失败，已回滚")
 				res.Failed = append(res.Failed, t)
 				res.Errors[t] = "改名已回滚：操作记录写入失败（" + err.Error() + "）"
 			}

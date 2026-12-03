@@ -155,14 +155,22 @@ func (s *Server) handleImportGroups(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, errorResponse{Error: "分页参数 page 不能为负数"})
 		return
 	}
+	// v4.6.43：page 加上界——(page-1)*pageSize 在超大 page 时 int64 溢出成负数，
+	// SQLite 把负 OFFSET 当 0，静默返回第 1 页而不是报错。
+	if r.URL.Query().Get("page") != "" && page > 1000000 {
+		writeJSON(w, 400, errorResponse{Error: "分页参数 page 超出上界（最多 1000000）"})
+		return
+	}
 	pageSize, pserr := strconv.Atoi(r.URL.Query().Get("page_size"))
 	if pserr != nil && r.URL.Query().Get("page_size") != "" {
 		writeJSON(w, 400, errorResponse{Error: "分页参数 page_size 必须是整数"})
 		return
 	}
-	// v4.6.23：page_size 超上界钳到 500（与 /api/groups 等接口口径一致），负数拒绝。
-	if r.URL.Query().Get("page_size") != "" && pageSize < 0 {
-		writeJSON(w, 400, errorResponse{Error: "分页参数 page_size 不能为负数"})
+	// v4.6.43：page_size=0 与负数同口径拒绝——store 层 `paged := page>0 &&
+	// pageSize>0` 为假会走「未分页」分支整会话返回，page=1&page_size=0 的组合
+	// 会绕过 v4.6.16 的 400 防护，大会话一次拉全量（数百 MB）。
+	if r.URL.Query().Get("page_size") != "" && pageSize <= 0 {
+		writeJSON(w, 400, errorResponse{Error: "分页参数 page_size 必须是 1–500 的整数"})
 		return
 	}
 	if pageSize > 500 {
