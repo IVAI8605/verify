@@ -9,15 +9,6 @@ PID_FILE="${TRIM_PKGVAR}/app.pid"
 PORT=18898
 SOCKET_PATH="${TRIM_APPDEST}/app.sock"
 
-# 准备网关 Socket：目录需可写（应用用户创建 socket），启动前清理崩溃残留的陈旧 socket。
-if [ -n "${TRIM_APPDEST:-}" ]; then
-    mkdir -p "${TRIM_APPDEST}" 2>/dev/null || true
-    if [ -n "${TRIM_GROUPNAME:-}" ]; then chgrp "${TRIM_GROUPNAME}" "${TRIM_APPDEST}" 2>/dev/null || true; fi
-    chmod 0770 "${TRIM_APPDEST}" 2>/dev/null || true
-    rm -f "${SOCKET_PATH}" 2>/dev/null || true
-fi
-echo "$(date '+%Y-%m-%d %H:%M:%S') - 访问模型：网关 /app/verify（socket=${SOCKET_PATH}）+ 本地 CLI 端口 127.0.0.1:${PORT}" >> "${LOG_FILE}" 2>/dev/null
-
 # write the command to start your program here
 mkdir -p "${TRIM_PKGVAR}/data/logs" "${TRIM_PKGVAR}/data/cache"
 CMD="mkdir -p \"${TRIM_PKGVAR}/data\" && exec \"${TRIM_APPDEST}/bin/verify\" --data \"${TRIM_PKGVAR}/data\" --app-dest \"${TRIM_APPDEST}\" --addr \"127.0.0.1:${PORT}\" --unix \"${SOCKET_PATH}\""
@@ -36,6 +27,15 @@ start_process() {
     fi
 
     log_msg "Starting process ..."
+    # v4.8.0 修正：socket 准备只能在这里（start），绝不能放模块顶层——fnOS 每 30s 调一次
+    # cmd/main status，顶层若 rm socket 会把运行中的活 socket 删掉，网关几十秒后即失效。
+    if [ -n "${TRIM_APPDEST:-}" ]; then
+        mkdir -p "${TRIM_APPDEST}" 2>/dev/null || true
+        if [ -n "${TRIM_GROUPNAME:-}" ]; then chgrp "${TRIM_GROUPNAME}" "${TRIM_APPDEST}" 2>/dev/null || true; fi
+        chmod 0770 "${TRIM_APPDEST}" 2>/dev/null || true
+        rm -f "${SOCKET_PATH}" 2>/dev/null || true
+    fi
+    log_msg "访问模型：网关 /app/verify（socket=${SOCKET_PATH}）+ 本地 CLI 端口 127.0.0.1:${PORT}"
     # run cmd to start process
     bash -c "${CMD}" >> "${LOG_FILE}" 2>&1 &
     # write pid to pidfile

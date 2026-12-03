@@ -1047,6 +1047,18 @@ else
 	bad "上架身份应为 IVAI8605（maintainer=$g54_m distributor=$g54_d）；特殊情况须在 AGENTS 登记"
 fi
 
+printf '[类别门禁 G55 cmd/main 不得在模块顶层删活 socket]\n'
+# 类别（2026-12-04，真机抓到的生产 bug）：cmd/main 每 30s 被调一次 status，
+# 模块顶层的 rm -f app.sock 会把运行中的活 socket 删掉，网关几十秒后失效。
+# socket 准备（含 rm）必须在 start_process() 内，绝不在 case 分发之前。
+sock_line=$(grep -n 'rm -f "${SOCKET_PATH}"' packaging/fpk/cmd/main 2>/dev/null | head -1 | cut -d: -f1)
+start_line=$(grep -n '^start_process()' packaging/fpk/cmd/main 2>/dev/null | head -1 | cut -d: -f1)
+if [ -n "$sock_line" ] && [ -n "$start_line" ] && [ "$sock_line" -gt "$start_line" ]; then
+	ok "socket 清理在 start_process 内（status/stop 不会误删活 socket）"
+else
+	bad "socket 清理在模块顶层或缺失（fnOS 每 30s status 会删掉活 socket）：sock_line=$sock_line start_line=$start_line"
+fi
+
 printf '\n按类别门禁：%d 项通过，%d 项失败\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
 exit $fail

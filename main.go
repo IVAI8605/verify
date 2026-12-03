@@ -352,6 +352,9 @@ func main() {
 		if uerr != nil {
 			applog.Error("Unix Socket 监听 %s 失败: %v（网关入口将不可用，TCP 本机通道仍可用）", *unixSocket, uerr)
 		} else {
+			// socket 权限 0770：应用用户 bind，同组/网关（root 除外也）可连。避免默认 0755
+			// 让非同组进程连不上（网关通常 root 不受影响，但 0770 更保险、与 niudao 同口径）。
+			_ = os.Chmod(*unixSocket, 0o770)
 			unixSrv = newSrv()
 			unixSrv.ConnContext = func(ctx context.Context, c net.Conn) context.Context {
 				return web.WithGatewayConn(ctx)
