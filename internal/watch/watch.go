@@ -475,7 +475,7 @@ func (w *Watcher) periodicLoop() {
 			}
 			w.mu.Unlock()
 			if pollOnly && !warned {
-				applog.Warn("inotify 监控已失效（目录过多或配额耗尽），退化为 10 分钟兜底轮询")
+				applog.Warn("inotify 监控已失效（目录过多或配额耗尽），退化为兜底轮询（间隔 %s）", pollEvery)
 			}
 			// v4.6.13：恢复静默时段/休眠友好门禁，避免半夜被补偿扫描唤醒磁盘
 			// （与上面 volTicker 分支同口径）。

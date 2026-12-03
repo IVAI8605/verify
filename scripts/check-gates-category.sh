@@ -694,3 +694,20 @@ if [ -n "$g31_poll" ] && [ -n "$g31_comp" ] && [ "$g31_poll" -lt "$g31_comp" ] &
 else
 	bad "periodicLoop 的 compensate 未门控 pollOnly（inotify 健康时也会全量扫）：guard=$g31_guard"
 fi
+
+printf '[类别门禁 G32 改名目标占用表必须先查冲突再登记]\n'
+# 类别（第二十五轮审计，中危回归）：EqualFold 放行分支只登记不查冲突就 continue，
+# 两个仅大小写不同的源算出同一目标时后者 os.Rename 静默覆盖前者（丢文件）。
+g32_body=$(awk '/^func .*planHealthRenames/,/^}/' internal/engine/health_ops.go || true)
+g32_fold=$(printf '%s\n' "$g32_body" | grep -n 'EqualFold(j.target, j.path)' | head -1 | cut -d: -f1)
+if [ -z "$g32_fold" ]; then
+	ok "planHealthRenames 无 EqualFold 提前放行分支"
+else
+	# EqualFold 分支体内必须出现 UniquePath 避让（只有查冲突才会调用它）。
+	g32_seg=$(printf '%s\n' "$g32_body" | sed -n "$((g32_fold + 1)),$((g32_fold + 20))p" | sed '/^\t\t}/q')
+	if printf '%s\n' "$g32_seg" | grep -q 'UniquePath'; then
+		ok "EqualFold 放行分支先查冲突再登记"
+	else
+		bad "EqualFold 放行分支跳过冲突判定（两个仅大小写不同的源会互相覆盖）"
+	fi
+fi

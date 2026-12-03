@@ -311,6 +311,11 @@ func (e *Engine) RunnerReload() {
 	if same {
 		return
 	}
+	// v4.6.36：ffmpeg 路径变化必须清空编码器探测缓存——否则换了不带
+	// hevc_qsv 的 ffmpeg 后，每条转码都拿旧编码器名去调，逐条失败。
+	e.tq.mu.Lock()
+	e.tq.encoder = ""
+	e.tq.mu.Unlock()
 	next := video.NewRunner(c.FFmpeg, c.FFprobe)
 	next.UseHW = c.HardwareDecode
 	next.Resolve(e.AppDest)

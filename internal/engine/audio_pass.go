@@ -73,10 +73,10 @@ func (e *Engine) RunAudioPass(ctx context.Context, cfg *config.Config) {
 			continue
 		}
 
-		workers := cfg.VideoWorkers
-		if workers < 1 || workers > 4 {
-			workers = 2
-		}
+		// v4.6.36：音频并发不再复用 VideoWorkers（视频解码并发）——字段语义错位，
+		// 用户按「视频并发」调它会连带改变纯音频指纹的 ffmpeg 并发。
+		// 音频指纹只解音频流，固定 2 路足够（每批 40 条，实测毫秒级落库）。
+		workers := 2
 		sem := make(chan struct{}, workers)
 		var wg sync.WaitGroup
 		batch := make([]store.AudioResult, 0, len(cands))

@@ -188,6 +188,11 @@ func (e *Engine) transcodeOne(ctx context.Context, t *TranscodeTask, quality, ma
 	if err != nil {
 		return fmt.Errorf("源文件不存在")
 	}
+	// v4.6.36：转码前做磁盘空间粗查（输出通常不小于源）——ffmpeg 写到
+	// ENOSPC 会把共享卷写满，连带其它应用落盘失败。
+	if err := ensureFreeSpace(filepath.Dir(t.Path), fi.Size()*2); err != nil {
+		return fmt.Errorf("磁盘空间不足（%s）：请清理空间后重试", filepath.Dir(t.Path))
+	}
 	// 预期输出时长：用 ffprobe 读源时长（进度分母）
 	srcDur := probeDuration(ctx, e.RunnerSnapshot().FFprobe, t.Path)
 	dir := filepath.Dir(t.Path)
@@ -454,6 +459,9 @@ func (e *Engine) TranscodeStartEx(paths []string, quality, maxRes string, opts .
 		// 否则 running 永远为 true，之后所有任务只排队不执行。
 		defer func() {
 			if r := recover(); r != nil {
+				// v4.6.36：panic 路径也要释放 ffmpeg 闸门——否则 transcodeOne
+				// 一旦 panic，ffmpegGate 永久为 1，之后所有剪除/转码/损坏探测全堵死。
+				e.releaseFFmpegTask()
 				e.tq.mu.Lock()
 				e.tq.running = false
 				e.tq.cancel = nil
@@ -517,7 +525,9 @@ func (e *Engine) TranscodeStartEx(paths []string, quality, maxRes string, opts .
 				// v3.12.0：转码是长时 ffmpeg 任务，与损坏探测互斥；取消时按已取消收尾。
 				if !e.acquireFFmpegTask(taskCtx) {
 					e.finishTranscodeTask(t.ID)
-					e.setStatus(t, "cancelled", "已取消")
+					// v4.6.36：闸门冲突不是取消——标 failed 并说明占用，否则用户
+					// 分不清自己取消的还是被闸门挡的。
+					e.setStatus(t, "failed", "ffmpeg 正被其它任务占用，请稍后再试")
 					continue
 				}
 				err := e.transcodeOne(taskCtx, t, quality, maxRes, encoder, func(p float64) {

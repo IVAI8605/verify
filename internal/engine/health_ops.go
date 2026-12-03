@@ -291,8 +291,26 @@ func (e *Engine) planHealthRenames(paths []string, kind health.Kind, opt health.
 		// 是同一个文件，两个不同源文件分别改名到 X/x 会互相覆盖。
 		// v4.6.35：大小写敏感卷上仅大小写不同的两个目标不应判冲突——
 		// 先做 EqualFold 放行（candidate 与自己的源同名=原地改名），再归一 key。
+		key0 := strings.ToLower(j.target)
 		if strings.EqualFold(j.target, j.path) {
-			used[strings.ToLower(j.target)] = true
+			// v4.6.36：EqualFold 只是「目标与自己的源同名=原地改名」的放行，
+			// 但占用表仍要登记——两个仅大小写不同的源（如 PHOTO.JPG 与
+			// Photo.JPG 都算出 photo.jpg）先后进来时，后者必须避让，否则
+			// os.Rename 静默覆盖前一个（无隔离无告警，正是 v4.6.34 修的那类）。
+			if used[key0] {
+				j.target = health.UniquePath(filepath.Dir(j.path), filepath.Base(j.target), func(candidate string) bool {
+					if used[strings.ToLower(candidate)] {
+						return true
+					}
+					if strings.EqualFold(candidate, j.path) {
+						return false
+					}
+					_, err := os.Lstat(candidate)
+					return err == nil
+				})
+				key0 = strings.ToLower(j.target)
+			}
+			used[key0] = true
 			continue
 		}
 		key := strings.ToLower(j.target)

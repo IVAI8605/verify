@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,6 +23,24 @@ func probeMemberSig(paths []string) string {
 	sorted := append([]string(nil), paths...)
 	sort.Strings(sorted)
 	sum := sha256.Sum256([]byte(strings.Join(sorted, "\x00")))
+	return hex.EncodeToString(sum[:8])
+}
+
+// probeMemberContentSig 成员内容的稳定签名（排序后 size+mtime 哈希，v4.6.36）。
+// 路径与时长都相同的「原地替换」只有内容签名能区分。
+func probeMemberContentSig(paths []string) string {
+	sorted := append([]string(nil), paths...)
+	sort.Strings(sorted)
+	parts := make([]string, 0, len(sorted))
+	for _, p := range sorted {
+		fi, err := os.Stat(p)
+		if err != nil {
+			parts = append(parts, p+"|-")
+			continue
+		}
+		parts = append(parts, p+"|"+strconv.FormatInt(fi.Size(), 10)+"|"+strconv.FormatInt(fi.ModTime().UnixNano(), 10))
+	}
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return hex.EncodeToString(sum[:8])
 }
 
@@ -123,8 +142,11 @@ func (s *Server) handleTrimProbe(w http.ResponseWriter, r *http.Request) {
 	// 被替换后旧边界被当成新参数的结果回填，用户点「确认替换」就把片头切错位置。
 	// durations 也进键：TrimProbeBoundary 用它选基准成员、算上界，
 	// 重编码不改路径只改时长，签名不变仍会命中旧边界（v4.6.26 补）。
+	// v4.6.36：再补成员内容签名（size+mtime）——同路径文件被原地替换（重编码、
+	// 剪掉片头的新版本）时路径与时长都可能不变，旧边界仍会命中，用户按错位置剪。
 	cacheKey := body.GroupKey + "|" + strconv.FormatFloat(body.Threshold, 'f', -1, 64) +
-		"|" + probeMemberSig(body.Paths) + "|" + probeMemberSigFmt(body.Durations)
+		"|" + probeMemberSig(body.Paths) + "|" + probeMemberSigFmt(body.Durations) +
+		"|" + probeMemberContentSig(body.Paths)
 	if !body.Force {
 		if sec, st, ok := s.st.GetTrimProbe(r.Context(), cacheKey); ok && st == "ok" {
 			writeJSON(w, 200, trimProbeResponse{Boundary: sec, Status: st, Cached: true})

@@ -208,6 +208,12 @@ func (e *Engine) TrimIntros(ctx context.Context, jobs []TrimJob, opts ...OpOptio
 				e.waitIfPaused(ctx) // v1.21：暂停检查点（文件边界）
 				// v3.12.0：裁剪要调 ffmpeg，与损坏探测互斥（避免探测被抢 CPU 后误判损坏）。
 				if !e.acquireFFmpegTask(ctx) {
+					// v4.6.36：闸门冲突不是取消——任务必须入账 Unprocessed，
+					// 否则 done+failed 之和小于提交数且无解释（假成功形状）。
+					mu.Lock()
+					res.Unprocessed = append(res.Unprocessed, j.Path)
+					res.Errors[j.Path] = "ffmpeg 正被其它任务占用，稍后重试"
+					mu.Unlock()
 					return
 				}
 				d, errMsg := e.trimOne(ctx, j)
