@@ -45,7 +45,7 @@ import (
 //go:embed ui
 var uiFS embed.FS
 
-const Version = "4.6.22"
+const Version = "4.6.23"
 
 type Server struct {
 	e       *engine.Engine
@@ -2554,6 +2554,9 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 			applog.Warn("清理导出暂存失败（%s）：%v", tmpName, rerr)
 		}
 	}
+	// v4.6.23：任何返回路径都要清理——手工调用的三个分支漏了 panic/异常提前退出，
+	// 残留的 CSV 含全库路径且没有任何回收逻辑。
+	defer cleanupTmp()
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	if truncated {

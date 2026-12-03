@@ -44,6 +44,17 @@ type MoveDirResult struct {
 }
 
 // moveDirCheck 目录移动预检，返回空串表示通过。
+// inTrashRoot 判断路径是否就是隔离区根或位于其下（含根自身）。
+func inTrashRoot(e *Engine, p string) bool {
+	vol := e.VolumeOf(p)
+	if vol == "" {
+		return false
+	}
+	root := filepath.Clean(e.TrashRoot(vol))
+	c := filepath.Clean(p)
+	return c == root || strings.HasPrefix(c, root+string(filepath.Separator))
+}
+
 func (e *Engine) moveDirCheck(srcDir, dstDir string) string {
 	fi, err := os.Stat(srcDir)
 	if err != nil || !fi.IsDir() {
@@ -53,7 +64,9 @@ func (e *Engine) moveDirCheck(srcDir, dstDir string) string {
 	if !e.ValidDirPath(srcDir) {
 		return "源目录不在受管卷内"
 	}
-	if strings.Contains(filepath.ToSlash(srcDir), "/.verify-trash/") {
+	// v4.6.23：前缀判定带尾斜杠会漏掉隔离区根自身，整块隔离区被搬走会让
+	// 所有记录失去 /.verify-trash/ 前缀，恢复/删除/清空全部拒绝。
+	if inTrashRoot(e, srcDir) {
 		return "隔离区内的目录不支持移动"
 	}
 	// v4.6.20：卷根本身不能当移动源——跨卷时会把整卷（含 @appdata/@docker 等
@@ -64,7 +77,7 @@ func (e *Engine) moveDirCheck(srcDir, dstDir string) string {
 		return "不支持直接移动卷根目录"
 	}
 	// 目标落进隔离区会产生没有 quarantine 记录的孤儿文件。
-	if strings.Contains(filepath.ToSlash(dstDir), "/.verify-trash/") {
+	if inTrashRoot(e, dstDir) {
 		return "目标目录不能位于隔离区内"
 	}
 	if reason := e.protectedReasonDir(srcDir); reason != "" {

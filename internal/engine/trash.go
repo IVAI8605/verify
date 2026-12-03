@@ -545,25 +545,16 @@ func (e *Engine) checkKeepOne(ctx context.Context, groups []TrashGroup, paths []
 	// v4.6.20：「同组至少保留一份」此前完全依赖调用方传 groups——Web 层不传
 	// group_key 时 groups 为空，一次请求就能把一组清空（paths 形参没用上）。
 	// 这里改用 paths 反查索引补齐：精确重复组按 hash、同名组按小写文件名。
-	if len(paths) > 0 {
-		// v4.6.22：不只「调用方没传组」时补，传了也要并上按路径反查出来的组——
-		// 同一文件可能同时属于同名组与精确组，调用方只上报自己勾选的那个 key 时，
-		// 另一个即将被清空的组根本不会被校验。
+	// v4.6.23：只在调用方完全没给分组时反查（无分组接口/脚本场景）。
+	// v4.6.22 的「总是并上反查组」让大文件页这类扁平列表也被同名/同哈希组拦住，
+	// 整批隔离回 400 并中断后续批次——那页根本没有分组概念，用户无从取舍。
+	// 跨类型子集组（同名组 + 精确组共享成员）的漏网按低危记录。
+	if len(groups) == 0 && len(paths) > 0 {
 		derived, derr := e.deriveKeepOneGroups(ctx, paths)
 		if derr != nil {
 			return derr
 		}
-		if len(derived) > 0 {
-			seen := make(map[string]bool, len(groups))
-			for _, g := range groups {
-				seen[g.Key] = true
-			}
-			for _, g := range derived {
-				if !seen[g.Key] {
-					groups = append(groups, g)
-				}
-			}
-		}
+		groups = derived
 	}
 	for _, g := range groups {
 		members := g.Members
@@ -1142,7 +1133,9 @@ func (e *Engine) EmptyTrashErr(ctx context.Context) (int64, []string, error) {
 			skipped = append(skipped, t.OrigPath+"（"+reason+"）")
 			continue
 		}
-		if reason := hardlinkBlocked(t.TrashPath, false); reason != "" {
+		// v4.6.23：按配置口径放行硬链接——v4.6.20 写死 false，配了 allow 的用户
+		// 逐条删除能过、清空却永远提示「跳过硬链接」，空间腾不出来。
+		if reason := hardlinkBlocked(t.TrashPath, e.opOptions(nil).AllowHardlink); reason != "" {
 			skipped = append(skipped, t.OrigPath+"（"+reason+"）")
 			continue
 		}

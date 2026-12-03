@@ -242,7 +242,17 @@ func (e *Engine) RenameHealthFiles(ctx context.Context, kind health.Kind, paths 
 
 	// v3.10.4：索引同步用独立 context。用户中途取消时 ctx 已失效，
 	// 但此前批次已经落盘改名，索引必须照样跟上，否则磁盘与页面不一致。
-	e.syncRenamedIndex(context.Background(), renamed)
+	// v4.6.23：索引没跟上不能报成功——这些条目从结果页/搜索里消失到下次扫描。
+	if !e.syncRenamedIndex(context.Background(), renamed) {
+		res.Failed += len(renamed)
+		res.Done -= len(renamed)
+		if res.Done < 0 {
+			res.Done = 0
+		}
+		for _, p := range renamed {
+			res.Items = append(res.Items, HealthOpItem{Path: p[0], NewPath: p[1], Error: "已改名，但索引未能更新（请重新扫描）"})
+		}
+	}
 	e.bumpVersion()
 	e.Bus.Publish(Event{Type: "update"})
 	e.pushHealth()
@@ -368,18 +378,29 @@ func (e *Engine) execHealthRenames(ctx context.Context, jobs []healthRenameJob, 
 // 只更新 path/name/ext，保留指纹列；索引里查不到的新路径走 UpdatePath 补进来，
 // 否则零字节、尚未扫描的文件改名后会从查重与搜索里彻底消失。
 // 目录行不在 files 表内，这里不重复调用 UpdatePath(dir)——那会按文件数触发几百次通知。
-func (e *Engine) syncRenamedIndex(ctx context.Context, pairs [][2]string) {
+func (e *Engine) syncRenamedIndex(ctx context.Context, pairs [][2]string) bool {
 	if len(pairs) == 0 {
-		return
+		return true
 	}
 	missing, err := e.st.RenameFilePathsBatch(ctx, pairs)
 	if err != nil {
-		applog.Warn("改名后同步索引失败：%v", err)
-		return
+		// v4.6.23：批量改写失败时逐条现场修补；仍修不好的返回 false，
+		// 调用方要把这些条目计为失败——「磁盘已改名、索引仍指旧路径」不能报成功。
+		applog.Warn("改名后同步索引失败，尝试逐条补录：%v", err)
+		allOK := true
+		for _, p := range pairs {
+			e.UpdatePath(p[1])
+			if _, gerr := e.st.GetFileByPath(ctx, p[1]); gerr != nil {
+				allOK = false
+				applog.Warn("改名后索引补录失败：%s（%v）", p[1], gerr)
+			}
+		}
+		return allOK
 	}
 	for _, p := range missing {
 		e.UpdatePath(p)
 	}
+	return true
 }
 
 // planRename 计算目标路径；返回空串且无错误表示无需改动。

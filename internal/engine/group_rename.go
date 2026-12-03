@@ -265,6 +265,16 @@ func (e *Engine) RenameOne(ctx context.Context, path, newName string, opts ...Op
 		if herr := e.st.DropHealthByPath(wctx, path); herr != nil {
 			applog.Warn("改名已完成，但旧路径健康记录删除失败：%s（%v）", path, herr)
 		}
+		// v4.6.23：先用单路径 upsert 现场修补（批量改写失败常是瞬时 DB 问题）。
+		// 修好了就按成功返回——否则调用方只会收到 400，task_id/newPath 都被丢掉，
+		// 用户既没有撤销入口，文件也在磁盘上改了名。修补也失败才报错。
+		e.UpdatePath(newPath)
+		if _, gerr := e.st.GetFileByPath(wctx, newPath); gerr == nil {
+			applog.Info("改名后的索引已通过单路径补录修复：%s", newPath)
+			e.bumpVersion()
+			e.Bus.Publish(Event{Type: "update"})
+			return newPath, fmt.Sprintf("%d", taskID), nil
+		}
 		e.bumpVersion()
 		e.Bus.Publish(Event{Type: "update"})
 		return newPath, fmt.Sprintf("%d", taskID), fmt.Errorf("文件已改名为 %s，但索引更新失败：%v（请重新扫描）", filepath.Base(newPath), err)

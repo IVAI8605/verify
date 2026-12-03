@@ -150,9 +150,9 @@ func (s *Server) handleImportGroups(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, errorResponse{Error: "分页参数 page 必须是整数"})
 		return
 	}
-	// v4.6.20：负数/0 会被 store 判成「未分页」返回整会话（数百 MB），必须挡住。
-	if r.URL.Query().Get("page") != "" && page < 1 {
-		writeJSON(w, 400, errorResponse{Error: "分页参数 page 必须 ≥ 1"})
+	// v4.6.23：page=0 保持旧的「未分页」语义（旧客户端这么传）；负数仍拒绝。
+	if r.URL.Query().Get("page") != "" && page < 0 {
+		writeJSON(w, 400, errorResponse{Error: "分页参数 page 不能为负数"})
 		return
 	}
 	pageSize, pserr := strconv.Atoi(r.URL.Query().Get("page_size"))
@@ -160,9 +160,13 @@ func (s *Server) handleImportGroups(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, errorResponse{Error: "分页参数 page_size 必须是整数"})
 		return
 	}
-	if r.URL.Query().Get("page_size") != "" && (pageSize < 1 || pageSize > 500) {
-		writeJSON(w, 400, errorResponse{Error: "分页参数 page_size 必须是 1–500 的整数"})
+	// v4.6.23：page_size 超上界钳到 500（与 /api/groups 等接口口径一致），负数拒绝。
+	if r.URL.Query().Get("page_size") != "" && pageSize < 0 {
+		writeJSON(w, 400, errorResponse{Error: "分页参数 page_size 不能为负数"})
 		return
+	}
+	if pageSize > 500 {
+		pageSize = 500
 	}
 	groups, total, err := s.st.ImportGroups(r.Context(), id, page, pageSize)
 	if err != nil {
