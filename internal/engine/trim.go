@@ -92,6 +92,7 @@ func trimArgs(mode string, offset float64, in, out string) []string {
 func (e *Engine) validateTrim(ctx context.Context, out, src string, expectDuration, offset float64) (bool, string) {
 	if expectDuration <= 0 && src != "" && offset > 0 && e.RunnerSnapshot().FFprobe != "" {
 		// 现取源总时长，减去裁剪点得到预期输出时长。
+		// #nosec G204 -- FFprobe 路径来自受信配置 RunnerSnapshot（设置页配置），非用户输入。
 		if b, err := exec.CommandContext(ctx, e.RunnerSnapshot().FFprobe, "-v", "error",
 			"-show_entries", "format=duration", "-of", "default=nw=1:nk=1", src).Output(); err == nil {
 			if d, perr := strconv.ParseFloat(strings.TrimSpace(string(b)), 64); perr == nil && d > 0 {

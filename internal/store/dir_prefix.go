@@ -182,7 +182,9 @@ func (s *Store) DeleteIndexUnderPrefix(ctx context.Context, root string) (int64,
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback()
+	// v4.8.3：errcheck 要求检查 Rollback 返回值；成功路径先 Commit，
+	// 这里只在 panic/提前返回时执行，err 忽略（惯例写法）。
+	defer func() { _ = tx.Rollback() }()
 	var total int64
 	for _, q := range []struct {
 		sql  string

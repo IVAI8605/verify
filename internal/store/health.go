@@ -413,6 +413,7 @@ func (s *Store) DeleteHealthDetectedBefore(ctx context.Context, before int64, ki
 		ph[i] = "?"
 		args = append(args, k)
 	}
+	// #nosec G202 -- 拼接的是占位符 ? 列表（ph 全为 "?"），值全部走 args 参数化，无注入面。
 	_, err := s.db.ExecContext(ctx,
 		`DELETE FROM health_results WHERE detected_at < ? AND kind IN (`+strings.Join(ph, ",")+`)`, args...)
 	return err

@@ -111,7 +111,7 @@ func (e *Engine) reconcileRenameBatchIntents(ctx context.Context, batchID int64)
 				// v4.6.42：新路径上的必须是普通文件——外部进程（SMB/下载器）在
 				// new_path 建了任意文件（哪怕目录）不能算「本批改名成功」，
 				// 否则 repairRenamedIntent 会补写一条实际没发生的改名审计。
-				if fi, serr := os.Lstat(it.NewPath); serr != nil || fi.Mode().IsRegular() == false {
+				if fi, serr := os.Lstat(it.NewPath); serr != nil || !fi.Mode().IsRegular() {
 					ambiguousIDs = append(ambiguousIDs, it.ID)
 					ambiguous++
 					break

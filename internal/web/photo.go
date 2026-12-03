@@ -25,7 +25,8 @@ func (s *Server) handlePhotoGroups(w http.ResponseWriter, r *http.Request) {
 	if v := intParam(r, "threshold", threshold, 0, 64); v != threshold {
 		threshold = v
 	}
-	groups, total, err := s.st.PhotoGroups(r.Context(), int(threshold))
+	var total int64
+	groups, _, err := s.st.PhotoGroups(r.Context(), int(threshold))
 	if err != nil {
 		writeJSON(w, 500, errorResponse{Error: err.Error()})
 		return
