@@ -20,7 +20,7 @@ fnOS 上的查重助手：扫描选定目录/文件，按内容哈希和文件�
 | `internal/config`、`internal/health`、`internal/export`、`internal/fname`、`internal/video` | 配置、健康检查、导出、命名、视频探测 |
 | `packaging/fpk` | fnOS 安装包骨架（`app/bin` 是构建注入的二进制，不入库） |
 | `scripts/` | 构建与发布脚本 |
-| `docs/` | 开发速查（本文件）、`权限说明.md`、`DC5性能对比测试方案.md`、`版本规划-查重能力补全.md`、`上游工具缺陷-Windows版fnpack实测.md`，以及 `superpowers/` 下的设计/计划归档 |
+| `docs/` | 开发速查（本文件）、`权限说明.md`、`DC5性能对比测试方案.md`、`版本规划-查重能力补全.md`、`上游工具缺陷-Windows版fnpack实测.md`、`开发门禁-按类别.md`（缺陷类别台账），以及 `superpowers/` 下的设计/计划归档 |
 | `cache/` | 本地临时目录，可随时重建 |
 | `.box-agent/`、`.workbuddy/`、`.screenshots/` | 本地工具产物，不入库 |
 

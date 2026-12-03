@@ -56,10 +56,12 @@ function Read-Utf8([string]$Path) {
     [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8)
 }
 
-function Invoke-Git([string]$GitArgs) {
+function Invoke-Git([string[]]$GitArgs) {
     # 只取 stdout；git 的 stderr 在 ErrorActionPreference=Stop 下会被当成错误抛出
     # quotepath=false：否则中文路径会被输出成 "\351\252\214..." 这种八进制转义
-    $out = & git -c "core.quotepath=false" $GitArgs.Split(" ") 2>$null
+    # v4.6.31：参数按数组传（@GitArgs 展开），不再 Split(" ")——含空格的
+    # pathspec 会被按词拆分，与 G27（bash 侧同类）同口径。
+    $out = & git -c "core.quotepath=false" @GitArgs 2>$null
     if ($LASTEXITCODE -ne 0) { throw "git $GitArgs 执行失败" }
     return @($out | Where-Object { $_ -ne "" })
 }
@@ -102,8 +104,8 @@ if ($items.Count -eq 0) {
 }
 
 # ---------- 3. 改动文件 ----------
-$tracked = Invoke-Git "diff HEAD --name-only"
-$untracked = Invoke-Git "ls-files --others --exclude-standard"
+$tracked = Invoke-Git @("diff", "HEAD", "--name-only")
+$untracked = Invoke-Git @("ls-files", "--others", "--exclude-standard")
 $files = @($tracked + $untracked | Select-Object -Unique | Sort-Object)
 
 # ---------- 4. 生成骨架 ----------

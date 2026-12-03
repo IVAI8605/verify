@@ -232,21 +232,20 @@ bash scripts/build-fpk.sh
 
 | 接口 | 字段 / 参数 | 实际要求 | 错误传参的响应 | 代码位置 |
 |---|---|---|---|---|
-| `POST /api/folder_rename` | `prefix_a` | **bool** | 传 `""` → 400「字段 'prefix_a' 类型不对，期望 布尔值（true/false）」 | `internal/web/folder_rename.go:16` |
-| `POST /api/transcode` | `max_res` | **string**（`""` 或 `"1080"`） | 传 `0` → 400「字段 'max_res' 类型不对，期望 字符串」 | `internal/web/transcode.go:22` |
-| `GET /api/trash` | `limit` + `cursor`（均可选） | `limit` 取 1–500；**两个都不传 = 一次返回全部（老行为）**，响应 `items` 语义不变，只追加 `total`/`returned`/`has_more`/`next_cursor` | `limit=abc` → 400「分页参数 limit 必须是 1–500 的整数」；游标非法 → 400「分页游标无效，请刷新隔离区」 | `internal/web/server.go` handleTrash |
-| `GET /api/trash/list` | `limit` + `cursor`（均可选） | **只读**：参数与 `GET /api/trash` 相同，但不调用 `HealTrashRows`、不写库，可安全用于自动化与生产探测 | 同 `GET /api/trash` | `internal/web/server.go` handleTrashList（v3.26.0 F1） |
+| `POST /api/folder_rename` | `prefix_a` | **bool** | 传 `""` → 400「字段 'prefix_a' 类型不对，期望 布尔值（true/false）」 | `internal/web/folder_rename.go:15` |
+| `POST /api/transcode` | `max_res` | **string**（`""` 或 `"1080"`） | 传 `0` → 400「字段 'max_res' 类型不对，期望 字符串」 | `internal/web/transcode.go:26` |
+| `GET /api/trash`、`GET /api/trash/list` | `limit` + `cursor`（均可选） | `limit` 取 1–500；**两个都不传 = 一次返回全部（老行为）**；两者均为纯读（v4.0.1 起 `/api/trash` 不再写库），响应 `items` 语义不变，只追加 `total`/`returned`/`has_more`/`next_cursor` | `limit=abc` → 400「分页参数 limit 必须是 1–500 的整数」；游标非法 → 400「分页游标无效，请刷新隔离区」 | `internal/web/server.go` handleTrash / handleTrashList |
 | `GET /api/groups`、`GET /api/groups/video` | `page_size` | 1–**1000**（v3.26.0 F2 从 200 放宽），默认 20；超上界自动钳到 1000 | 非法值按默认 20 处理 | `internal/web/common.go:127`、`internal/web/server.go` handleVideoGroups |
 | `GET /api/metrics` | 无参数 | 只读返回 `pid`/`uptime_seconds`/`cpu_seconds_total`/`rss_bytes`/`io_read_bytes`/`io_write_bytes`/`goroutines`/`version`；与 `POST /api/metric`（前端埋点）不是同一接口 | 非 GET → 405 | `internal/web/metrics.go` handleMetrics |
-| `GET /api/events` | `?token=` | **仅该路由接受查询参数令牌**（SEC-6 有意收紧）；`/api/raw`、`/api/thumb` 带 `?token=` → 401，需 Cookie 或 Bearer | — | `internal/web/server.go:490` |
-| `GET /api/trash/export` | `ids` 或 `all=true` | 必须显式指定 | 不传 → 400「未指定导出条目」 | `internal/web/trash_export.go:47` |
-| `GET /api/import/groups` | `session_id`（不是 `session`） | 正整数 | 传 `session=2` → 400「无效的会话 ID」 | `internal/web/import.go:123` |
+| `GET /api/events` | `?token=` | **仅该路由接受查询参数令牌**（SEC-6 有意收紧）；`/api/raw`、`/api/thumb` 带 `?token=` → 401，需 Cookie 或 Bearer | — | `internal/web/server.go:581` |
+| `GET /api/trash/export` | `ids` 或 `all=true` | 必须显式指定 | 不传 → 400「未指定导出条目」 | `internal/web/trash_export.go:38` |
+| `GET /api/import/groups` | `session_id`（不是 `session`） | 正整数 | 传 `session=2` → 400「无效的会话 ID」 | `internal/web/import.go:132` |
 | `GET /api/groups` | 同名分组是 `?mode=name` | 无 `/api/groups/name` 路由 | 调 `/api/groups/name` → 404 | `internal/web/server.go:857-863` |
-| `POST /api/cleanup/plans` | `schedule` | `daily HH:MM` / `weekly fri HH:MM` / `interval 秒数` | 缺格式 → 「时间格式应为…」 | `internal/engine/cleanup.go:65` |
-| 同上 | `retain_strategy` | 仅 `modify_newest` / `largest_size` / `best_codec` | 传 `newest` → 「保留策略只能是…」 | `internal/web/cleanup.go:157` |
+| `POST /api/cleanup/plans` | `schedule` | `daily HH:MM` / `weekly fri HH:MM` / `interval 秒数` | 缺格式 → 「时间格式应为…」 | `internal/engine/cleanup.go:45` |
+| 同上 | `retain_strategy` | 仅 `modify_newest` / `largest_size` / `best_codec` | 传 `newest` → 「保留策略只能是…」 | `internal/web/cleanup.go:169` |
 | `POST /api/trim` | `jobs[].offset` + `jobs[].group_key` + `jobs[].replace` | offset 是裁剪点秒数（**不是** intro_seconds），group_key 从分组接口取，replace 布尔（true=隔离原文件） | 传 `intro_seconds` 字段 → 后端读不到 offset → 「裁剪点必须大于 0」 | `internal/engine/trim.go:30` |
 | `POST /api/trim/probe` | `group_key` + `paths`（不是 jobs） | 边界探测入参与 trim 不同，传 jobs 结构 → 「缺少分组或成员不足」 | - | `internal/web/trim.go:54` |
-| `POST /api/cleanup/plans` | `match_mode` 枚举 `all/exact/name/video/audio` | **不是** `same_hash`；same_hash 概念对应 `exact` | 传 `same_hash` → 400「匹配模式只能是 all / exact / name / video / audio」 | `internal/web/cleanup.go:45` |
+| `POST /api/cleanup/plans` | `match_mode` 枚举 `all/exact/name/video/audio` | **不是** `same_hash`；same_hash 概念对应 `exact` | 传 `same_hash` → 400「匹配模式只能是 all / exact / name / video / audio」 | `internal/web/cleanup.go:150` |
 | `POST /api/retain/score` | `groups` | 非空分组数组 | 传 `[]` → 400「未选择分组」；超限 → 400「分组数量超限（最多 200 组）」 | `internal/web/retain.go:36` |
 | `POST /api/trash`、`POST /api/trash/delete` | `allow_hardlink` | **bool**，默认 false，为 true 时允许对硬链接执行本操作（v4.6.0），未放行的硬链接进响应 `skipped` | 传 `"yes"` → 400「字段 'allow_hardlink' 类型不对，期望 布尔值（true/false）」 | `internal/web/server.go` handleTrash / handleDelete |
 | `POST /api/move`、`POST /api/move/dir` | `allow_hardlink` | **bool**，默认 false，为 true 时允许对硬链接执行本操作，未放行的硬链接进响应 `skipped` | 同上 | `internal/web/move.go` |
@@ -269,7 +268,7 @@ bash scripts/build-fpk.sh
 - [要求] 新增任何令牌校验入口都必须用 `webauth.TokenEqual`，不要写 `==`
 - [现状] 所有面向请求的文件路径入口（含 `/api/raw`、`/api/thumb` 与 `internal/fsbrowse` 目录浏览）均做「Clean + 软链接解析 + 卷前缀重判」三步防线校验（v1.13.1 起，`ValidPath`/`ValidDirPath` → `resolveManagedPath`；CI 断言第 18 项防回潮）
 - [要求] 任何放宽上述校验的改动都必须补测试
-- [现状] `GET /api/trash` 会顺手清理幽灵隔离行（`HealTrashRows`），**属写操作**；兼容性验证与生产探测一律用临时实例，不得直接拿生产实例发这个 GET（2026-11-10 起为约定）。只读场景改用 `GET /api/trash/list`（v3.26.0 新增）：参数相同、不清理、不写库
+- [现状] `GET /api/trash` 与 `GET /api/trash/list` 均为**纯读**（v4.0.1 起 `/api/trash` 不再调用 `HealTrashRows`、不写库；幽灵隔离行由引擎启动时 `HealTrashMaintenance` 清理）。兼容性验证与生产探测可直接发 GET，但结果仅代表当前时刻
 - [现状] 操作审计记录存 `op_log` 表（`internal/oplog` 纯逻辑 + `internal/store/oplog.go` SQL），权威记录不依赖 `verify.log` 轮转；界面「操作记录」页可查、可导出 CSV
 - [现状] 永久删除 / 清空隔离区在动文件前独立提交审计行，写入失败即拒绝操作（fail-closed）；其它操作审计失败只告警
 - [要求] 新增不可逆操作必须沿用「先记账、再动手」的顺序，且不得把审计行放进业务事务（业务回滚不能带走审计）
