@@ -212,6 +212,8 @@ async function switchTab(name){  // v3.8.0：旧结果标签统一映射到「�
   }[name];
   if (legacyKind) { S.resultType = legacyKind; name = 'results'; }
   if (!tabEnabled(name)) { toast('本次查重未启用该类型', 'err'); return; }
+  // v4.6.22：切页先停掉转码页的兜底轮询，否则定时器到点会把转码页画到新页签上。
+  if (typeof tcPollTimer !== 'undefined') clearTimeout(tcPollTimer);
   S.tab = name; S.page = 1; S.loading = false; S.genThumbs = false;
   S.rowSel.clear(); rowAnchor = null;
   resetAssistCache();
@@ -696,6 +698,9 @@ document.addEventListener('click', async (ev) => {
     return;
   }
   if (act === 'retain-apply') {
+    // v4.6.22：改动选择集前压栈——toast 承诺「可撤销选择」，旧实现没压栈，
+    // 撤销会回退到更早的状态或提示没有可撤销。
+    snapshotSel('应用保留建议');
     S.retainApplied = (S.retainSugs || []).map(sg => ({ group_key: sg.key, suggested: sg.suggestion.retain }));
     // 应用建议：把每组非保留文件加入选择标记（标记通道，助手撤销栈可回退）
     let n = 0;

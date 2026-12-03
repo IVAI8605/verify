@@ -545,12 +545,25 @@ func (e *Engine) checkKeepOne(ctx context.Context, groups []TrashGroup, paths []
 	// v4.6.20：「同组至少保留一份」此前完全依赖调用方传 groups——Web 层不传
 	// group_key 时 groups 为空，一次请求就能把一组清空（paths 形参没用上）。
 	// 这里改用 paths 反查索引补齐：精确重复组按 hash、同名组按小写文件名。
-	if len(groups) == 0 && len(paths) > 0 {
+	if len(paths) > 0 {
+		// v4.6.22：不只「调用方没传组」时补，传了也要并上按路径反查出来的组——
+		// 同一文件可能同时属于同名组与精确组，调用方只上报自己勾选的那个 key 时，
+		// 另一个即将被清空的组根本不会被校验。
 		derived, derr := e.deriveKeepOneGroups(ctx, paths)
 		if derr != nil {
 			return derr
 		}
-		groups = derived
+		if len(derived) > 0 {
+			seen := make(map[string]bool, len(groups))
+			for _, g := range groups {
+				seen[g.Key] = true
+			}
+			for _, g := range derived {
+				if !seen[g.Key] {
+					groups = append(groups, g)
+				}
+			}
+		}
 	}
 	for _, g := range groups {
 		members := g.Members

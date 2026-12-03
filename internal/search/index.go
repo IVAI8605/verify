@@ -97,12 +97,13 @@ type Result struct {
 
 // Index 是内存文件名索引。查询走读锁，重建在临时切片完成后一次性替换。
 type Index struct {
-	mu         sync.RWMutex
-	entries    []Entry
-	builtAt    time.Time
-	building   bool
-	degraded   bool
-	maxEntries int
+	mu           sync.RWMutex
+	entries      []Entry
+	builtAt      time.Time
+	building     bool
+	builtDataVer int64
+	degraded     bool
+	maxEntries   int
 }
 
 // New 创建索引；maxEntries<=0 时用默认 300 万条。
@@ -230,13 +231,15 @@ func (ix *Index) Load(entries []Entry) {
 	ix.mu.Unlock()
 }
 
-// RebuildIfStale 在文件数与索引条数差异明显时触发后台重建（用于扫描后自动跟上）。
-// 只在降级状态下直接重建；正常情况下差异超过 1% 才重建，避免频繁抖动。
-func (ix *Index) RebuildIfStale(ctx context.Context, db *sql.DB) {
+// RebuildIfStale 在索引与库不同步时触发重建（用于扫描/改名/隔离后自动跟上）。
+// v4.6.23：判据加入 DataVersion——此前只比条数，改名/移动不改变条数，
+// 搜索会一直命中旧路径；隔离少一条也要清 1% 才重建。
+func (ix *Index) RebuildIfStale(ctx context.Context, db *sql.DB, dataVer int64) {
 	ix.mu.RLock()
 	cur := len(ix.entries)
 	degraded := ix.degraded
 	building := ix.building
+	builtVer := ix.builtDataVer
 	ix.mu.RUnlock()
 	if building {
 		return
@@ -245,10 +248,15 @@ func (ix *Index) RebuildIfStale(ctx context.Context, db *sql.DB) {
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM files WHERE status='active'`).Scan(&count); err != nil {
 		return
 	}
-	if !degraded && cur > 0 && abs(count-cur)*100 <= cur {
+	if !degraded && cur > 0 && builtVer == dataVer && abs(count-cur)*100 <= cur {
 		return
 	}
-	_, _ = ix.Build(ctx, db)
+	if _, err := ix.Build(ctx, db); err != nil {
+		return
+	}
+	ix.mu.Lock()
+	ix.builtDataVer = dataVer
+	ix.mu.Unlock()
 }
 
 func abs(n int) int {

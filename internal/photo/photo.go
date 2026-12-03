@@ -131,13 +131,71 @@ func Fingerprint(path string) (FP, error) {
 // lowInformationHashes 判断 4 方向哈希是否全部塌缩：
 // 每个方向哈希的 popcount 都为 0 或 64（无任何梯度信息）。
 func lowInformationHashes(hs [4]uint64) bool {
+	// v4.6.23：至少要 3 个方向有熵。此前只在「四个方向全塌缩」时才拒绝，
+	// 而 Distance 取 4×4×2 的最小值——两张各自某一方向退化的图（如横向条纹，
+	// 正向与 180° 都是 0）汉明距离恒为 0，会被判成极相似而误并组。
+	informative := 0
 	for _, h := range hs {
 		c := bits.OnesCount64(h)
 		if c != 0 && c != 64 {
-			return false
+			informative++
 		}
 	}
-	return true
+	return informative < 3
+}
+
+// gifFrameCount 只走 GIF 块结构数图像描述块数量，不解码任何像素。
+// 结构：头(6) + 逻辑屏幕(7) + [全局调色板] + 若干块；0x21 是扩展块（带子块链），
+// 0x2C 是图像描述块（后跟局部调色板与 LZW 数据子块），0x3B 结束。
+func gifFrameCount(data []byte) int {
+	if len(data) < 13 || string(data[:3]) != "GIF" {
+		return 0
+	}
+	p := 13
+	if data[10]&0x80 != 0 { // 全局调色板标志
+		p += 3 * (1 << ((data[10] & 0x07) + 1))
+	}
+	skipSubBlocks := func(i int) int {
+		for i < len(data) {
+			n := int(data[i])
+			i++
+			if n == 0 {
+				return i
+			}
+			i += n
+		}
+		return i
+	}
+	frames := 0
+	for p < len(data) {
+		switch data[p] {
+		case 0x3B: // trailer
+			return frames
+		case 0x21: // 扩展块：标签 + 子块链
+			if p+1 >= len(data) {
+				return frames
+			}
+			p = skipSubBlocks(p + 2)
+		case 0x2C: // 图像描述块
+			frames++
+			if frames > 1 {
+				return frames
+			}
+			if p+10 > len(data) {
+				return frames
+			}
+			flags := data[p+9]
+			p += 10
+			if flags&0x80 != 0 { // 局部调色板
+				p += 3 * (1 << ((flags & 0x07) + 1))
+			}
+			p++ // LZW 最小码长
+			p = skipSubBlocks(p)
+		default:
+			return frames
+		}
+	}
+	return frames
 }
 
 // decodeAnimationSafe 解码图片；动画 GIF 返回 (nil, nil) 由调用方按不支持处理。
@@ -153,14 +211,18 @@ func decodeAnimationSafe(f *os.File) (image.Image, error) {
 	}
 	// GIF 需要显式判帧数：Decode 只取首帧，动画图首帧与大量截图误判相似，整类跳过。
 	if _, format, err := image.DecodeConfig(bytes.NewReader(data)); err == nil && format == "gif" {
-		g, err := gif.DecodeAll(bytes.NewReader(data))
+		// v4.6.23：不要用 DecodeAll 数帧。它会把每一帧都解出来常驻内存，
+		// 帧数完全不受 maxDecodeBytes 约束（纯色整屏帧的 LZW 只有几十 KB）——
+		// 10000×10000 屏幕 + 100 帧的小文件就能分配 ~10GB，直接把进程打爆。
+		// 这里只按块头数图像描述块（0x2C），全程不解 LZW，内存 O(1)。
+		if gifFrameCount(data) > 1 {
+			return nil, nil
+		}
+		g, err := gif.Decode(bytes.NewReader(data))
 		if err != nil {
 			return nil, fmt.Errorf("无法解码: %w", err)
 		}
-		if len(g.Image) > 1 {
-			return nil, nil
-		}
-		return g.Image[0], nil
+		return g, nil
 	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {

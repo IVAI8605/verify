@@ -5,6 +5,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
 	"sync"
@@ -84,7 +85,18 @@ func (e *Engine) RunPhotoPass(ctx context.Context, cfg *config.Config) {
 			go func(f store.FileRow) {
 				defer wg.Done()
 				defer func() { <-sem }()
-				fp, ferr := photo.Fingerprint(f.Path)
+				// v4.6.23：解码器运行在自建 goroutine 里，HTTP 层的 recover 覆盖不到；
+				// 第三方解码器遇到畸形图片 panic 会直接崩进程。这里兜一层。
+				var fp photo.FP
+				var ferr error
+				func() {
+					defer func() {
+						if r := recover(); r != nil {
+							fp, ferr = photo.FP{}, fmt.Errorf("图片解码崩溃：%v", r)
+						}
+					}()
+					fp, ferr = photo.Fingerprint(f.Path)
+				}()
 				mu.Lock()
 				defer mu.Unlock()
 				e.updateState(func(s *State) {
@@ -108,7 +120,16 @@ func (e *Engine) RunPhotoPass(ctx context.Context, cfg *config.Config) {
 		wg.Wait()
 		total += len(results)
 		if len(results) > 0 {
-			if err := e.st.SetImgBatch(ctx, results); err != nil {
+			// v4.6.23：取消时把已算完的一批用脱钩 ctx 落库，且不能记成「扫描失败」
+			//（此前 context.Canceled 被 e.fail 写进 LastError，界面显示扫描失败、
+			// 上次扫描时间不前进，这批解码也白做）。
+			wctx, wcancel := detachCtx(ctx)
+			err := e.st.SetImgBatch(wctx, results)
+			wcancel()
+			if err != nil {
+				if ctx.Err() != nil {
+					return
+				}
 				e.fail(err)
 				return
 			}

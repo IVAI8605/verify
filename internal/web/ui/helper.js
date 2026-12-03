@@ -655,6 +655,15 @@ function reconcileHTML(rc){
 // showReconcile 在操作完成页之后弹出对账差异；没有差异时不打扰用户。
 function showReconcile(rc){
   if (!rc || !rc.mismatched) return false;
+  // v4.6.22：紧跟着失败明细弹窗出现时追加一段，而不是整块替换——
+  // 旧实现会把「失败 N 个」的路径清单直接顶掉，用户只看到一个 toast。
+  const modal = $('modal');
+  const body = $('mBody');
+  if (modal && modal.classList.contains('show') && body) {
+    body.insertAdjacentHTML('beforeend',
+      '<hr class="sep"><div class="hint">操作后对账：' + rc.mismatched + ' 项与预期不符（上面是本次失败的条目）</div>' + reconcileHTML(rc));
+    return true;
+  }
   setModal('操作后对账：' + rc.mismatched + ' 项与预期不符',
     reconcileHTML(rc) + '<div class="form-actions"><button class="btn primary" data-act="modal-cancel">知道了</button></div>', null);
   return true;
@@ -687,6 +696,13 @@ async function runBatchedOp(cfg){
   }, cfg.op || {});
   op.id = cfg.id || '';
   op.label = cfg.label || '';
+  // v4.6.22：同一个 id 只允许一个批次在跑——旧实现直接覆盖，进度/暂停/取消
+  // 会只作用于新批次，旧批次仍在后台跑，界面与真实状态错乱。
+  const prev = BATCHED_OPS[op.id];
+  if (prev && prev.running) {
+    toast('已有同类批量操作在进行，请等它结束', 'warn');
+    return null;
+  }
   BATCHED_OPS[op.id] = op;
   const progress = () => { if (cfg.onProgress) cfg.onProgress(op); };
   progress();
@@ -905,7 +921,18 @@ async function api(url, opts){
   if (!h.has('X-Requested-With')) h.set('X-Requested-With', 'verify');
   o.headers = h;
   const r = await fetch(url, o);
-  if (r.status === 401) { showLogin(S.authMode); throw new Error('需要访问密码'); }
+  if (r.status === 401) {
+    // v4.6.22：先读响应体的真实原因。此前一律改写成「需要访问密码」并强制弹登录层，
+    // 结果「当前密码不正确」也被当成会话过期，改密码时会在设置页上盖出登录框。
+    let msg = '需要访问密码';
+    try { const j = await r.json(); if (j && j.error) msg = j.error; } catch(e) {}
+    // 凭据接口（登录/改密）的 401 是「密码不对」，不弹登录层。
+    const credEndpoint = /\/api\/(login|password(\/setup)?)$/.test(url.split('?')[0]);
+    if (!credEndpoint) showLogin(S.authMode);
+    const err = new Error(msg);
+    err.status = 401;
+    throw err;
+  }
   const ct = r.headers.get('content-type') || '';
   if (!r.ok) {
     let msg = '请求失败（' + r.status + '）';

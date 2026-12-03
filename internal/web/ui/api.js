@@ -1865,6 +1865,11 @@ function readSettingsRules(){
 
 async function saveSettings(){
   const vols = (S.scanPaths || []).slice();
+  // v4.6.22：空列表在后端表示「自动发现 /vol*」，与设置页「只扫这里列出的文件夹」
+  // 的文案相反——清空后保存会让用户以为不扫了，实际触发全卷索引。
+  if (!vols.length) {
+    if (!confirm('扫描目录为空时，应用会自动扫描所有 /vol* 卷（与本页「只扫列出的文件夹」的说明相反）。确定继续？')) return false;
+  }
   const excl = $('sExcl').value.split('\n').map(s => s.trim()).filter(Boolean);
   // v3.8.0：搜索规则取代旧匹配模式；忽略内容模式必须至少一个属性条件。
   const rules = readSettingsRules();
@@ -1877,6 +1882,12 @@ async function saveSettings(){
   if (wakeEnabled && !validQuietHours(wakeWindow)) { toast('唤醒时段格式应为 HH:MM-HH:MM，例如 04:00-08:00', 'err'); return; }
   // v3.9.6 修 S-08：叫醒硬盘从关→开违背睡眠友好，二次确认
   const wasWakeOn = !!(S.status && S.status.config && S.status.config.wake_enabled);
+  // v4.6.22：开启定时唤醒但时段留空时后端会 200 保存、引擎却永不执行（ParseQuietHours 判无效），
+  // 界面还会用默认时段回显——典型假成功，前端先挡住。
+  if (wakeEnabled && !String(wakeWindow || '').trim()) {
+    toast('开启定时唤醒前请填写唤醒时段（如 04:00-08:00）', 'err');
+    return false;
+  }
   if (!wasWakeOn && wakeEnabled && !confirm('开启「定时唤醒硬盘补扫」会违背睡眠友好设置，每天在设定时段叫醒硬盘对账。确定继续？')) return;
   const unifyExt = ($('sUnifyExt') ? $('sUnifyExt').value : 'off');
   // v3.9.6 修 S-18：统一扩展名会断链 + 重建缩略图/播放进度，二次确认
@@ -2215,9 +2226,13 @@ async function reportPrefOnTrash(paths){
     if (paths.includes(a.suggested)) {
       // 建议保留的文件反而被清理 = 改选
       entries.push({ group_key: a.group_key, suggested: a.suggested, chosen: paths.find(p => p !== a.suggested) || paths[0] });
-    } else if (paths.some(p => applied.some(b => b.group_key === a.group_key && b.suggested !== a.suggested)) || paths.some(p => !applied.some(b => b.suggested === p))) {
-      // 清理的是组内非保留文件 = 采纳（只记一次）
-      if (!entries.some(e => e.group_key === a.group_key)) {
+    } else {
+      // v4.6.22：采纳判定必须按组校验——旧实现只看「本次清理的路径里有没有非保留项」，
+      // 清一个无关文件就给所有建议组各记一次采纳，学习数据被批量污染。
+      const g = (S.groups || []).find(x => x.key === a.group_key);
+      const members = new Set(((g && g.files) || []).map(f => f.path));
+      const touched = paths.filter(p => members.has(p));
+      if (touched.length > 0 && !touched.includes(a.suggested) && !entries.some(e => e.group_key === a.group_key)) {
         entries.push({ group_key: a.group_key, suggested: a.suggested, chosen: '' });
       }
     }

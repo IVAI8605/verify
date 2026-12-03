@@ -78,13 +78,25 @@ func (s *Server) handleFileSearch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// 扫描后文件数可能变化，这里做一次轻量检查，必要时后台重建（旧索引继续服务）
-	s.searchIndex.RebuildIfStale(r.Context(), s.st.DB())
+	// 扫描后数据可能变化，这里做一次轻量检查，必要时重建（旧索引继续服务）。
+	// v4.6.23：重建放后台——此前在请求里同步跑全表 SELECT + 百万级排序，搜索会挂十几秒。
+	go s.searchIndex.RebuildIfStale(r.Context(), s.st.DB(), s.st.DataVersion())
 
 	res := s.searchIndex.Query(qp)
 	notice := ""
+	// v4.6.23：先把编译错误抛出去，再考虑回退——回退会覆盖 res，
+	// 非法正则/通配符被吞成「子串搜索」返回 0 条，与 v4.6.14 的 400 承诺相反。
+	if res.Err != nil {
+		writeJSON(w, 400, errorResponse{Error: "搜索模式无效：" + res.Err.Error()})
+		return
+	}
 	if !s.searchIndex.Ready() {
-		// 大库（超过内存上限）或索引仍在构建：回退 SQL 只支持子串，语义会放宽
+		// 大库（超过内存上限）或索引仍在构建：回退 SQL 只支持子串，语义会放宽。
+		// 正则/通配符在降级下无法等价实现，直接回 400 而不是静默按子串处理。
+		if qp.Mode != "substring" {
+			writeJSON(w, 400, errorResponse{Error: "索引未就绪（库较大），暂只支持子串搜索"})
+			return
+		}
 		res = s.searchSQLFallback(r.Context(), qp)
 		notice = "索引未就绪或超出内存上限，已回退数据库模糊匹配（仅支持子串）"
 	}

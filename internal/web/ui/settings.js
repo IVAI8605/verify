@@ -7,6 +7,8 @@
 // 结果组「转码」按钮只入队不执行（决策 C5），执行统一在本页发起。
 let tcLastErr = ''; // 转码队列读取失败的上一条错误，用于避免 3 秒轮询把同一个错刷满屏
 async function loadTranscode(){
+  // v4.6.22：切页后不再拉取/渲染——定时器可能在切页那一刻已排好。
+  if (S.tab !== 'transcode') return;
   try {
     const r = /** @type {TranscodeTasksResp} */ (await api('/api/transcode/status'));
     S.tcTasks = r.tasks || [];
@@ -18,6 +20,7 @@ async function loadTranscode(){
     const msg = (e && e.message) || String(e);
     if (msg !== tcLastErr) { toast('读取转码队列失败：' + msg, 'err'); tcLastErr = msg; }
   }
+  if (S.tab !== 'transcode') return;
   renderTranscode();
 }
 
@@ -108,7 +111,7 @@ function renderTranscode(){
 let tcPollTimer = 0;
 function scheduleTranscodePoll(){
   clearTimeout(tcPollTimer);
-  if (S.tab !== 'transcode') return;
+  if (S.tab !== 'transcode' || document.hidden) return;
   const active = (S.tcTasks || []).some(t => t.status === 'running' || t.status === 'waiting');
   if (!active) return;
   tcPollTimer = setTimeout(() => { loadTranscode(); }, 3000);
@@ -172,6 +175,8 @@ function transcodeExportFailures(){
 const IMPORT_PAGE = 200; // 详情页每次渲染的组数，防止大导入把 DOM 撑爆
 
 async function loadImport(){
+  // v4.6.22：首屏渲染也要判页签——异步删除/上传完成后切页，会把导入页画到当前页。
+  if (S.tab !== 'import') return;
   S.loading = true; renderImport();
   try {
     const r = /** @type {ImportSessionsResp} */ (await api('/api/import/sessions'));
@@ -181,6 +186,8 @@ async function loadImport(){
 }
 
 async function loadImportGroups(id){
+  // v4.6.22：同上，首屏渲染也判页签。
+  if (S.tab !== 'import') return;
   S.loading = true; renderImport();
   try {
     // v4.6.12：按页拉取。旧实现不传 page/page_size，后端一次返回会话全部组，
@@ -405,7 +412,10 @@ async function saveSettingsPresets(list){
     await postJSON('/api/settings', { search_presets: list });
     toast('规则预设已保存', 'ok');
     await refreshStatus();
-    renderSettings();
+    // v4.6.22：只重绘预设列表——整页 renderSettings() 会用已保存配置重建所有输入框，
+    // 把用户在其它表单里未保存的改动（含刚加的扫描目录）静默回滚。
+    const box = $('sPresetList');
+    if (box) box.innerHTML = presetListHtml((((S.status || {}).config || {}).search_presets) || []);
   } catch(e) { toast(e.message, 'err'); }
 }
 
@@ -413,7 +423,17 @@ async function saveSettingsPreset(){
   const name = ($('sPresetName') ? $('sPresetName').value.trim() : '');
   if (!name) { toast('请填写预设名称', 'err'); return; }
   const list = (((S.status || {}).config || {}).search_presets || []).slice();
-  list.push({ name, rules: readSettingsRules() });
+  // v4.6.22：后端按名称（小写）去重且只保留前 20 条，同名追加会被静默丢弃（假成功）。
+  // 前端先按同名覆盖、并显式挡住超限。
+  const lower = name.toLowerCase();
+  const idx = list.findIndex(p => String(p.name || '').toLowerCase() === lower);
+  if (idx >= 0) {
+    if (!confirm('预设「' + list[idx].name + '」已存在，用当前规则覆盖它？')) return;
+    list[idx] = { name: list[idx].name, rules: readSettingsRules() };
+  } else {
+    if (list.length >= 20) { toast('最多 20 条预设，请先删除不用的', 'err'); return; }
+    list.push({ name, rules: readSettingsRules() });
+  }
   await saveSettingsPresets(list);
 }
 
@@ -644,7 +664,7 @@ function renderSettings(){
         <div class="field"><label>多久没人用算闲置（分钟）</label><input id="sBrokenIdle" type="number" min="1" max="720" value="${c.broken_idle_minutes||10}"><span class="help">这段时间内没有打开过这个页面，才算没人用</span></div>
         <div class="field"><label>一次检查多少个</label><input id="sBrokenBatch" type="number" min="10" max="5000" value="${c.broken_batch||200}"><span class="help">查完这一批就退出，下次接着来；磁盘正忙时会自动让路</span></div>
         <div class="field"><label>每天定时唤醒硬盘补一次</label><label class="checkline"><input type="checkbox" id="sWakeEnabled"${c.wake_enabled === true ? ' checked' : ''}> 在下面的时间段里叫醒硬盘对账</label><span class="help"><b>默认关闭，开了会叫醒硬盘。</b>开启后每天在设定时段里补一次增量，保证打开软件就能直接勾选；时段结束自动停，硬盘可以继续睡</span></div>
-        <div class="field"><label>唤醒时段</label><input id="sWakeWindow" placeholder="04:00-08:00" value="${esc(c.wake_window || '04:00-08:00')}"><span class="help">格式 时:分-时:分，可以跨零点；建议放在夜里最闲的时候</span></div>
+        <div class="field"><label>唤醒时段</label><input id="sWakeWindow" placeholder="04:00-08:00" value="${esc(c.wake_window || '')}"><span class="help">格式 时:分-时:分，可以跨零点；建议放在夜里最闲的时候（开启定时唤醒时必须填写）</span></div>
         <div class="checkline"><input id="sWatch" type="checkbox" ${c.watch?'checked':''}><label for="sWatch">实时监控文件变化</label><span class="hint">文件一有增删改就更新，不用等下一轮扫描。<b>注意：从关到开并保存设置，会立刻自动触发一次补扫</b>，大库下会占用一段时间磁盘</span></div>
       </div></section>
       <section class="set-pane" data-pane="basis"${(S.setPane || 'perf') === 'basis' ? '' : ' hidden'}><div class="set-col">
@@ -703,7 +723,7 @@ function renderSettings(){
             <option value="0"${c.audio_window_seconds === 0 ? ' selected' : ''}>全片（最准，最慢）</option>
           </select>
           <span class="help">改档会清空旧音频指纹，下次扫描重算；不影响视频与图片指纹</span></div>
-        <div class="field"><label>视频画面容差（0–64）</label><input id="sPhash" type="number" min="0" max="64" value="${c.phash_hamming||10}"><span class="help">相似视频和相同片头用。数字越大越宽松，越小越严格</span></div>
+        <div class="field"><label>视频画面容差（0–64）</label><input id="sPhash" type="number" min="0" max="64" value="${c.phash_hamming??10}"><span class="help">相似视频和相同片头用。数字越大越宽松，越小越严格</span></div>
         <div class="field"><label>图片画面容差（0–64）</label><input id="sImgHamming" type="number" min="0" max="64" value="${c.img_hamming ?? 10}"><span class="help">只影响相似图片页。数字越大越宽松，越小越严格；已经算好的不用重算</span></div>
         <div class="checkline"><label>扩展名统一写法</label><select id="sUnifyExt" style="margin:0 var(--space-xs)"><option value="off"${c.unify_ext!=='jpg'&&c.unify_ext!=='jpeg'?' selected':''}>不动（默认）</option><option value="jpg"${c.unify_ext==='jpg'?' selected':''}>统一成 .jpg</option><option value="jpeg"${c.unify_ext==='jpeg'?' selected':''}>统一成 .jpeg</option></select><span class="hint">把 jpeg/jpe/jfif/tiff/divx/dib/htm/mpeg 这些少见的写法改成标准写法。<b>默认关闭</b>——网页、播放列表、脚本按路径引用会断链，媒体库会重建缩略图、播放进度归零。建议只在纯素材归档目录开。mkv/mp4/ts/m4a 这类含义不同的扩展名不会动。</span></div>
         <div class="checkline"><input id="sHW" type="checkbox" ${c.hardware_decode!==false?'checked':''}><label for="sHW">用核显加速视频分析</label><span class="hint">核显不可用时自动退回 CPU，不会失败</span></div>
@@ -1190,9 +1210,15 @@ function healthRunning(){
 
 async function loadHealth(){
   const h = healthState();
+  // v4.6.22：记录发起时的类别与代次。多次 await 期间用户可能切页或切换类别，
+  // 旧结果必须丢弃——否则会把健康页画到别的页面，或把两个类别的行混在一起。
+  const gen = (h.gen || 0) + 1; h.gen = gen;
+  const startKind = h.kind;
+  const stale = () => h.gen !== gen || S.tab !== 'health' || h.kind !== startKind;
   h.loading = true; renderHealth();
   try {
     const st = /** @type {HealthStatusResp} */ (await api('/api/health/status'));
+    if (stale()) return;
     h.progress = st.progress || null;
     h.counts = st.counts || {};
     h.uncertain = st.uncertain || {};
@@ -1230,11 +1256,16 @@ async function loadHealth(){
       renderHealth();
       return;
     }
+    if (stale()) return;
     h.items = r.items;
     h.total = r.total || 0;
-    h.sel.clear();
-    // 原因 key 跨类别不通用，重新加载时必须清掉筛选，避免筛出空列表。
-    h.reasonFilter = '';
+    // v4.6.22：只有切换类别时才清勾选/原因筛选——后台刷新（SSE）不该清掉用户的选择。
+    if (h.loadedKind !== h.kind) {
+      h.sel.clear();
+      // 原因 key 跨类别不通用，重新加载时必须清掉筛选，避免筛出空列表。
+      h.reasonFilter = '';
+      h.loadedKind = h.kind;
+    }
     h.missing = [];
     h.complete = false;
     // v3.10.2：所有类别都一次显示全部条目，不再让用户为几万条反复点「加载更多」。
@@ -1443,7 +1474,9 @@ function syncHealthSel(){
   const hint = $('healthSelHint');
   if (hint) hint.textContent = h.sel.size ? '已选 ' + h.sel.size + ' 个' : '';
   // v3.10.5：扫描/检测进行中即便勾选也要保持禁用，否则用户会以为能操作。
-  const blocked = !!opsBlockedReason();
+  // v4.6.22：批量操作进行中同样要保持禁用——勾选一行会重跑本函数并把按钮重新启用，
+  // 用户能启动第二个批次覆盖进度与取消目标。
+  const blocked = !!opsBlockedReason() || !!(h.op && h.op.running);
   document.querySelectorAll('[data-sel-needs]').forEach(b => { b.disabled = !h.sel.size || blocked; });
 }
 

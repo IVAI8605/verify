@@ -191,7 +191,7 @@ func (s *Server) handleSearchSelection(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "目录不在扫描范围内"})
 		return
 	}
-	s.searchIndex.RebuildIfStale(r.Context(), s.st.DB())
+	s.searchIndex.RebuildIfStale(r.Context(), s.st.DB(), s.st.DataVersion())
 	if !s.searchIndex.Ready() {
 		// 降级模式下没有稳定结果集，全选凭据无从谈起，让前端退回「只选已加载页」。
 		writeJSON(w, http.StatusConflict, errorResponse{Error: "索引未就绪，暂不支持全选全部结果"})
