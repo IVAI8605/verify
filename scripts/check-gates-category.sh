@@ -557,3 +557,60 @@ if [ -z "$g24_bad" ]; then
 else
 	bad "监控协程未被 Close 等待：$g24_bad"
 fi
+
+printf '[类别门禁 G25 GetFileByPath 必须同时判 err 与 nil]\n'
+# 类别（第十九轮审计，中危）：GetFileByPath 对「不在索引」返回 (nil, nil)，
+# 只判 err != nil 会把「查无此行」当成功——retain 打分收进伪造路径、
+# 改名修补把失败报成功（v4.6.23 引入两处、v4.6.28 引入一处）。
+# 只看调用点；判定「同一行或紧随其后 3 行内出现对返回值的 nil 判定」
+# （`err != nil` 不算——它正是要防的那个写法）。上一行写 allow-nil-later 可豁免。
+g25_hits=""
+for f in $(grep -rlE 'GetFileByPath\(' internal/ --include='*.go' | grep -v '_test.go'); do
+	awk -v file="$f" '
+		{
+			if (prev_raw ~ /allow-nil-later/ && $0 ~ /GetFileByPath\(/) {
+				prev_raw = $0
+				next
+			}
+			prev_raw = $0
+			if ($0 ~ /^[[:space:]]*func .*GetFileByPath\(/) next
+			if ($0 ~ /GetFileByPath\(/) { line=NR; text=$0; window=$0; got=1; next }
+			if (got && NR<=line+3) {
+				window = window " " $0
+				if (NR == line+3) {
+					ok = 0
+					n = split(window, parts, " ")
+					for (i = 1; i < n; i++) {
+						if ((parts[i+1] == "==" || parts[i+1] == "!=") && parts[i+2] ~ /^nil/) {
+							if (parts[i] != "err") ok = 1
+						}
+					}
+					if (!ok) print file ":" line ":" text
+					got = 0
+				}
+			}
+		}
+	' "$f"
+done > /tmp/g25.out 2>/dev/null
+g25_hits=$(cat /tmp/g25.out 2>/dev/null || true)
+if [ -z "$g25_hits" ]; then
+	ok "GetFileByPath 的调用点都判了 nil"
+else
+	bad "GetFileByPath 只判 err 不判 nil（查无此行会被当成功）："
+	printf '%s\n' "$g25_hits" | head -5
+fi
+
+printf '[类别门禁 G26 applog 写路径不得用 log 包]\n'
+# 类别（第十九轮审计，中危）：flushLocked 持 mu 时 log.Printf 会经 main 的
+# SetOutput(applog.Out()) 回到 Writer.Write 再抢同一把锁——非重入 mutex 死锁。
+g26_hits=$(awk '
+	/^func \(w \*Writer\) (flush|rotate|Write)/ { infn=1 }
+	infn && /^}/ { infn=0 }
+	infn && /log\.Printf/ { print FILENAME ":" NR ":" $0 }
+' internal/applog/applog.go || true)
+if [ -z "$g26_hits" ]; then
+	ok "applog 写路径未用 log 包（避免重入死锁）"
+else
+	bad "applog 持锁路径里出现 log.Printf（会重入 Writer 死锁）："
+	printf '%s\n' "$g26_hits" | head -5
+fi

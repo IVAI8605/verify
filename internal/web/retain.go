@@ -59,7 +59,10 @@ func (s *Server) handleRetainScore(w http.ResponseWriter, r *http.Request) {
 			if !s.e.ValidPath(f.Path) {
 				continue
 			}
-			if _, err := s.st.GetFileByPath(r.Context(), f.Path); err != nil {
+			row, err := s.st.GetFileByPath(r.Context(), f.Path)
+			if err != nil || row == nil {
+				// v4.6.29：GetFileByPath 对「不在索引」返回 (nil, nil)——
+				// 只判 err 会让「磁盘存在但未扫描」的路径照样进打分集。
 				continue
 			}
 			f.Broken = broken[f.Path]

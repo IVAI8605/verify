@@ -390,7 +390,8 @@ func (e *Engine) syncRenamedIndex(ctx context.Context, pairs [][2]string) bool {
 		allOK := true
 		for _, p := range pairs {
 			e.UpdatePath(p[1])
-			if _, gerr := e.st.GetFileByPath(ctx, p[1]); gerr != nil {
+			// v4.6.29：同上——(nil, nil) 表示查无此行，必须算修补失败。
+			if row, gerr := e.st.GetFileByPath(ctx, p[1]); gerr != nil || row == nil {
 				allOK = false
 				applog.Warn("改名后索引补录失败：%s（%v）", p[1], gerr)
 			}

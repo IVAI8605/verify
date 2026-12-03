@@ -132,6 +132,11 @@ func (w *Watcher) watchRoot(root string) bool {
 
 	count := 0
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		// v4.6.29：大卷遍历分钟级，Close 必须能在秒级返回——遍历途中
+		// 检查关闭，命中即整棵跳过（Close 后不再写库）。
+		if w.isClosed() {
+			return fs.SkipAll
+		}
 		if err != nil {
 			return nil
 		}
@@ -172,6 +177,7 @@ func (w *Watcher) setPollOnly() {
 }
 
 // setPollOnly 切换到兜底轮询模式（目录过多或 inotify 配额耗尽）。
+// 调用方应在降级瞬间发告警（pollWarned 只保证「只发一次」）。
 
 // warnAddFail 按 root 限流（30 秒一次）地记录「目录添加失败」。
 func (w *Watcher) warnAddFail(root, path string, err error) {
@@ -433,9 +439,12 @@ func (w *Watcher) periodicLoop() {
 			// 但必须留下降级痕迹，否则「监控丢了」无人知晓。
 			w.mu.Lock()
 			pollOnly := w.pollOnly
-			w.mu.Unlock()
-			if pollOnly && !w.pollWarned {
+			warned := w.pollWarned
+			if pollOnly && !warned {
 				w.pollWarned = true
+			}
+			w.mu.Unlock()
+			if pollOnly && !warned {
 				applog.Warn("inotify 监控已失效（目录过多或配额耗尽），退化为 10 分钟兜底轮询")
 			}
 			// v4.6.13：恢复静默时段/休眠友好门禁，避免半夜被补偿扫描唤醒磁盘

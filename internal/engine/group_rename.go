@@ -269,7 +269,9 @@ func (e *Engine) RenameOne(ctx context.Context, path, newName string, opts ...Op
 		// 修好了就按成功返回——否则调用方只会收到 400，task_id/newPath 都被丢掉，
 		// 用户既没有撤销入口，文件也在磁盘上改了名。修补也失败才报错。
 		e.UpdatePath(newPath)
-		if _, gerr := e.st.GetFileByPath(wctx, newPath); gerr == nil {
+		// v4.6.29：GetFileByPath 对「不在索引」返回 (nil, nil)，只判 err 会让
+		// 修补失败也按成功返回——必须同时判 row != nil。
+		if row, gerr := e.st.GetFileByPath(wctx, newPath); gerr == nil && row != nil {
 			applog.Info("改名后的索引已通过单路径补录修复：%s", newPath)
 			e.bumpVersion()
 			e.Bus.Publish(Event{Type: "update"})

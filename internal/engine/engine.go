@@ -2306,6 +2306,7 @@ func (e *Engine) UpdatePath(path string) {
 	info := fileInfoOf(path, vol, st)
 	cfg := e.cfg.Get()
 	cur := e.st.CurrentGeneration(ctx)
+	// allow-nil-later: 下方 changed 判定显式处理 old == nil，此处无需就地判定
 	old, _ := e.st.GetFileByPath(ctx, path)
 	id, err := e.st.UpsertOne(ctx, info, cur)
 	if err != nil {

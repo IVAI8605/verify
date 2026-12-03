@@ -47,9 +47,10 @@ type Runner struct {
 	// RenderNode 为探测到的 /dev/dri/renderD128 等渲染节点。
 	RenderNode string
 
-	// probeMu 保护 HWMode/RenderNode 的读写（v4.6.28）：
-	// DetectHW 在 RunnerReload 重建期间写旧对象，worker 同时读——atomic.Pointer
-	// 只管指针本身，不管旧对象内部字段，不加锁就是 data race。
+	// probeMu 保护 HWMode/RenderNode 的读写（v4.6.28 加，v4.6.29 修正注释）：
+	// 当前 RunnerReload 只在「新对象」上跑 DetectHW、旧对象冻结无并发写者，
+	// 但 atomic.Pointer 只管指针本身——任何路径把 DetectHW 挪到旧对象上
+	// （或值拷贝 Runner）都会立刻变成 data race，这把锁是防回归的。
 	probeMu sync.Mutex
 
 	// run 执行一次 ffmpeg 命令（name 固定为 r.FFmpeg），返回 stdout/stderr 与错误。
