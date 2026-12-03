@@ -33,6 +33,11 @@ func (s *Server) handlePhotoGroups(w http.ResponseWriter, r *http.Request) {
 	if groups == nil {
 		groups = []store.Group{}
 	}
+	// v4.6.35：与视频/片头/模糊分组同口径——裁剪到当前扫描目录，
+	// 否则缩小 volumes 后照片页仍列出卷外旧文件。
+	groups = filterGroupsByRoots(groups, cfg.Volumes)
+	// total 随之对齐（裁剪后才是页面实际可见数）。
+	total = int64(len(groups))
 	groups = sortGroupsQ(groups, r)
 	groups = s.attachTagsForPage(r, groups)
 	writeJSON(w, 200, groupsMediaResponse{Groups: groups, Total: int64(total), Threshold: threshold})

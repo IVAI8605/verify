@@ -680,3 +680,17 @@ if [ -n "$hdr_line" ] && [ -n "$csv_line" ] && [ "$hdr_line" -gt "$csv_line" ]; 
 else
 	bad "handleExport 的响应头早于 CSV 落盘（失败时返回坏响应）：头行=$hdr_line 写行=$csv_line"
 fi
+
+printf '[类别门禁 G31 兜底轮询必须门控在降级状态]\n'
+# 类别（第二十四轮审计，中危）：pollTicker 分支此前无条件 compensate——
+# inotify 健康时每 pollEvery（默认 10 分钟）就全量扫一遍，与「仅监控失效时兜底」相反。
+g31_body=$(awk '/^func \(w \*Watcher\) periodicLoop/,/^}/' internal/watch/watch.go || true)
+g31_poll=$(printf '%s\n' "$g31_body" | grep -n 'pollOnly :=' | head -1 | cut -d: -f1)
+g31_comp=$(printf '%s\n' "$g31_body" | grep -n 'w.compensate()' | head -1 | cut -d: -f1)
+# pollOnly 读取之后、compensate 之前必须出现 !pollOnly 门控。
+g31_guard=$(printf '%s\n' "$g31_body" | sed -n "$((g31_poll + 1)),${g31_comp}p" | grep -c '!pollOnly' || true)
+if [ -n "$g31_poll" ] && [ -n "$g31_comp" ] && [ "$g31_poll" -lt "$g31_comp" ] && [ "${g31_guard:-0}" -ge 1 ]; then
+	ok "periodicLoop 的 compensate 门控在 pollOnly 降级状态"
+else
+	bad "periodicLoop 的 compensate 未门控 pollOnly（inotify 健康时也会全量扫）：guard=$g31_guard"
+fi

@@ -289,6 +289,12 @@ func (e *Engine) planHealthRenames(paths []string, kind health.Kind, opt health.
 		}
 		// v4.6.34：占用表按小写归一——大小写不敏感卷（CIFS/NTFS）上 X 与 x
 		// 是同一个文件，两个不同源文件分别改名到 X/x 会互相覆盖。
+		// v4.6.35：大小写敏感卷上仅大小写不同的两个目标不应判冲突——
+		// 先做 EqualFold 放行（candidate 与自己的源同名=原地改名），再归一 key。
+		if strings.EqualFold(j.target, j.path) {
+			used[strings.ToLower(j.target)] = true
+			continue
+		}
 		key := strings.ToLower(j.target)
 		if used[key] {
 			j.target = health.UniquePath(filepath.Dir(j.path), filepath.Base(j.target), func(candidate string) bool {
@@ -666,6 +672,9 @@ func (e *Engine) UndoHealthTask(ctx context.Context, taskID int64) (*HealthOpRes
 			// mtime 早于审计时间」作为「就是原来那份」的判据。
 			if oi, origErr := os.Lstat(it.OriginalPath); origErr == nil {
 				// audit_log.timestamp 是 Unix 秒（rename_recover.go 同口径）。
+				// 注：理论上同一秒内外部建回同名文件（mtime==timestamp）仍会
+				// 放行假「已撤销」——秒级时间戳无法区分，代理建议的 >= 会把
+				// 同秒内合法撤销也拦下（测试即秒级），权衡后保留 >。
 				if oi.ModTime().Unix() > it.Timestamp {
 					res.Failed++
 					res.Items = append(res.Items, HealthOpItem{

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"verify/internal/applog"
@@ -38,6 +39,8 @@ type Watcher struct {
 	closed     bool
 	// wg 跟踪 New 起的后台协程，Close 等它们退出（v4.6.28）。
 	wg sync.WaitGroup
+	// watchSpawns 统计目录创建风暴时在飞的 watchRoot 挂载数（v4.6.35）。
+	watchSpawns atomic.Int64
 	// lastAddWarn 按 root 限制「目录添加失败」日志的频率，避免权限问题刷屏。
 	lastAddWarn map[string]time.Time
 	// dirtyAll 表示有事件被丢弃（待处理表溢出或 inotify 队列溢出），
@@ -235,9 +238,20 @@ func (w *Watcher) loop() {
 			switch ev.Op {
 			case fsnotify.Create:
 				if fi, err := os.Lstat(ev.Name); err == nil && fi.IsDir() {
-					// 递归挂载一棵新目录可能要遍历很久，放后台避免阻塞事件循环：
-					// 同步执行期间所有卷的事件都堵在 fsnotify 缓冲里，容易直接溢出。
-					go w.watchRoot(ev.Name)
+					// v4.6.35：目录创建风暴（解压/rsync）下 watchRoot 无上限并发 spawn，
+					// 每个都对整棵子树 WalkDir + inotify Add——加在飞上限，超限交给补偿扫描。
+					if w.watchSpawns.Load() >= 8 {
+						applog.Warn("目录创建事件过多，%d 个在飞挂载已达上限，跳过 %s（交给补偿扫描）", w.watchSpawns.Load(), ev.Name)
+						w.markDirty()
+					} else {
+						w.watchSpawns.Add(1)
+						// 递归挂载一棵新目录可能要遍历很久，放后台避免阻塞事件循环：
+						// 同步执行期间所有卷的事件都堵在 fsnotify 缓冲里，容易直接溢出。
+						go func() {
+							defer w.watchSpawns.Add(-1)
+							w.watchRoot(ev.Name)
+						}()
+					}
 					// v4.6.12：新建目录里已有文件（watchRoot 完成前写入）不会逐个报事件，
 					// 补一次定向重扫；失败必须置 dirtyAll 让 debounceLoop 触发补偿全扫，
 					// 否则事件已消费、索引未补、无任何告警。
@@ -377,9 +391,11 @@ func (w *Watcher) periodicLoop() {
 		if cfg.SleepFriendly && !w.e.DuringScan() {
 			volEvery = 10 * time.Minute
 		}
+		// v4.6.35：pollEvery<=0 表示用户关闭兜底轮询——此前回落成 10 分钟，
+		// 与设置页「0 关闭」的承诺相反。
 		pollEvery := time.Duration(cfg.PollMinutes) * time.Minute
-		if pollEvery <= 0 {
-			pollEvery = 10 * time.Minute
+		if pollEvery < 0 {
+			pollEvery = 10 * time.Minute // 负值按默认兜底
 		}
 		if volTicker == nil || lastVol != volEvery || lastPoll != pollEvery {
 			if volTicker != nil {
@@ -389,8 +405,22 @@ func (w *Watcher) periodicLoop() {
 				pollTicker.Stop()
 			}
 			volTicker = time.NewTicker(volEvery)
-			pollTicker = time.NewTicker(pollEvery)
+			if pollEvery > 0 {
+				if pollTicker != nil {
+					pollTicker.Stop()
+				}
+				pollTicker = time.NewTicker(pollEvery)
+			} else if pollTicker != nil {
+				pollTicker.Stop()
+				pollTicker = nil
+			}
 			lastVol, lastPoll = volEvery, pollEvery
+		}
+		// pollEvery==0（用户关闭兜底）时 pollC 为 nil channel，select 收到
+		// nil channel 会永久阻塞——等价于该 case 不存在，不会 panic。
+		var pollC <-chan time.Time
+		if pollTicker != nil {
+			pollC = pollTicker.C
 		}
 		select {
 		case <-volTicker.C:
@@ -430,7 +460,7 @@ func (w *Watcher) periodicLoop() {
 					}
 				}
 			}
-		case <-pollTicker.C:
+		case <-pollC:
 			if w.isClosed() {
 				return
 			}
@@ -449,6 +479,12 @@ func (w *Watcher) periodicLoop() {
 			}
 			// v4.6.13：恢复静默时段/休眠友好门禁，避免半夜被补偿扫描唤醒磁盘
 			// （与上面 volTicker 分支同口径）。
+			// v4.6.35：兜底轮询只在 inotify 真正降级时补偿——此前无条件
+			// compensate，inotify 健康时每 pollEvery（默认 10 分钟）就全量扫一遍，
+			// 与「仅监控失效时兜底」的语义相反。
+			if !pollOnly {
+				continue
+			}
 			if !w.cfg.Get().AutoScanAllowed(time.Now()) {
 				continue
 			}

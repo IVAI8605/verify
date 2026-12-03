@@ -380,7 +380,11 @@ func (s *Store) ClearHealthResultsKeep(ctx context.Context, kind string, keep []
 	if _, err := tx.ExecContext(ctx, `DELETE FROM health_results WHERE kind=?`, kind); err != nil {
 		return err
 	}
+	now := time.Now().Unix()
 	for _, r := range keep {
+		if r.DetectedAt == 0 {
+			r.DetectedAt = now // 与 Append/Replace 同口径兜底
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO health_results(kind,path,reason,detail,size,suggest,reasons,detected_at)
 			VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(kind,path) DO UPDATE SET
 			reason=excluded.reason, detail=excluded.detail, size=excluded.size,

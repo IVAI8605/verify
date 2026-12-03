@@ -2491,6 +2491,13 @@ func (e *Engine) videoWorker() {
 	for {
 		var id int64
 		if pending != 0 {
+			// v4.6.35：pending 分支也要查 workerStop——否则 Close 恰好落在
+			// 闸门冲突等待期时，还会再跑一条 ffmpeg。
+			select {
+			case <-e.workerStop:
+				return
+			default:
+			}
 			id, pending = pending, 0
 		} else {
 			select {

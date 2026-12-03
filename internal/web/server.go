@@ -45,7 +45,7 @@ import (
 //go:embed ui
 var uiFS embed.FS
 
-const Version = "4.6.34"
+const Version = "4.6.35"
 
 type Server struct {
 	e       *engine.Engine
@@ -1582,7 +1582,10 @@ func (s *Server) handleIntroReanalyze(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Seconds int `json:"seconds"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: friendlyDecodeError(err)})
+		return
+	}
 	cfg := s.cfg.Get()
 	n := body.Seconds
 	if n < 1 || n > 300 {

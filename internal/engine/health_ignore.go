@@ -40,7 +40,7 @@ func (e *Engine) IgnoreHealthFiles(ctx context.Context, kind string, paths []str
 			Path: p, Kind: kind, Size: fi.Size(), Mtime: fi.ModTime().Unix(), Reason: "user",
 		}, kind, p); err != nil {
 			res.Failed++
-			res.Items = append(res.Items, HealthOpItem{Path: p, Error: "写入忽略标记失败：" + err.Error()})
+			res.Items = append(res.Items, HealthOpItem{Path: p, Error: "写入忽略标记或删除结论失败：" + err.Error()})
 			continue
 		}
 		res.Done++
