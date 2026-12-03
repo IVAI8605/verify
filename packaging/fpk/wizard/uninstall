@@ -1,0 +1,18 @@
+[
+  {
+    "stepTitle": "卸载选项",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "卸载会移除应用本体。你的<b>索引库、隔离区记录、访问密码、日志</b>都在应用数据目录（<code>@appdata/verify</code>）里，<b>默认保留</b>——重新安装后可直接继续用。"
+      },
+      {
+        "type": "switch",
+        "field": "wizard_purge_data",
+        "label": "同时删除应用数据（索引库、隔离区记录、密码、日志）",
+        "initValue": "false",
+        "helpText": "勾选后卸载将<b>永久删除</b> <code>@appdata/verify</code> 下的全部数据，无法恢复（隔离区里待恢复的文件也会一起删掉）。只想升级或重装请<b>不要</b>勾选。"
+      }
+    ]
+  }
+]

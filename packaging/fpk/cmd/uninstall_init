@@ -1,11 +1,48 @@
 #!/bin/bash
 
 ### 卸载前钩子：fnpack 1.2.3 实测要求本文件必须存在（缺失会导致打包失败）。
-### 卸载不主动删除用户数据目录（系统会保留 var/），也不修改 GRUB / 内核参数（v3.11.0），
-### 只留一行时间戳避免静默空跑。
+### v4.8.2：支持「卸载时可选删除应用数据」——wizard/uninstall 的 wizard_purge_data
+### 默认关闭；只有用户显式勾选才删 @appdata/verify，否则一律保留（与旧行为一致）。
+### 绝不修改 GRUB / 内核参数（v3.11.0 约定）。
 
-MSG="$(date '+%Y-%m-%d %H:%M') uninstall_init：卸载前无额外动作（保留数据目录，不修改 GRUB/内核参数）"
+PURGE="${wizard_purge_data:-false}"
+
+# 归一化布尔：向导可能给 true/1/on/yes。
+case "$(printf '%s' "$PURGE" | tr '[:upper:]' '[:lower:]')" in
+    true|1|on|yes) PURGE=1 ;;
+    *) PURGE=0 ;;
+esac
+
+MSG="$(date '+%Y-%m-%d %H:%M') uninstall_init：purge_data=${PURGE}（未勾选则保留数据目录；不改 GRUB/内核参数）"
 echo "$MSG" >> /tmp/verify-fpk-hook.log 2>/dev/null
 [ -n "${TRIM_TEMP_LOGFILE}" ] && echo "$MSG" >> "${TRIM_TEMP_LOGFILE}" 2>/dev/null
+
+if [ "$PURGE" = "1" ]; then
+    # 安全边界：只删 @appdata/verify 这一层，且路径必须严格匹配，绝不递归到 /vol1/@appdata 之外。
+    # 隔离区里的用户文件在各自卷的 .verify-trash 下，不在 @appdata 内，这里不会碰它们。
+    DATA_DIR=""
+    if [ -n "${TRIM_PKGVAR:-}" ]; then
+        # TRIM_PKGVAR 形如 .../@appdata/verify/var 或 .../@appdata/verify；统一取 @appdata/verify
+        case "${TRIM_PKGVAR}" in
+            */@appdata/*) DATA_DIR="${TRIM_PKGVAR%%/@appdata/*}/@appdata/verify" ;;
+        esac
+    fi
+    case "$DATA_DIR" in
+        */@appdata/verify)
+            if [ -d "$DATA_DIR" ]; then
+                echo "$(date '+%Y-%m-%d %H:%M:%S') uninstall_init：用户选择删除应用数据，正在删除 ${DATA_DIR}" >> /tmp/verify-fpk-hook.log 2>/dev/null
+                [ -n "${TRIM_TEMP_LOGFILE}" ] && echo "正在删除应用数据：${DATA_DIR}" >> "${TRIM_TEMP_LOGFILE}" 2>/dev/null
+                rm -rf "$DATA_DIR" 2>/dev/null
+                if [ -d "$DATA_DIR" ]; then
+                    echo "$(date '+%Y-%m-%d %H:%M:%S') 删除未完全成功（可能权限不足），残留 ${DATA_DIR} 需手工清理" >> /tmp/verify-fpk-hook.log 2>/dev/null
+                    [ -n "${TRIM_TEMP_LOGFILE}" ] && echo "警告：应用数据未完全删除，残留 ${DATA_DIR}" >> "${TRIM_TEMP_LOGFILE}" 2>/dev/null
+                fi
+            fi
+            ;;
+        *)
+            echo "$(date '+%Y-%m-%d %H:%M:%S') 拒绝删除：数据目录路径未通过安全校验（TRIM_PKGVAR=${TRIM_PKGVAR:-空}）" >> /tmp/verify-fpk-hook.log 2>/dev/null
+            ;;
+    esac
+fi
 
 exit 0

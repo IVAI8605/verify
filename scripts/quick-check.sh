@@ -227,7 +227,7 @@ echo "[打包脚本回归]"
 pk_fail=""
 pk_missing=""
 pk_ran=0
-for t in packaging/fpk-tests/test_install_callback.sh packaging/fpk-tests/test_main.sh; do
+for t in packaging/fpk-tests/test_install_callback.sh packaging/fpk-tests/test_main.sh packaging/fpk-tests/test_uninstall_purge.sh; do
 	if [ ! -f "$t" ]; then
 		pk_missing="$pk_missing $t"
 		continue

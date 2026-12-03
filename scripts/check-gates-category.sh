@@ -1076,6 +1076,21 @@ else
 	bad "前端缺 apiURL/__API_BASE__（网关下 /api 会绕过前缀）"
 fi
 
+printf '[类别门禁 G57 卸载可选删数据=默认保留+路径守护]\n'
+# 类别（2026-12-04）：卸载页新增「删除应用数据」可选项，但默认必须保留、且删除仅限
+# @appdata/verify（防越界删到用户其它目录）。
+if [ -f packaging/fpk/wizard/uninstall ] && grep -q 'wizard_purge_data' packaging/fpk/wizard/uninstall 2>/dev/null; then
+	ok "wizard/uninstall 含 wizard_purge_data"
+else
+	bad "缺 wizard/uninstall 或 wizard_purge_data 字段"
+fi
+if grep -q 'wizard_purge_data' packaging/fpk/cmd/uninstall_init 2>/dev/null && \
+   grep -q '\*/@appdata/verify' packaging/fpk/cmd/uninstall_init 2>/dev/null; then
+	ok "uninstall_init 读向导变量且路径守护到 @appdata/verify"
+else
+	bad "uninstall_init 未读 wizard_purge_data 或缺 @appdata/verify 路径守护"
+fi
+
 printf '\n按类别门禁：%d 项通过，%d 项失败\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
 exit $fail
