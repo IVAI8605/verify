@@ -127,7 +127,10 @@ status() {
         # v4.6.47：kill -0 只判进程活着，不判它是 verify——pidfile 残留且 PID
         # 被无关进程复用时，start/status 都报「运行中」而 18898 无人监听。
         # 与 stop_process 同口径：cmdline 必须含 verify。
-        if check_process "${pid}" && grep -aq "verify" "/proc/${pid}/cmdline" 2>/dev/null; then
+        # v4.6.48：cmdline 任一字段的 basename 为 verify 即认——裸 grep verify 会
+        # 匹配碰巧含该字样的无关进程（另一套安装、跑着 grep verify 的脚本）；
+        # 只判首字段又会漏掉解释器形态（bash -c "exec .../verify --data ..."）。
+        if check_process "${pid}" && tr '\0' '\n' < "/proc/${pid}/cmdline" 2>/dev/null | grep -qE '(^|/)verify$'; then
             return 0
         else
             # Process is not running (or not verify) but pidfile exists - clean it up

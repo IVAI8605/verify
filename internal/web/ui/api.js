@@ -1814,7 +1814,15 @@ async function doExport(format, scope){
     a.download = name;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-    toast('CSV 已导出', 'ok');
+    // v4.6.48：后端有截断上限（reportMaxGroups=3000），被截断时必须说清楚——
+    // 否则用户拿到前 3000 组却以为全量了，决策依据缺失（HTML 报告与规则搜索
+    // 导出都有提示，唯独主导出没有，前后端口径不一致）。
+    if (r.headers.get('X-Verify-Truncated')) {
+      const lim = r.headers.get('X-Verify-Truncated-Limit') || '';
+      toast('已导出前 ' + lim + ' 组（超出上限已截断），请用类型/关键字/目录收窄后分批导出', 'warn', 6000);
+    } else {
+      toast('CSV 已导出', 'ok');
+    }
   } catch(e) { toast(e.message, 'err'); }
 }
 

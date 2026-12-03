@@ -2566,11 +2566,13 @@ func (e *Engine) videoWorker() {
 		select {
 		case <-pauseDone:
 		case <-time.After(30 * time.Minute):
-			// v4.6.47：必须 return——只打日志会落到后面的分析闭包，用户明确暂停
-			// 30 分钟 worker 仍起 ffmpeg（语义被打破，且「放弃」日志与实际相反）。
+			// v4.6.48：放弃该条目但 worker 必须继续——return 会杀掉整个协程
+			// （videoWorker 只在 New() 起一次，无重启逻辑），之后所有视频/片头指纹
+			// 任务无人消费，队列灌满后静默丢任务，视频分析子系统整体停摆到重启。
 			applog.Warn("视频分析暂停超过 30 分钟，放弃当前条目（%d）", id)
 			doneGuard("done")
-			return
+			e.clearQueued(id)
+			continue
 		case <-e.baseCtx.Done():
 			// v4.6.32：进程关闭时立即退出——否则 Close 的 bgWG.Wait 会 park 满
 			// 30 分钟，退出路径上的写库全堵在 WAL 上。

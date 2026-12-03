@@ -980,7 +980,7 @@ printf '[类别门禁 G49 服务状态必须校验进程身份]\n'
 # 类别（第三十九轮审计，中危）：status() 只 kill -0 判活——pidfile 残留且 PID
 # 被无关进程复用时，start/status 都报「运行中」而端口无人监听。
 # 必须是真正的 grep 命令（注释里也出现 cmdline 字样，只 grep 字面会被注释骗过）
-if sed -n '/^status() {/,/^}/p' packaging/fpk/cmd/main 2>/dev/null | grep -qE 'grep -[a-z]*q[a-z]* .*cmdline'; then
+if sed -n '/^status() {/,/^}/p' packaging/fpk/cmd/main 2>/dev/null | grep -qE 'cmdline.*\|.*grep -[a-z]*q|grep -[a-z]*q.*cmdline'; then
 	ok "status 校验进程身份（cmdline 含 verify）"
 else
 	bad "status 只判进程存活，不校验身份（PID 复用时假「运行中」）"

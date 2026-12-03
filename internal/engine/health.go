@@ -279,11 +279,46 @@ func (e *Engine) runHealth(ctx context.Context, kind health.Kind, taskID int64, 
 		if len(keepRows) > 0 {
 			// v3.10.8：旧结论必须回验磁盘再回写。文件已被删除、改名或大小变了，
 			// 原样回写就会产生点不开的幽灵行，并让同路径的新文件永远跳过探测。
+			// v4.6.48：批量取 files 表的 mtime——同尺寸替换（内容已修好或换成
+			// 另一份坏文件）时只比 size 分辨不出，旧损坏结论会原样回写并计入 done，
+			// 修好的文件仍显示损坏。mtime 数据就在 files 表里，一次查询取齐。
+			// 只查这些路径（分批 IN，避免全表加载）。
+			mtMap := map[string]int64{}
+			const mtBatch = 500
+			for start := 0; start < len(keepRows); start += mtBatch {
+				end := start + mtBatch
+				if end > len(keepRows) {
+					end = len(keepRows)
+				}
+				args := make([]any, 0, end-start)
+				for _, r := range keepRows[start:end] {
+					args = append(args, r.Path)
+				}
+				ph := strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")
+				// #nosec G202 -- 占位符由固定片段拼接，值全部走参数绑定
+				qrows, qerr := e.st.DB().Query(`SELECT path, mtime FROM files WHERE path IN (`+ph+`)`, args...)
+				if qerr != nil {
+					continue
+				}
+				for qrows.Next() {
+					var p string
+					var mt int64
+					if qrows.Scan(&p, &mt) == nil {
+						mtMap[p] = mt
+					}
+				}
+				if cerr := qrows.Close(); cerr != nil {
+					applog.Warn("读取文件 mtime 后关闭游标失败：%v", cerr)
+				}
+			}
 			fresh := keepRows[:0]
 			for _, r := range keepRows {
 				fi, statErr := os.Lstat(r.Path)
 				if statErr != nil || !fi.Mode().IsRegular() || fi.Size() != r.Size {
 					continue
+				}
+				if mt, ok := mtMap[r.Path]; ok && fi.ModTime().UnixNano() != mt {
+					continue // 同尺寸但 mtime 变了：内容被替换，旧结论不可信
 				}
 				fresh = append(fresh, r)
 			}

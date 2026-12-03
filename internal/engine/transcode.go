@@ -307,6 +307,11 @@ func (e *Engine) transcodeOne(ctx context.Context, t *TranscodeTask, quality, ma
 	// v4.6.47：ffprobe 对输出解析失败（codec 与 duration 同时为 0，常见于 moov
 	// 损坏/截断的 faststart 输出）时，编码与时长两项校验会双双静默跳过——
 	// 非 H.265 或大幅截断的产物可能通过全部校验进入替换流程。直接判失败。
+	// v4.6.48：ffprobe 本身缺失（RunnerAvailable 只查 FFmpeg）时全零是探测不可用，
+	// 不是输出坏了——单独分支报清楚，避免误导排障。
+	if e.RunnerSnapshot().FFprobe == "" {
+		return fmt.Errorf("ffprobe 不可用，无法验证输出编码与时长，已放弃替换")
+	}
 	if got.codec == "" && got.duration <= 0 {
 		return fmt.Errorf("输出无法解析（ffprobe 未取到编码与时长），已放弃替换")
 	}

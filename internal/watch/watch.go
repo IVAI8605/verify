@@ -362,6 +362,14 @@ func (w *Watcher) compensate() {
 	if w.e.IsRunning() {
 		return
 	}
+	// v4.6.48：补偿扫描必须过两道用户门禁——静默时段（AutoScanAllowed，同文件
+	// 轮询兜底分支 :488 已过）与用户手动暂停（IsPaused）。此前补偿绕过两者：
+	// 半夜被全量扫描唤醒磁盘、暂停期间事件风暴仍触发全量扫描，暂停形同虚设。
+	// 门禁期间保留 dirtyAll——不能像 StartScan 失败那样丢弃，窗口开启后由
+	// 下一轮 tick 补扫。
+	if !w.cfg.Get().AutoScanAllowed(time.Now()) || w.e.IsPaused() {
+		return
+	}
 	if err := w.e.StartScan(); err != nil {
 		w.mu.Lock()
 		warn := time.Since(w.lastCompWarn) >= 30*time.Second

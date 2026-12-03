@@ -113,6 +113,11 @@ if fnpack cert status 2>/dev/null | grep -q 'is ready'; then
 	# v4.6.47：不能用 tar|grep -qx——grep 命中即退出，tar 收 SIGPIPE(141)，
 	# set -o pipefail 下管道非零，误判「未签名」（实测 META-INF 排前段时 6/6 全误判）。
 	# 落盘后再判断。
+	# v4.6.48：tar 失败（产物缺失/损坏）单独报，不与「未签名」混淆。
+	if ! tar tzf verify.fpk >/dev/null 2>&1; then
+		echo "FAIL: 产物无法读取（verify.fpk 缺失或损坏）" >&2
+		exit 1
+	fi
 	sig_check=$(tar tzf verify.fpk 2>/dev/null | grep -cx 'META-INF/signature.json' || true)
 	if [ "${sig_check}" -lt 1 ]; then
 		echo "FAIL: 开发者证书已就绪，但产物缺少 META-INF/signature.json（未签名）" >&2
