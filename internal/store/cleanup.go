@@ -13,6 +13,11 @@ import (
 	"errors"
 )
 
+// ErrCleanupPlanNotFound 表示按 id 更新/删除清理计划时目标不存在（v4.6.44）。
+// 用哨兵错误而不是子串匹配——否则未来任何含「不存在」的中文包装 DB 错误
+// 都会被 web 层误映射成 404（真实 500 伪装成「计划不存在」）。
+var ErrCleanupPlanNotFound = errors.New("清理计划不存在")
+
 // CleanupPlan 是一条定时清理计划。
 type CleanupPlan struct {
 	ID             int64  `json:"id"`
@@ -100,7 +105,7 @@ func (s *Store) SaveCleanupPlan(ctx context.Context, p *CleanupPlan) error {
 	// v4.6.43：更新影响 0 行（id 不存在）必须报错——否则回 200 + 计划对象，
 	// 界面提示「已保存」而计划列表里根本没有这条（假成功）。
 	if n, _ := res.RowsAffected(); n == 0 {
-		return errors.New("清理计划不存在")
+		return ErrCleanupPlanNotFound
 	}
 	return nil
 }

@@ -104,6 +104,11 @@ func migrateLegacyDataDir(newDir string) {
 	log.Printf("已从 %s 迁移数据目录到 %s", legacyDir, newDir)
 }
 
+// migratedTrashVols 记录本次启动实际迁移过的隔离区卷（v4.6.44）：
+// 目录 mv 成功后 DB 里的 trash_path 必须同步 UPDATE——否则行仍指旧路径，
+// 恢复接口按旧路径取文件必失败，条目永久显示「已丢失」。
+var migratedTrashVols []string
+
 // migrateLegacyTrashDirs 用户卷隔离区一次性迁移：.dupclean-trash → .verify-trash
 // （已确认决策）。只迁移当前已配置扫描根所在卷；未引用卷由文档提示手动 mv。
 func migrateLegacyTrashDirs(roots []string) {
@@ -130,6 +135,19 @@ func migrateLegacyTrashDirs(roots []string) {
 			continue
 		}
 		log.Printf("隔离区已迁移：%s -> %s", oldTrash, newTrash)
+		migratedTrashVols = append(migratedTrashVols, oldTrash)
+	}
+}
+
+// rewriteMigratedTrashPaths 迁移后同步 DB 行（v4.6.44）：目录已 mv 成
+// .verify-trash 但行仍指 .dupclean-trash/... —— 恢复接口按旧路径取文件必失败。
+func rewriteMigratedTrashPaths(st *store.Store) {
+	for _, old := range migratedTrashVols {
+		new := strings.Replace(old, ".dupclean-trash", ".verify-trash", 1)
+		if _, err := st.DB().Exec(`UPDATE quarantine SET trash_path = REPLACE(trash_path, ?, ?) WHERE trash_path LIKE ?`,
+			old+"/", new+"/", old+"/"); err != nil {
+			log.Printf("隔离区迁移后路径改写失败（%s）：%v，请手动核对", old, err)
+		}
 	}
 }
 
@@ -163,9 +181,10 @@ func main() {
 	appDest := flag.String("app-dest", defaultAppDest(), "应用安装目录（用于查找 ffmpeg）")
 	flag.Parse()
 
-	// 改名迁移（v1.19）：旧 dupclean 数据目录存在且新目录不存在时整体接管
-	migrateLegacyDataDir(*dataDir)
-
+	// v4.6.44：MkdirAll 必须在迁移之前——迁移的 os.Rename 要求新目录的父级
+	// 已存在，直接跑二进制（不经 cmd/main 预建目录）时新目录不存在，rename 必 ENOENT，
+	// 迁移中止；首启空配跑起来后用户保存过设置，第二次启动 newDirUninitialized
+	// 判「已初始化」永久跳过迁移，旧数据永久滞留。
 	if err := os.MkdirAll(*dataDir, 0o750); err != nil {
 		// v1.23 run-as=package：存量安装的数据目录属主是 root，应用用户（verify）
 		// 无法写入时给出精确修复指引，而不是让用户面对晦涩的 Permission denied。
@@ -174,6 +193,9 @@ func main() {
 			"  chown -R verify:verify %s && setfacl -R -m u:verify:rwX %s\n"+
 			"然后重启应用即可（数据不会丢失）。", *dataDir, err, *dataDir, *dataDir)
 	}
+
+	// 改名迁移（v1.19）：旧 dupclean 数据目录存在且新目录不存在时整体接管
+	migrateLegacyDataDir(*dataDir)
 	// MkdirAll 不会修改已存在的目录：升级上来的安装仍是旧的 0755，必须显式收紧。
 	perm.Tighten(*dataDir, 0o750)
 
@@ -218,6 +240,9 @@ func main() {
 		os.Exit(1)
 	}
 	defer func() { _ = st.Close() }()
+	// v4.6.44：隔离区目录迁移后同步 DB 行——目录已 mv、行还指旧路径时
+	// 恢复接口必失败，条目永久显示「已丢失」。
+	rewriteMigratedTrashPaths(st)
 	if reset, err := st.EnsureHashAlgo(context.Background(), hashx.AlgoVersion); err != nil {
 		applog.Error("检查哈希算法版本失败：%v", err)
 	} else if reset {
@@ -287,6 +312,8 @@ func main() {
 	<-stop
 	applog.Info("收到退出信号，正在关闭服务")
 	eng.StopScan()
+	// v4.6.44：等在飞写操作结束再关 HTTP/库——否则批量操作半途而废。
+	eng.WaitWritesIdle(30 * time.Second)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(ctx)

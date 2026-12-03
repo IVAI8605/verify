@@ -70,8 +70,9 @@ func (s *Server) handleCleanupPlans(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := s.st.SaveCleanupPlan(r.Context(), &p); err != nil {
-			// v4.6.43：更新影响 0 行（id 不存在）回 404，而不是 500 假成功。
-			if strings.Contains(err.Error(), "不存在") {
+			// v4.6.44：用哨兵错误判 404——子串匹配会把未来含「不存在」的
+			// 中文包装 DB 错误也误映射成 404。
+			if errors.Is(err, store.ErrCleanupPlanNotFound) {
 				writeJSON(w, 404, errorResponse{Error: err.Error()})
 			} else {
 				writeJSON(w, 500, errorResponse{Error: err.Error()})
@@ -97,8 +98,15 @@ func (s *Server) handleCleanupDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, errorResponse{Error: "id 无效"})
 		return
 	}
-	if n, err := s.st.DeleteCleanupPlan(r.Context(), body.ID); err != nil || n == 0 {
-		writeJSON(w, 404, errorResponse{Error: "清理计划不存在"})
+	n, derr := s.st.DeleteCleanupPlan(r.Context(), body.ID)
+	if derr != nil {
+		// v4.6.44：数据库故障必须回 500 带原文——此前与「不存在」合并成 404，
+		// 运维看到「计划不存在」而真实原因是 SQLITE_BUSY，原始错误还被丢了。
+		writeJSON(w, 500, errorResponse{Error: derr.Error()})
+		return
+	}
+	if n == 0 {
+		writeJSON(w, 404, errorResponse{Error: store.ErrCleanupPlanNotFound.Error()})
 		return
 	}
 	writeJSON(w, 200, okResponse{OK: true})

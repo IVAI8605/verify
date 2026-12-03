@@ -1281,7 +1281,15 @@ func (e *Engine) HealTrashMaintenance(ctx context.Context) {
 // StartTrashMaintenance 在后台启动一次幽灵隔离行清理（v4.0.1 问题3）。
 // 由 main 在引擎就绪后调用；测试不自动触发，避免与造幽灵行的用例竞态。
 func (e *Engine) StartTrashMaintenance() {
-	go e.HealTrashMaintenance(e.baseCtx)
+	go func() {
+		// v4.6.44：清理路径 panic 会崩整个进程——加兜底。
+		defer func() {
+			if r := recover(); r != nil {
+				applog.Error("隔离区自愈协程异常退出（已复位，不影响服务）：%v", r)
+			}
+		}()
+		e.HealTrashMaintenance(e.baseCtx)
+	}()
 }
 
 // moveFile 把文件搬到目标位置；目标已存在时拒绝，绝不覆盖。

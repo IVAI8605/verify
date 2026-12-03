@@ -4,6 +4,27 @@
 >
 > 以下版本均已通过单元测试与真机冒烟验证，逐次验证记录不随仓库分发。
 
+## v4.6.44（2026-12-03）
+
+### 修复
+
+- **数据目录创建移到改名迁移之前**：`migrateLegacyDataDir` 的 `os.Rename` 要求新目录父级已存在——跑在 `MkdirAll` 之前时直接跑二进制（不经 cmd/main 预建目录）会让迁移 ENOENT 中止；首启空配跑起来后用户保存过设置，二次启动判「已初始化」**永久跳过迁移**，旧数据永久滞留、新旧配置分裂。
+- **隔离区目录迁移同步 DB 路径**：目录 mv 成 `.verify-trash` 但 `quarantine.trash_path` 仍指旧路径——恢复接口按旧路径取文件必失败，条目永久显示「已丢失」而文件其实在。
+- **关闭时等在飞写操作**：HTTP Shutdown 只给 5 秒，超时后 defer 链立即关引擎关库——批量操作仍在写库时报「database is closed」、操作半途而废。现在先 `WaitWritesIdle(30s)`。
+- **启动期两个 goroutine 加 recover**：改名恢复与隔离区自愈协程此前无兜底——任一路径 panic 直接崩整个进程。
+- **清理计划 404 映射用哨兵错误**：此前 `strings.Contains(err.Error(), "不存在")` 子串匹配——未来任何含「不存在」的中文包装 DB 错误都会被误映射成 404；删除路径还把 DB 故障（SQLITE_BUSY）合并成 404 并丢弃原始错误。现在 `store.ErrCleanupPlanNotFound` + `errors.Is`，DB 故障回 500 带原文。
+- **改名批次 update 事件判据修正**：审计全失败时 `done` 被扣到 0，但磁盘与索引都已更新——此前会跳过 `bumpVersion`/`update` 事件，界面列表 stale。改判「有文件真改了名」。
+
+### 门禁
+
+- G41：`MkdirAll(dataDir)` 必须先于 `migrateLegacyDataDir`（反向验证 FAIL）。台账 C50。
+- G42：隔离区目录迁移必须同步 DB `trash_path`（反向验证 FAIL）。台账 C51。
+- G39/G40 补**行为用例**：`page_size=0 → 400`、计划 id 不存在 → 404（此前只是源码 grep 门禁，防「删掉检查行」不防「检查写错」）。
+
+### 低危记录（不修）
+
+启动扫描与改名恢复之间无互斥（恢复期间置互斥标志可解）；`HealTrashMaintenance` 启动即持 opMu 遍历全部隔离行（大隔离区阻塞写数秒）；`ListenAndServe` 失败路径 `os.Exit(1)` 跳过 defer（SQLite 靠 WAL 恢复，无损坏）；import page 上界 100 万与 `/api/groups` 的 10 万口径不一致。
+
 ## v4.6.43（2026-12-03）
 
 ### 修复

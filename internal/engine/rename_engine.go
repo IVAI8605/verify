@@ -796,7 +796,16 @@ func (e *Engine) ExecuteRenamePlan(ctx context.Context, plan []RenamePlanItem, m
 	}
 	// 批次保存在后面，对账结果先算好：即便批次落库失败，快照与差异也已写进库里。
 	reconcile := e.finishOpSnapshot(snap)
-	if done > 0 {
+	// v4.6.44：判据是「有文件真改了名」而不是 done>0——审计全失败时
+	// done 被扣到 0，但磁盘与索引都已更新，界面仍需刷新。
+	renamedAny := false
+	for i := range items {
+		if items[i].NewPath != "" {
+			renamedAny = true
+			break
+		}
+	}
+	if renamedAny {
 		e.bumpVersion()
 		e.Bus.Publish(Event{Type: "update"})
 	}

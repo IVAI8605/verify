@@ -867,3 +867,24 @@ if [ -z "$g40_bad" ]; then
 else
 	bad "清理计划路径缺 RowsAffected 检查：$g40_bad"
 fi
+
+printf '[类别门禁 G41 数据目录创建必须先于改名迁移]\n'
+# 类别（第三十六轮审计，中危）：migrateLegacyDataDir 的 os.Rename 要求新目录父级
+# 已存在；跑在 MkdirAll 之前时新目录不存在，rename 必 ENOENT，迁移中止且
+# 二次启动判「已初始化」永久跳过。
+g41_mk=$(grep -n 'os.MkdirAll(\*dataDir' main.go | head -1 | cut -d: -f1)
+g41_mig=$(grep -n 'migrateLegacyDataDir(\*dataDir)' main.go | head -1 | cut -d: -f1)
+if [ -n "$g41_mk" ] && [ -n "$g41_mig" ] && [ "$g41_mk" -lt "$g41_mig" ]; then
+	ok "MkdirAll(dataDir) 在 migrateLegacyDataDir 之前"
+else
+	bad "迁移跑在目录创建之前（rename 会 ENOENT，旧数据永久滞留）：MkdirAll=$g41_mk migrate=$g41_mig"
+fi
+
+printf '[类别门禁 G42 隔离区目录迁移必须同步 DB 路径]\n'
+# 类别（第三十六轮审计，中危）：目录 mv 成 .verify-trash 但 quarantine.trash_path
+# 仍指旧路径——恢复接口必失败，条目永久「已丢失」。
+if grep -q 'UPDATE quarantine SET trash_path' main.go 2>/dev/null; then
+	ok "隔离区迁移后同步 DB trash_path"
+else
+	bad "隔离区迁移未同步 DB trash_path（恢复接口会按旧路径失败）"
+fi

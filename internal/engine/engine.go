@@ -220,9 +220,32 @@ func New(st *store.Store, cfg *config.Manager, bus *Bus, appDest string) *Engine
 	e.bgWG.Add(1)
 	go func() {
 		defer e.bgWG.Done()
+		// v4.6.44：启动期恢复路径任何 panic 会崩整个进程——加兜底（与扫描协程同口径）。
+		defer func() {
+			if r := recover(); r != nil {
+				applog.Error("启动恢复协程异常退出（已复位，不影响服务）：%v", r)
+			}
+		}()
 		e.startupRecover()
 	}()
 	return e
+}
+
+// WaitWritesIdle 等在飞写操作结束（带超时，v4.6.44）：优雅关闭时 HTTP Shutdown
+// 只给 5 秒，超时后 Close/st.Close 执行时批量操作可能仍在写库——写库报
+// 「database is closed」、操作半途而废（数据一致性靠意图行兜底，但操作必失败）。
+func (e *Engine) WaitWritesIdle(timeout time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		unlock := e.lockWrites()
+		unlock()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(timeout):
+		applog.Warn("关闭时仍有写操作在飞（%s 超时），继续关闭", timeout)
+	}
 }
 
 func (e *Engine) Close() {
