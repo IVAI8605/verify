@@ -1036,6 +1036,17 @@ else
 	bad "配置数值钳制不在 validateConfig（宽松 Load 路径会放过越界值）"
 fi
 
+printf '[类别门禁 G54 上架发布者/维护者身份固定 IVAI8605]\n'
+# 类别（2026-12-04）：飞牛上架的应用发布者与维护者身份固定为 IVAI8605，除非特殊
+# 情况并登记。写错会把包挂到错误身份下、审核认错发布者。
+g54_m=$(sed -nE 's/^maintainer=(.*)$/\1/p' packaging/fpk/manifest 2>/dev/null | head -1 | tr -d '[:space:]')
+g54_d=$(sed -nE 's/^distributor=(.*)$/\1/p' packaging/fpk/manifest 2>/dev/null | head -1 | tr -d '[:space:]')
+if [ "$g54_m" = "IVAI8605" ] && [ "$g54_d" = "IVAI8605" ]; then
+	ok "maintainer/distributor 均为 IVAI8605"
+else
+	bad "上架身份应为 IVAI8605（maintainer=$g54_m distributor=$g54_d）；特殊情况须在 AGENTS 登记"
+fi
+
 printf '\n按类别门禁：%d 项通过，%d 项失败\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
 exit $fail
