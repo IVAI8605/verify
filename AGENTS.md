@@ -25,6 +25,27 @@
 
 本文件给在此仓库工作的 AI Agent 使用，也适合人类贡献者快速对齐约定。
 
+### 脚本化与文档同步（2026-12-03 立规）
+
+遵循 NAS 侧通用版《重复流程脚本化与文档同步规范》（本仓为公开仓，按自包含要求不外链仓库外文档，规范全文在维护者的 NAS `_规范/` 下）。
+
+- **触发条件**（满足其一即过清单）：版本号 6 处真源任一变动；版本相关提交（功能/修复/发版脚本/规范类）。纯 typo、纯注释、格式化跳过，回报写明「无需同步+原因」。
+- **必查清单**（本项目自己的文件）：
+
+  | 必查项 | 位置 | 同步内容 |
+  |---|---|---|
+  | 变更日志 | `CHANGELOG.md` | 新版本段（新增/改进/修复/升级说明，中文分组） |
+  | 发布说明 | 无独立文件 | GitHub Release 说明引用 `CHANGELOG.md` 该版本段 |
+  | 状态卡 | `项目状态卡.md`（gitignore，不入库） | 当前版本、真机证据 |
+  | NAS 顶层速查 | `DSH/AGENTS.md` §8 | 该项目那行的「当前版本」格 |
+  | 技能文档 | `skills/verifyctl/SKILL.md` | 路径/端口/版本号；改完跑 `install-skill.sh` |
+  | 文档索引 | `docs/README.md` | 新文档登记一行 |
+  | 根 README | `README.md` | 「当前版本」行 |
+  | 版本号一致性 | 6 处：`internal/web/server.go` / `packaging/fpk/manifest` 的 `version=` 与 `changelog=` 前缀 / `internal/web/ui/index.html` 的 `#ver` / `README.md` / `CHANGELOG.md` 段标题 | `bash scripts/sync-version.sh <X.Y.Z>` 一处改全改 |
+
+- **发版闭环**：`sync-version.sh` → `build-fpk.sh`（构建+签名+自检+sha256+归档）→ 对外发布版才做飞牛真机卸载重装 → 文档同步；日常迭代只走本地（两级节奏与授权要求见「版本与发布」）。
+- **脚本索引**：`scripts/README.md`（每个脚本一行：用途+踩坑）。
+
 ### 项目是什么
 
 飞牛 NAS（fnOS）上的重复文件清理工具：单个 Go 二进制 + 内嵌中文 Web UI + 本地 SQLite，通过 `.fpk` 分发给飞牛应用中心。
