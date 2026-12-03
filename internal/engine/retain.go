@@ -104,10 +104,22 @@ func RetainSuggest(files []RetainFile) RetainSuggestion {
 	if len(items) > 1 {
 		lead = top.Total - items[1].Total
 	}
+	// v4.6.26：置信分级看的是「有损坏候选、且第一名是好的」——旧实现判的是
+	// 第一名本身损坏（条件正好反了），会把损坏文件标成「建议保留」并给 high 置信，
+	// 用户一点就把好的那份清掉、留下坏的。
+	hasBroken := false
+	for _, it := range items {
+		if it.Detail.Integrity == 0 {
+			hasBroken = true
+		}
+	}
 	switch {
-	case top.Detail.Integrity == 0 && len(items) > 1:
+	case hasBroken && top.Detail.Integrity > 0:
 		sug.Confidence = "high"
 		sug.Reason = "候选中有损坏文件，保留完好的那份"
+	case top.Detail.Integrity == 0:
+		sug.Confidence = "low"
+		sug.Reason = "得分最高的候选本身已被判损坏（" + top.Path + "），请人工确认"
 	case lead >= 15:
 		sug.Confidence = "high"
 		sug.Reason = retainReason(top, items[1])

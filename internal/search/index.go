@@ -156,6 +156,22 @@ func (ix *Index) Ready() bool {
 	return len(ix.entries) > 0 && !ix.degraded && !ix.building
 }
 
+// Degraded 报告索引是否因超出内存上限而不可用（v4.6.26）。
+// 与 Ready 的区别：构建中的索引仍可查询（旧索引继续服务），不该触发 SQL 降级。
+func (ix *Index) Degraded() bool {
+	ix.mu.RLock()
+	defer ix.mu.RUnlock()
+	return ix.degraded
+}
+
+// Empty 报告索引还没有任何条目（启动后台构建窗口，v4.6.26）。
+// 此时查询会拿到假空结果，搜索必须回退 SQL。
+func (ix *Index) Empty() bool {
+	ix.mu.RLock()
+	defer ix.mu.RUnlock()
+	return len(ix.entries) == 0
+}
+
 // Build 从 files 表全量重建索引。文件数超过上限时置降级标记、不载入内存。
 func (ix *Index) Build(ctx context.Context, db *sql.DB) (int, error) {
 	ix.mu.Lock()

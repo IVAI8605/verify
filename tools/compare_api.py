@@ -85,9 +85,14 @@ def start(binary, port, datadir):
 def login(port, datadir):
     """登录拿 Cookie。令牌在 access-token.txt 的第 2 行。"""
     token_file = os.path.join(datadir, "access-token.txt")
+    # v4.6.26：v4.5.4 起应用不再生成 access-token.txt（改用访问密码），全新数据目录
+    # 里必然没有该文件——此前直接 FileNotFoundError 让契约回归工具整体不可用。
+    # 未设令牌时 /api/status 本就 200，无需 Cookie，直接返回空。
+    if not os.path.exists(token_file):
+        return ""
     with open(token_file, encoding="utf-8") as f:
         lines = f.read().split("\n")
-    token = lines[1].strip()
+    token = lines[1].strip() if len(lines) > 1 else ""
     body = json.dumps({"token": token}).encode()
     req = urllib.request.Request(
         f"http://127.0.0.1:{port}/api/login", data=body,

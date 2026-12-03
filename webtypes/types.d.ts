@@ -1045,12 +1045,13 @@ interface TrimProbeResp {
   cached: boolean;
 }
 
-/** 后端 trimResultResp（4 个字段）。 */
+/** 后端 trimResultResp（5 个字段）。 */
 interface TrimResultResp {
   done: TrimDoneResp[];
   failed: string[];
   errors: any;
   skipped?: string[];
+  unprocessed?: string[];
 }
 
 /** 后端 unauthStateResponse（2 个字段）。 */

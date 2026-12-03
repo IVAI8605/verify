@@ -47,6 +47,9 @@ type TrimResult struct {
 	Errors map[string]string `json:"errors"`
 	// Skipped 是硬链接等按策略跳过、未处理也未失败的条目（v4.6.0），格式「路径：原因」。
 	Skipped []string `json:"skipped,omitempty"`
+	// Unprocessed 是取消/闸门冲突后没轮到执行的任务（v4.6.26）：此前直接丢弃，
+	// done+failed 之和小于提交数且无处可查，replace 模式下用户无从判断哪些没动。
+	Unprocessed []string `json:"unprocessed,omitempty"`
 }
 
 // TrimDone 是一个完成的条目。
@@ -194,6 +197,12 @@ func (e *Engine) TrimIntros(ctx context.Context, jobs []TrimJob, opts ...OpOptio
 			defer wg.Done()
 			for j := range jobsC {
 				if ctx.Err() != nil {
+					// v4.6.26：取走但没处理的任务也要入账——否则取消瞬间在飞的任务
+					// 既不在 Done/Failed 也不在 Unprocessed，计数仍对不上。
+					mu.Lock()
+					res.Unprocessed = append(res.Unprocessed, j.Path)
+					res.Errors[j.Path] = "未处理（任务已取消或 ffmpeg 被占用）"
+					mu.Unlock()
 					return
 				}
 				e.waitIfPaused(ctx) // v1.21：暂停检查点（文件边界）
@@ -219,9 +228,17 @@ func (e *Engine) TrimIntros(ctx context.Context, jobs []TrimJob, opts ...OpOptio
 	// v3.17.4（F-04）：worker 在 ctx 取消后直接 return，不再从 jobsC 取任务。
 	// 旧写法是无条件发送，取消后没人接收就会永久阻塞在这里，
 	// HTTP handler 的 goroutine 随之泄漏，close(jobsC) 也永远执行不到。
-	feedJobs(ctx, jobsC, jobs)
+	sent := feedJobs(ctx, jobsC, jobs)
 	close(jobsC)
 	wg.Wait()
+	// v4.6.26：没轮到执行的任务必须入账（此前静默丢弃，接口回 200 且
+	// done+failed 之和小于提交数，用户不知道哪些没做）。
+	if int(sent) < int(total) {
+		for _, j := range jobs[sent:] {
+			res.Unprocessed = append(res.Unprocessed, j.Path)
+			res.Errors[j.Path] = "未处理（任务已取消或 ffmpeg 被占用）"
+		}
+	}
 	if len(res.Done) > 0 {
 		e.bumpVersion()
 		e.Bus.Publish(Event{Type: "update"})
@@ -232,14 +249,18 @@ func (e *Engine) TrimIntros(ctx context.Context, jobs []TrimJob, opts ...OpOptio
 // feedJobs 把任务送进无缓冲通道，ctx 取消后立刻停止。
 // v3.17.4（F-04）：worker 取消后直接 return，没人再接收；无条件发送会永久
 // 阻塞在这里，HTTP handler 的 goroutine 随之泄漏。
-func feedJobs(ctx context.Context, ch chan<- TrimJob, jobs []TrimJob) {
+// feedJobs 把任务送进无缓冲通道，ctx 取消后立刻停止；返回已发送条数。
+func feedJobs(ctx context.Context, ch chan<- TrimJob, jobs []TrimJob) int {
+	sent := 0
 	for _, j := range jobs {
 		select {
 		case ch <- j:
+			sent++
 		case <-ctx.Done():
-			return
+			return sent
 		}
 	}
+	return sent
 }
 
 // runTrimAttempt 执行一次裁剪并验证，返回 (是否通过, 失败状态, 明细)。

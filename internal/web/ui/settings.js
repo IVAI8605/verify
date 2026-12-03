@@ -1278,7 +1278,8 @@ async function loadHealth(){
   } catch(e) {
     toast(e.message, 'err');
   } finally {
-    h.loading = false; renderHealth();
+    // v4.6.26：旧代次的请求不能清掉新请求的 loading，也不该用旧 items 重绘新类别。
+    if (!stale()) { h.loading = false; renderHealth(); }
   }
 }
 
@@ -1333,6 +1334,8 @@ async function loadAllHealth(h){
 async function loadMoreHealth(){
   const h = healthState();
   if (h.loadingMore || h.complete) return;
+  // v4.6.26：记录发起时类别，finally 里比对——切类别后旧分页结果不能落地。
+  const kind = h.kind;
   h.loadingMore = true; renderHealth();
   try {
     // v3.10.4：失败页必须按记录的 offset 重拉。旧实现用 items.length 当偏移，
@@ -1359,7 +1362,12 @@ async function loadMoreHealth(){
     h.total = totalOr(h.total, r.total);
     if (!batch.length || h.items.length >= h.total) h.complete = true;
   } catch(e) { toast(e.message, 'err'); }
-  finally { h.loadingMore = false; renderHealth(); }
+  finally {
+    // v4.6.26：loadingMore 必须复位（否则切类别后按钮永远「加载中」）；
+    // 渲染才按发起时类别守卫——旧分页结果不落地到新类别。
+    h.loadingMore = false;
+    if (S.tab === 'health' && healthState().kind === kind) renderHealth();
+  }
 }
 
 // appendHealthItems 按路径去重追加，避免分页边界重复。
@@ -1931,6 +1939,9 @@ async function healthRunBatches(label, paths, call, batchSize){
       showHealthOpDone(o);
     }
   });
+  // v4.6.26：runBatchedOp 撞到同 id 在跑时返回 null（批次互斥），这里不能直接读 op.done，
+  // 否则抛 TypeError 把「已有同类批量操作在进行」的提示顶成英文报错。
+  if (!op) return { done: 0, failed: 0, items: [], skipped: [], taskId, taskIds, cancelled: true };
   return { done: op.done, failed: op.failed, items: op.items, skipped: op.skipped, taskId, taskIds, cancelled: op.cancelled };
 }
 

@@ -219,10 +219,11 @@ type trimDoneResp struct {
 
 // trimResultResp 是 /api/trim 的响应（对应 engine.TrimResult）。
 type trimResultResp struct {
-	Done    []trimDoneResp    `json:"done"`
-	Failed  []string          `json:"failed"`
-	Errors  map[string]string `json:"errors"`
-	Skipped []string          `json:"skipped,omitempty"`
+	Done        []trimDoneResp    `json:"done"`
+	Failed      []string          `json:"failed"`
+	Errors      map[string]string `json:"errors"`
+	Skipped     []string          `json:"skipped,omitempty"`
+	Unprocessed []string          `json:"unprocessed,omitempty"`
 }
 
 // toTrimResultResp 把 engine 结果转成契约 struct，nil 时返回带空切片的零值。
@@ -245,5 +246,8 @@ func toTrimResultResp(src *engine.TrimResult) trimResultResp {
 	}
 	// Skipped 用 omitempty：为空时整键省略。
 	out.Skipped = append(out.Skipped, src.Skipped...)
+	// v4.6.26：Unprocessed 必须转到契约层——此前 engine 有字段、接口没有，
+	// CHANGELOG 承诺在对外层等于没做。
+	out.Unprocessed = append([]string(nil), src.Unprocessed...)
 	return out
 }

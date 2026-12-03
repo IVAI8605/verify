@@ -4,13 +4,38 @@
 package web
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"sort"
 	"strconv"
+	"strings"
 
 	"verify/internal/engine"
 	"verify/internal/store"
 )
+
+// probeMemberSig 成员集合的稳定签名（排序后哈希），用于探测缓存键——
+// 成员被替换/重编码后旧边界不能继续命中（v4.6.26）。
+func probeMemberSig(paths []string) string {
+	sorted := append([]string(nil), paths...)
+	sort.Strings(sorted)
+	sum := sha256.Sum256([]byte(strings.Join(sorted, "\x00")))
+	return hex.EncodeToString(sum[:8])
+}
+
+// probeMemberSigFmt 时长集合的稳定签名（排序后哈希）。
+func probeMemberSigFmt(vals []float64) string {
+	sorted := append([]float64(nil), vals...)
+	sort.Float64s(sorted)
+	parts := make([]string, len(sorted))
+	for i, v := range sorted {
+		parts[i] = strconv.FormatFloat(v, 'f', -1, 64)
+	}
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	return hex.EncodeToString(sum[:8])
+}
 
 // handleTrim 批量剪除片头（v1.16）：POST /api/trim {jobs:[{path,group_key,offset,mode,replace,duration}]}。
 func (s *Server) handleTrim(w http.ResponseWriter, r *http.Request) {
@@ -73,6 +98,7 @@ func (s *Server) handleTrimProbe(w http.ResponseWriter, r *http.Request) {
 		Paths     []string  `json:"paths"`
 		Durations []float64 `json:"durations"`
 		Threshold float64   `json:"threshold"`
+		Force     bool      `json:"force"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSON(w, 400, errorResponse{Error: friendlyDecodeError(err)})
@@ -82,12 +108,8 @@ func (s *Server) handleTrimProbe(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, errorResponse{Error: "缺少分组或成员不足"})
 		return
 	}
-	if sec, st, ok := s.st.GetTrimProbe(r.Context(), body.GroupKey); ok && st == "ok" {
-		writeJSON(w, 200, trimProbeResponse{Boundary: sec, Status: st, Cached: true})
-		return
-	}
 	// v4.6.13：探测会把路径直接交给 ffmpeg 读，必须走与 trim 相同的三步防线，
-	// 否则卷外路径/软链逃逸可让 ffmpeg 去读受管卷外的文件。
+	// 否则卷外路径/软链逃逸可让 ffmpeg 去读受管卷外的文件。缓存命中放在校验之后。
 	for _, p := range body.Paths {
 		if !s.e.ValidPath(p) {
 			writeJSON(w, 400, errorResponse{Error: "成员路径不在受管卷内或无法解析：" + p})
@@ -97,7 +119,19 @@ func (s *Server) handleTrimProbe(w http.ResponseWriter, r *http.Request) {
 	if body.Threshold <= 0 {
 		body.Threshold = s.cfg.Get().AudioThreshold
 	}
+	// v4.6.26：缓存键必须含阈值与成员集合——旧键只有 group_key，改了片头秒数/成员
+	// 被替换后旧边界被当成新参数的结果回填，用户点「确认替换」就把片头切错位置。
+	// durations 也进键：TrimProbeBoundary 用它选基准成员、算上界，
+	// 重编码不改路径只改时长，签名不变仍会命中旧边界（v4.6.26 补）。
+	cacheKey := body.GroupKey + "|" + strconv.FormatFloat(body.Threshold, 'f', -1, 64) +
+		"|" + probeMemberSig(body.Paths) + "|" + probeMemberSigFmt(body.Durations)
+	if !body.Force {
+		if sec, st, ok := s.st.GetTrimProbe(r.Context(), cacheKey); ok && st == "ok" {
+			writeJSON(w, 200, trimProbeResponse{Boundary: sec, Status: st, Cached: true})
+			return
+		}
+	}
 	sec, st := s.e.TrimProbeBoundary(r.Context(), body.Paths, body.Durations, body.Threshold)
-	_ = s.st.SaveTrimProbe(r.Context(), body.GroupKey, sec, st)
+	_ = s.st.SaveTrimProbe(r.Context(), cacheKey, sec, st)
 	writeJSON(w, 200, trimProbeResponse{Boundary: sec, Status: st, Cached: false})
 }

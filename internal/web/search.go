@@ -37,6 +37,11 @@ func searchQuery(r *http.Request) search.Query {
 	// 时间参数用毫秒（与其它接口一致），内部转纳秒
 	qp.Since = intParam(r, "since_ms", 0, 0, 1<<40) * int64(time.Millisecond)
 	qp.Until = intParam(r, "until_ms", 0, 0, 1<<40) * int64(time.Millisecond)
+	// v4.6.26：空 mode 是默认子串语义（buildMatcher 的 default 分支），
+	// 必须归一化——此前只认字面量 "substring"，脚本/curl 不传 mode 时被 400 挡下。
+	if qp.Mode == "" {
+		qp.Mode = "substring"
+	}
 	// 目录限定统一 Clean + 去尾斜杠，索引路径与 SQL 降级路径口径一致（I2）。
 	if qp.Dir != "" {
 		qp.Dir = filepath.Clean(qp.Dir)
@@ -80,7 +85,9 @@ func (s *Server) handleFileSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	// 扫描后数据可能变化，这里做一次轻量检查，必要时重建（旧索引继续服务）。
 	// v4.6.23：重建放后台——此前在请求里同步跑全表 SELECT + 百万级排序，搜索会挂十几秒。
-	go s.searchIndex.RebuildIfStale(r.Context(), s.st.DB(), s.st.DataVersion())
+	// v4.6.26：ctx 必须脱离请求生命周期——r.Context() 在 handler 返回瞬间被取消，
+	// 后台重建第一行 COUNT 就失败，「改名后搜索命中旧路径」依旧存在。
+	go s.searchIndex.RebuildIfStale(context.WithoutCancel(r.Context()), s.st.DB(), s.st.DataVersion())
 
 	res := s.searchIndex.Query(qp)
 	notice := ""
@@ -90,15 +97,17 @@ func (s *Server) handleFileSearch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, errorResponse{Error: "搜索模式无效：" + res.Err.Error()})
 		return
 	}
-	if !s.searchIndex.Ready() {
-		// 大库（超过内存上限）或索引仍在构建：回退 SQL 只支持子串，语义会放宽。
+	// v4.6.26：降级看「真的超出内存上限」或「索引还没有任何条目」（启动构建窗口，
+	// 旧实现按 Ready() 会走 SQL 回退返回真实结果；只看 Degraded() 会让这个窗口
+	// 查空索引返回假空结果）。
+	if s.searchIndex.Degraded() || s.searchIndex.Empty() {
 		// 正则/通配符在降级下无法等价实现，直接回 400 而不是静默按子串处理。
 		if qp.Mode != "substring" {
 			writeJSON(w, 400, errorResponse{Error: "索引未就绪（库较大），暂只支持子串搜索"})
 			return
 		}
 		res = s.searchSQLFallback(r.Context(), qp)
-		notice = "索引未就绪或超出内存上限，已回退数据库模糊匹配（仅支持子串）"
+		notice = "索引超出内存上限，已回退数据库模糊匹配（仅支持子串）"
 	}
 	// v4.6.10：正则/通配符编译失败时 search.Result.Items 为 nil，直接写进响应会
 	// 变成 "items":null，前端 st.items.length 会抛 TypeError 崩掉搜索页。
