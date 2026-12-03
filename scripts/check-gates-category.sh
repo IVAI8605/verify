@@ -349,3 +349,99 @@ fi
 
 printf '\n按类别门禁：%d 项通过，%d 项失败\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
+
+printf '[类别门禁 G14 写锁 defer 不得写在循环体内]\n'
+# 类别（第十四轮审计，高危）：defer 的作用域是函数不是循环——锁的 defer 写在 for
+# 循环里，第一个任务解锁不了、第二个任务 lockWrites() 直接自锁（opMu 不可重入），
+# 全应用写操作假死（v4.6.14 引入、v4.6.24 修）。
+# 判定：internal/engine 的 .go 里，for 循环体内出现「defer …unlock…」即违规。
+# 做法：找含 lockWrites() 的行，再找其后最近的 defer 行（同行函数内），
+# 二者之间若无函数收尾（}() 或 } 缩进回到 for 之前）即违规。
+# 简化可靠口径：defer 行缩进深于 for 行，且 defer 行含 unlock/defer func(string)/defer done，
+# 且中间没有更深缩进的函数定义 —— 直接按「defer unlock」+「循环」共现报提示。
+# 用块栈判定：defer 的作用域是最近的函数字面量；若最近的非 block 祖先块是 for，
+# 说明 defer 落在循环体里（第一个任务解锁不了，第二个任务自锁）。
+g14_hits=""
+for f in internal/engine/*.go; do
+	awk '
+	/^[[:space:]]*\/\// { next }
+	{
+		l = $0
+		if (l ~ /\{[[:space:]]*$/) {
+			if (l ~ /^[[:space:]]*for[[:space:]]/) kind = "for"
+			else if (l ~ /func[[:space:]]*\(/) kind = "func"
+			else kind = "block"
+			depth++; stack[depth] = kind
+		}
+		if (l ~ /^[[:space:]]*\}/) { if (depth > 0) { delete stack[depth]; depth-- } }
+		if (l ~ /^[[:space:]]*defer .*unlock/) {
+			v = 0
+			for (i = depth; i >= 1; i--) {
+				if (stack[i] == "func") break
+				if (stack[i] == "for") { v = 1; break }
+			}
+			if (v) print FILENAME ":" NR ":" $0
+		}
+	}
+	' "$f"
+done > /tmp/g14.out 2>/dev/null
+g14_hits=$(cat /tmp/g14.out 2>/dev/null || true)
+if [ -z "$g14_hits" ]; then
+	ok "写锁的 defer 均不在循环体内"
+else
+	bad "循环体内出现「defer …unlock…」（defer 作用域是整个函数，第二个任务会自锁 opMu）："
+	printf '%s\n' "$g14_hits" | head -5
+fi
+
+printf '[类别门禁 G15 后台任务不得用请求 ctx]\n'
+# 类别（第十三轮审计，中危）：go 起的后台重建用 r.Context()，handler 一返回
+# ctx 即取消，后台任务第一行查询就失败——「改名后搜索命中旧路径」依旧存在。
+g15=$(grep -rnE 'go [a-z][a-zA-Z]*\([^)]*r\.Context\(\)' internal/web/*.go 2>/dev/null \
+	| grep -v '_test.go' || true)
+if [ -z "$g15" ]; then
+	ok "后台任务未使用请求 ctx"
+else
+	bad "后台任务（go 调用）使用了请求 r.Context()，handler 返回即取消："
+	printf '%s\n' "$g15" | head -5
+fi
+
+printf '[类别门禁 G16 测试 helper 的 Engine 必须 Close]\n'
+# 类别（第十二轮审计，低危→flake 源）：New() 起的 videoWorker/startupRecover
+# 在测试结束后仍写库，WAL/SHM 被重建 → t.TempDir 清理报「directory not empty」。
+# 判定：_test.go 里调用 engine.New( 的文件必须同时含 t.Cleanup(...Close)。
+g16_bad=""
+for f in $(grep -rl 'engine\.New(\|New(st, cfg' internal/engine/*_test.go internal/web/*_test.go 2>/dev/null); do
+	grep -q 't\.Cleanup(' "$f" && grep -qE '\.Close\(\)' "$f" || g16_bad+="$f "
+done
+if [ -z "$g16_bad" ]; then
+	ok "创建 Engine 的测试 helper 均注册了 Close"
+else
+	bad "以下测试文件创建 Engine 但没注册 Close（后台协程会在用例结束后写库）："
+	printf '%s\n' "$g16_bad" | tr ' ' '\n' | grep -v '^$' | head -10
+fi
+
+printf '[类别门禁 G17 前端 finally 不得传实时 S.tab]\n'
+# 类别（第十三轮审计，中危）：finally 里传 S.tab 恒等于当前页，守卫是死代码；
+# 必须用发起时的快照。判定：finally 块内出现 (S.tab) 即违规。
+g17=$(grep -rnE 'finally \{[^}]*\(S\.tab\)' internal/web/ui/*.js 2>/dev/null || true)
+if [ -z "$g17" ]; then
+	ok "前端 finally 未传实时 S.tab"
+else
+	bad "finally 里传 S.tab（死代码守卫，应传发起时快照）："
+	printf '%s\n' "$g17" | head -5
+fi
+
+printf '[类别门禁 G18 数值/时段配置回显禁用 || 兜底]\n'
+# 类别（第十三轮审计，低危）：c.phash_hamming||10 把合法的 0 回显成 10；
+# c.wake_window||'04:00-08:00' 让「留空=不启用」变成「有默认值」的假成功。
+# 只盯「配置字段回显」：模板里的 ${c.x||N} 与 value="${c.x||N}"。
+# Number(t.progress)||0 这类数值兜底是合法的（progress 不会是 NaN 语义冲突），不算。
+# 只盯「0/空是合法值」的字段（历史踩过：phash_hamming、wake_window）。
+# hash_workers/intro_seconds 这类有 min 约束的字段用 || 兜底无害，不算。
+g18=$(grep -rnE '\\$\{c\.(phash_hamming|img_hamming|audio_threshold|wake_window|quiet_hours)\|\|' internal/web/ui/*.js 2>/dev/null || true)
+if [ -z "$g18" ]; then
+	ok "数值配置回显未用 || 兜底（0/空是合法值）"
+else
+	bad "用 || 兜底数值配置（0/空会被回显成默认值）："
+	printf '%s\n' "$g18" | head -5
+fi

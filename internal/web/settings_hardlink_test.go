@@ -32,7 +32,9 @@ func TestSettingsHardlinkPolicyRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	s := New(engine.New(st, m, engine.NewBus(), root), st, m, root)
+	eng := engine.New(st, m, engine.NewBus(), root)
+	t.Cleanup(eng.Close)
+	s := New(eng, st, m, root)
 
 	post := func(v string) (int, string) {
 		t.Helper()

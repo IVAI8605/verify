@@ -36,6 +36,7 @@ func newRenamePlanServer(t *testing.T) (*Server, string) {
 	// 与 engine 测试同款：临时目录不在 /vol 下，走扫描根环境变量让 ValidPath 放行。
 	t.Setenv("VERIFY_SCAN_ROOTS", root)
 	e := engine.New(st, m, engine.NewBus(), root)
+	t.Cleanup(e.Close)
 	return &Server{e: e, cfg: m, st: st, searchIndex: search.New(0), searchSel: newSelectionStore(), renameCancel: newRenameCancelStore()}, root
 }
 

@@ -546,61 +546,66 @@ func (e *Engine) TranscodeStartEx(paths []string, quality, maxRes string, opts .
 				// 新文件留在 _tmp 名下。现在改成替换成功才落 done，否则按失败上报。
 				// E7b：只是按策略跳过硬链接（tr.Skipped 非空、Errors 为空）时，
 				// 不算替换失败，单独报「已跳过」并带原因。
-				replaceErr := ""
-				skippedMsg := ""
 				// v4.6.14：替换段（隔离 → 顶替 → 索引 → 审计）整体持写锁，与 trim 同口径；
 				// 旧实现只靠 trashFilesLocked 内部临时拿锁，rename 与索引写入落在锁外。
-				unlockReplace := e.lockWrites()
-				defer unlockReplace()
-				if reason := e.protectedReasonResolved(t.Path); reason != "" {
-					replaceErr = "原文件受保护，未替换（" + reason + "）"
-				} else if tr, terr := e.trashFilesNoLock(ctx, []string{t.Path}, nil, t.AllowHardlink); terr != nil {
-					replaceErr = "原文件移入隔离区失败，未替换：" + terr.Error()
-				} else if len(tr.Moved) == 0 {
-					if len(tr.Skipped) > 0 && len(tr.Errors) == 0 {
-						skippedMsg = "已跳过：" + tr.Skipped[0]
-					} else {
-						replaceErr = "原文件移入隔离区失败，未替换"
-						if len(tr.Errors) > 0 {
-							replaceErr += "：" + tr.Errors[0]
-						}
-					}
-				} else {
-					finalPath := t.Output
-					renamedExt := !strings.EqualFold(filepath.Ext(t.Path), ".mp4")
-					if !renamedExt {
-						finalPath = t.Path
-					}
-					// P3-2（2026-11-11）：顶替原位改用 renameNoOverwrite；非 .mp4 源时
-					// finalPath 与 t.Output 相同，由该函数的 SameFile 分支放行，不会误报冲突。
-					if err := renameNoOverwrite(t.Output, finalPath); err == nil {
-						_ = e.st.AddAudit(ctx, store.AuditEntry{TaskID: taskID, Operation: "transcode", OriginalPath: t.Path, NewPath: finalPath})
-						e.UpdatePath(finalPath)
-						// E7a：这几个字段与 TranscodeStatus 的整拷竞争，必须在 tq.mu 里写。
-						e.tq.mu.Lock()
-						t.Replaced = true
-						t.FinalPath = finalPath
-						t.RenamedExt = renamedExt
-						t.Output = finalPath
-						e.tq.mu.Unlock()
-					} else {
-						// 回滚失败不能吞掉：恢复动作可能因路径复核或卷状态被拒，
-						// 此时原文件仍在隔离区，提示必须给出去处，而不是笼统写「已回滚」。
-						rollback := "已回滚"
-						if row, ok := e.st.LatestTrashByOrig(ctx, t.Path); ok {
-							// v3.25.2（P3-5）：此处已持 FFmpeg 独占组，走无闸门版本，
-							// 否则回滚会被自己的闸门判冲突，原文件就回不来了。
-							rr := e.restoreNoLock(ctx, []int64{row.ID})
-							if rr == nil || len(rr.Restored) == 0 {
-								rollback = "回滚失败，原文件仍在隔离区，请到隔离区恢复"
-								applog.Error("转码替换失败且回滚失败：%s（%v）", t.Path, err)
-							}
+				// v4.6.24：必须包在闭包里——defer 的作用域是整个 goroutine 函数，
+				// 写在循环里第一个任务解锁不了，第二个任务 lockWrites() 直接自锁
+				// （opMu 不可重入），全应用写操作假死。
+				replaceErr, skippedMsg := func() (string, string) {
+					var replaceErr, skippedMsg string
+					unlockReplace := e.lockWrites()
+					defer unlockReplace()
+					if reason := e.protectedReasonResolved(t.Path); reason != "" {
+						replaceErr = "原文件受保护，未替换（" + reason + "）"
+					} else if tr, terr := e.trashFilesNoLock(ctx, []string{t.Path}, nil, t.AllowHardlink); terr != nil {
+						replaceErr = "原文件移入隔离区失败，未替换：" + terr.Error()
+					} else if len(tr.Moved) == 0 {
+						if len(tr.Skipped) > 0 && len(tr.Errors) == 0 {
+							skippedMsg = "已跳过：" + tr.Skipped[0]
 						} else {
-							rollback = "回滚失败，未找到隔离记录，请到隔离区核对"
+							replaceErr = "原文件移入隔离区失败，未替换"
+							if len(tr.Errors) > 0 {
+								replaceErr += "：" + tr.Errors[0]
+							}
 						}
-						replaceErr = "替换失败" + rollback + "：" + err.Error()
+					} else {
+						finalPath := t.Output
+						renamedExt := !strings.EqualFold(filepath.Ext(t.Path), ".mp4")
+						if !renamedExt {
+							finalPath = t.Path
+						}
+						// P3-2（2026-11-11）：顶替原位改用 renameNoOverwrite；非 .mp4 源时
+						// finalPath 与 t.Output 相同，由该函数的 SameFile 分支放行，不会误报冲突。
+						if err := renameNoOverwrite(t.Output, finalPath); err == nil {
+							_ = e.st.AddAudit(ctx, store.AuditEntry{TaskID: taskID, Operation: "transcode", OriginalPath: t.Path, NewPath: finalPath})
+							e.UpdatePath(finalPath)
+							// E7a：这几个字段与 TranscodeStatus 的整拷竞争，必须在 tq.mu 里写。
+							e.tq.mu.Lock()
+							t.Replaced = true
+							t.FinalPath = finalPath
+							t.RenamedExt = renamedExt
+							t.Output = finalPath
+							e.tq.mu.Unlock()
+						} else {
+							// 回滚失败不能吞掉：恢复动作可能因路径复核或卷状态被拒，
+							// 此时原文件仍在隔离区，提示必须给出去处，而不是笼统写「已回滚」。
+							rollback := "已回滚"
+							if row, ok := e.st.LatestTrashByOrig(ctx, t.Path); ok {
+								// v3.25.2（P3-5）：此处已持 FFmpeg 独占组，走无闸门版本，
+								// 否则回滚会被自己的闸门判冲突，原文件就回不来了。
+								rr := e.restoreNoLock(ctx, []int64{row.ID})
+								if rr == nil || len(rr.Restored) == 0 {
+									rollback = "回滚失败，原文件仍在隔离区，请到隔离区恢复"
+									applog.Error("转码替换失败且回滚失败：%s（%v）", t.Path, err)
+								}
+							} else {
+								rollback = "回滚失败，未找到隔离记录，请到隔离区核对"
+							}
+							replaceErr = "替换失败" + rollback + "：" + err.Error()
+						}
 					}
-				}
+					return replaceErr, skippedMsg
+				}()
 				if skippedMsg != "" {
 					// E7b：跳过硬链接时新文件已成孤儿，删不删都有风险（可能已被引用）。
 					// M6：把新文件路径同时写进任务状态文案，而不是只在日志里 Warn——界面要能直接看到去哪找。
