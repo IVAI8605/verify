@@ -498,3 +498,45 @@ else
 	bad "Close 直接 close(workerStop)（应 closeOnce + bgWG.Wait，否则重复调用 panic、协程仍在写库）："
 	printf '%s\n' "$g21_hits" | head -5
 fi
+
+printf '[类别门禁 G22 engine 结果字段必须同步到契约层]\n'
+# 类别（第十八轮审计，中危）：engine.TrimResult 新增 Unprocessed，web 契约 struct
+# 却没加、转换函数也没转发——CHANGELOG 承诺在对外层等于没做（DD2）。
+# 判定：TrimResult 的 json 字段名必须逐一出现在 web 契约层。
+g22_bad=""
+engine_tags=$(awk '
+	/^type TrimResult struct/ { infn=1 }
+	infn && /json:"/ {
+		line=$0
+		sub(/.*json:"/, "", line); sub(/".*/, "", line)
+		if (line != "") print line
+	}
+	infn && /^}/ { infn=0 }
+' internal/engine/trim.go)
+for tag in $engine_tags; do
+	grep -q "json:\"$tag" internal/web/contracts_engine_ops.go || g22_bad+="$tag "
+done
+if [ -z "$g22_bad" ]; then
+	ok "TrimResult 的字段已全部同步到契约层"
+else
+	bad "TrimResult 有字段没进契约层（对外接口会丢字段）：$g22_bad"
+fi
+
+printf '[类别门禁 G23 finally 里 loading 复位不得被渲染守卫短路]\n'
+# 类别（第十八轮审计，低危→卡死）：finally 守卫不通过时 loadingMore 不复位，
+# 按钮永远「加载中」（DD5）。复位与守卫必须分离。
+g23_hits=$(awk '
+	/finally[[:space:]]*\{/ { inblock=1; hasreset=0; hasguard=0; depth=1; next }
+	inblock {
+		if ($0 ~ /= false/) hasreset=1
+		if ($0 ~ /if \(S\.tab/ || $0 ~ /if \(!stale/) hasguard=1
+		if ($0 ~ /\} else/) { }
+		if ($0 ~ /^[[:space:]]*\}[[:space:]]*$/) { inblock=0; if (hasguard && !hasreset) print FILENAME ":" FNR }
+	}
+' internal/web/ui/settings.js || true)
+if [ -z "$g23_hits" ]; then
+	ok "finally 里 loading 复位未被渲染守卫短路"
+else
+	bad "finally 有渲染守卫但缺 loading 复位（切类别后按钮卡死）："
+	printf '%s\n' "$g23_hits" | head -5
+fi
