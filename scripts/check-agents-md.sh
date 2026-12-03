@@ -143,48 +143,47 @@ fi
 # 读文件统一先剥 CR。
 norm() { tr -d '\r' < "$1"; }
 
-section "端口：向导自选 + 固定兜底（v4.7.0）"
-# 设计（2026-12-03 v4.7.0 改回自选端口）：
-#   manifest.service_port 固定 18898 —— 平台端口检查与兜底值，不依赖平台替换向导变量
-#     （manifest 里写 ${wizard_port} 的替换需 fnOS>=1.2.1200，而 os_min_version=1.2.1000）。
-#   ui/config 的 port 写 ${wizard_port} —— 1.2.1200+ 平台直接替换；老系统由
-#     cmd/apply-wizard-port.sh 在 install/upgrade 钩子里按 $wizard_port 重写（通用向导能力，无版本限制）。
-#   cmd/main 优先读 ui/config 实际值，回退 TRIM_SERVICE_PORT，再回退 18898。
-#   wizard/install 与 wizard/upgrade 必须收集 wizard_port，否则上面两处无从取值。
-p_manifest=$(sed -nE 's/^service_port=([0-9]+)$/\1/p' <(norm packaging/fpk/manifest) | head -1)
-p_ui=$(sed -nE 's/.*"port": *"([^"]*)".*/\1/p' <(norm packaging/fpk/app/ui/config) | head -1)
-p_main=$(grep -oE 'TRIM_SERVICE_PORT:-[0-9]+' packaging/fpk/cmd/main | head -1 | grep -oE '[0-9]+')
-if [ "$p_manifest" = "18898" ]; then
-	ok "manifest.service_port 固定 18898（平台兜底，不依赖向导变量替换）"
+section "访问模型：统一网关（v4.8.0，去端口）"
+# 设计（2026-12-03 v4.8.0）：外部访问走飞牛统一网关 /app/verify（Unix Socket），
+# 不再监听对外端口。manifest 无 service_port、checkport=false；ui/config 用
+# gatewayPrefix/gatewaySocket（type=iframe）；TCP 仅保留 127.0.0.1:18898 供本机 CLI；
+# main.go 用两个 *http.Server 共享 handler，Unix listener 经 ConnContext 打网关连接标记。
+ui_pfx=$(sed -nE 's/.*"gatewayPrefix": *"([^"]*)".*/\1/p' <(norm packaging/fpk/app/ui/config) | head -1)
+ui_sock=$(sed -nE 's/.*"gatewaySocket": *"([^"]*)".*/\1/p' <(norm packaging/fpk/app/ui/config) | head -1)
+ui_type=$(sed -nE 's/.*"type": *"([^"]*)".*/\1/p' <(norm packaging/fpk/app/ui/config) | head -1)
+if [ "$ui_pfx" = "/app/verify" ] && [ "$ui_sock" = "app.sock" ] && [ "$ui_type" = "iframe" ]; then
+	ok "ui/config 网关入口：/app/verify + app.sock + iframe"
 else
-	bad "manifest.service_port 应为 18898 兜底值，实际 $p_manifest"
+	bad "ui/config 网关入口不对：prefix=$ui_pfx socket=$ui_sock type=$ui_type（应为 /app/verify / app.sock / iframe）"
 fi
-if [ "$p_ui" = '${wizard_port}' ]; then
-	ok "ui/config 端口取向导变量 \${wizard_port}"
+if grep -qE '^service_port=' <(norm packaging/fpk/manifest); then
+	bad "manifest 仍声明 service_port（网关形态应省略）"
 else
-	bad "ui/config 端口应为 \${wizard_port}，实际 $p_ui"
+	ok "manifest 未声明 service_port（网关标准配置）"
 fi
-if [ "$p_main" = "18898" ]; then
-	ok "cmd/main 最终兜底 18898"
+if grep -qE '^checkport=false$' <(norm packaging/fpk/manifest); then
+	ok "manifest checkport=false"
 else
-	bad "cmd/main 兜底端口应为 18898，实际 $p_main"
+	bad "manifest checkport 应为 false（无对外端口可检查）"
 fi
-if grep -q 'apply-wizard-port.sh' packaging/fpk/cmd/install_init 2>/dev/null && \
-   grep -q 'apply-wizard-port.sh' packaging/fpk/cmd/upgrade_init 2>/dev/null; then
-	ok "安装/升级钩子按向导端口重写 ui/config"
+if grep -q -- '--unix' packaging/fpk/cmd/main 2>/dev/null && grep -q '127.0.0.1:' packaging/fpk/cmd/main 2>/dev/null; then
+	ok "cmd/main 传 --unix 且 TCP 只绑 127.0.0.1（本机 CLI 通道）"
 else
-	bad "install_init/upgrade_init 未调用 apply-wizard-port.sh（老系统上端口不会被写入）"
+	bad "cmd/main 未同时使用 --unix 与 127.0.0.1（网关或本机通道缺失）"
 fi
-wiz_missing=""
+if grep -q 'WithGatewayConn' main.go 2>/dev/null && grep -q 'ConnContext' main.go 2>/dev/null; then
+	ok "main.go 网关连接标记（ConnContext + WithGatewayConn）"
+else
+	bad "main.go 缺少网关连接标记（X-Trim 头可信判定缺失）"
+fi
+wiz_port=""
 for f in packaging/fpk/wizard/install packaging/fpk/wizard/upgrade; do
-	if ! grep -q '"wizard_port"' "$f" 2>/dev/null; then
-		wiz_missing="$wiz_missing $f"
-	fi
+	if grep -q '"wizard_port"' "$f" 2>/dev/null; then wiz_port="$wiz_port $f"; fi
 done
-if [ -z "$wiz_missing" ]; then
-	ok "wizard/install 与 wizard/upgrade 均收集 wizard_port"
+if [ -z "$wiz_port" ]; then
+	ok "向导不再收集端口（网关形态无需选端口）"
 else
-	bad "向导表单缺 wizard_port 字段：$wiz_missing（平台/脚本无从取端口）"
+	bad "向导仍在收集 wizard_port：$wiz_port（网关形态应移除）"
 fi
 
 section "版本号一致性"

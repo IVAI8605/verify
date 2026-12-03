@@ -3,41 +3,24 @@
 LOG_FILE="${TRIM_PKGVAR}/info.log"
 PID_FILE="${TRIM_PKGVAR}/app.pid"
 
-# 端口（v4.7.0 改为「向导自选 + 固定兜底」）：manifest.service_port 保持固定 18898
-# （平台端口检查与兜底，不依赖平台替换向导变量——那需 fnOS >= 1.2.1200，而 os_min_version
-# 是 1.2.1000）。ui/config 的 port 写 ${wizard_port}：1.2.1200+ 由平台直接替换；老系统由
-# cmd/apply-wizard-port.sh 在安装/升级时按向导实际收集的值重写（通用向导能力，无版本限制）。
-# 这里按 ui/config 实际值启动，非法/越界回落到 TRIM_SERVICE_PORT 再回落到 18898。
-# v4.7.0：端口优先级 = ui/config 实际端口（安装/升级时已按向导值重写）→
-# TRIM_SERVICE_PORT → 18898。老系统平台不替换 ${wizard_port}，ui/config 的值由
-# apply-wizard-port.sh 在安装/升级时写入；1.2.1200+ 平台直接替换，数值相同幂等。
-PORT=""
-if [ -n "${TRIM_APPDEST:-}" ] && [ -f "${TRIM_APPDEST}/ui/config" ]; then
-    _p=$(sed -n 's/.*"port": "\([0-9][0-9]*\)".*/\1/p' "${TRIM_APPDEST}/ui/config" | head -1)
-    case "$_p" in
-        ''|*[!0-9]*) ;;
-        *) PORT="$_p" ;;
-    esac
+# 访问模型（v4.8.0 接入飞牛统一网关）：外部访问走 /app/verify（经 Unix Socket），不再依赖 TCP 端口；
+# 同时保留一个只绑 127.0.0.1 的本地 TCP 端口（18898），仅供本机 CLI / verifyctl / PartZ 直连。
+# service_port 已在 manifest 中移除、checkport=false（官方网关标准配置）。
+PORT=18898
+SOCKET_PATH="${TRIM_APPDEST}/app.sock"
+
+# 准备网关 Socket：目录需可写（应用用户创建 socket），启动前清理崩溃残留的陈旧 socket。
+if [ -n "${TRIM_APPDEST:-}" ]; then
+    mkdir -p "${TRIM_APPDEST}" 2>/dev/null || true
+    if [ -n "${TRIM_GROUPNAME:-}" ]; then chgrp "${TRIM_GROUPNAME}" "${TRIM_APPDEST}" 2>/dev/null || true; fi
+    chmod 0770 "${TRIM_APPDEST}" 2>/dev/null || true
+    rm -f "${SOCKET_PATH}" 2>/dev/null || true
 fi
-if [ -z "$PORT" ]; then
-    PORT="${TRIM_SERVICE_PORT:-18898}"
-fi
-# v4.6.47：超长数字（如 99999999999999999999）能过数字过滤，-gt 整数溢出报错
-# 被 2>/dev/null 吞掉，绕过 65535 上限保留非法端口。位数也拦一道。
-case "${PORT}" in
-    ''|*[!0-9]*) PORT=18898 ;;
-esac
-if [ "${#PORT}" -gt 5 ]; then
-    PORT=18898
-fi
-if [ "${PORT}" -lt 1024 ] || [ "${PORT}" -gt 65535 ] 2>/dev/null; then
-    PORT=18898
-fi
-echo "$(date '+%Y-%m-%d %H:%M:%S') - 解析服务端口为 ${PORT}（ui/config=${_p:-未读到}，TRIM_SERVICE_PORT=${TRIM_SERVICE_PORT:-空}，兜底 18898）" >> "${LOG_FILE}" 2>/dev/null
+echo "$(date '+%Y-%m-%d %H:%M:%S') - 访问模型：网关 /app/verify（socket=${SOCKET_PATH}）+ 本地 CLI 端口 127.0.0.1:${PORT}" >> "${LOG_FILE}" 2>/dev/null
 
 # write the command to start your program here
 mkdir -p "${TRIM_PKGVAR}/data/logs" "${TRIM_PKGVAR}/data/cache"
-CMD="mkdir -p \"${TRIM_PKGVAR}/data\" && exec \"${TRIM_APPDEST}/bin/verify\" --data \"${TRIM_PKGVAR}/data\" --app-dest \"${TRIM_APPDEST}\" --addr \":${PORT}\""
+CMD="mkdir -p \"${TRIM_PKGVAR}/data\" && exec \"${TRIM_APPDEST}/bin/verify\" --data \"${TRIM_PKGVAR}/data\" --app-dest \"${TRIM_APPDEST}\" --addr \"127.0.0.1:${PORT}\" --unix \"${SOCKET_PATH}\""
 
 log_msg() {
     # v4.6.47：fnOS 每 30s 探测一次都追加一行，实测 2.4MB/天无轮转——超 2MB 截断。

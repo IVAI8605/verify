@@ -3,10 +3,10 @@
         "verify.Application": {
             "title": "查重助手",
             "icon": "images/icon_{0}.png",
-            "type": "url",
-            "protocol": "http",
-            "port": "${wizard_port}",
-            "url": "/",
+            "type": "iframe",
+            "gatewayPrefix": "/app/verify",
+            "gatewaySocket": "app.sock",
+            "url": "/app/verify",
             "allUsers": false,
             "control": {
                 "accessPerm": "readonly"

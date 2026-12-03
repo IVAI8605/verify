@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -193,6 +194,7 @@ func newDirUninitialized(newDir string) bool {
 func main() {
 	dataDir := flag.String("data", defaultDataDir(), "数据目录")
 	addr := flag.String("addr", "", "监听地址，如 :18898")
+	unixSocket := flag.String("unix", "", "统一网关 Unix Socket 路径（可选；设置后额外监听该 socket，TCP 仍作为本机 CLI 通道）")
 	appDest := flag.String("app-dest", defaultAppDest(), "应用安装目录（用于查找 ffmpeg）")
 	flag.Parse()
 
@@ -298,24 +300,60 @@ func main() {
 	go eng.StartupScanIfAllowed()
 
 	srv := web.New(eng, st, cfgMgr, *dataDir)
-	httpSrv := &http.Server{
-		Addr:              cfgMgr.Get().Addr,
-		Handler:           srv.Handler(),
-		ReadHeaderTimeout: 15 * time.Second,
-		// v3.10.9：补 ReadTimeout，防止慢速/半截请求长期占用连接。
-		// 只限读：报告生成、导出与 SSE 都是长时间写，不能设 WriteTimeout。
-		ReadTimeout: 60 * time.Second,
-		IdleTimeout: 120 * time.Second,
+	handler := srv.Handler()
+
+	// v4.8.0：双监听——TCP（仅本机 CLI 通道，绑 127.0.0.1）与统一网关 Unix Socket 并存。
+	// 两个 *http.Server 共享同一个 handler（同一实例不能重复 listen，须各建一个 Server）。
+	newSrv := func() *http.Server {
+		return &http.Server{
+			Handler:           handler,
+			ReadHeaderTimeout: 15 * time.Second,
+			// v3.10.9：补 ReadTimeout，防止慢速/半截请求长期占用连接。
+			// 只限读：报告生成、导出与 SSE 都是长时间写，不能设 WriteTimeout。
+			ReadTimeout: 60 * time.Second,
+			IdleTimeout: 120 * time.Second,
+		}
+	}
+
+	tcpSrv := newSrv()
+	tcpLn, err := net.Listen("tcp", cfgMgr.Get().Addr)
+	if err != nil {
+		applog.Error("TCP 监听 %s 失败: %v", cfgMgr.Get().Addr, err)
+		applog.Flush()
+		os.Exit(1)
 	}
 	go func() {
-		applog.Info("Web UI 监听 %s", cfgMgr.Get().Addr)
-		if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		applog.Info("Web UI 监听 TCP %s", cfgMgr.Get().Addr)
+		if err := tcpSrv.Serve(tcpLn); err != nil && err != http.ErrServerClosed {
 			// v3.10.9：同数据库失败路径，先落盘日志再退出，避免原因随缓冲一起丢失。
 			applog.Error("HTTP 服务失败: %v", err)
 			applog.Flush()
 			os.Exit(1)
 		}
 	}()
+
+	// 统一网关 Unix Socket：请求经网关校验登录态后转发到此处。ConnContext 给每个连接
+	// 打「来自网关 socket」标记，web 层据此才信任 X-Trim-* 头；TCP 连接没有该标记，
+	// 即便伪造头也不当身份（防端口直连绕过网关）。
+	var unixSrv *http.Server
+	if *unixSocket != "" {
+		_ = os.Remove(*unixSocket) // 清理崩溃残留的陈旧 socket
+		uln, uerr := net.Listen("unix", *unixSocket)
+		if uerr != nil {
+			applog.Error("Unix Socket 监听 %s 失败: %v（网关入口将不可用，TCP 本机通道仍可用）", *unixSocket, uerr)
+		} else {
+			unixSrv = newSrv()
+			unixSrv.ConnContext = func(ctx context.Context, c net.Conn) context.Context {
+				return web.WithGatewayConn(ctx)
+			}
+			go func() {
+				applog.Info("Web UI 监听 Unix Socket %s（统一网关）", *unixSocket)
+				if err := unixSrv.Serve(uln); err != nil && err != http.ErrServerClosed {
+					applog.Error("网关 Socket 服务失败: %v", err)
+				}
+			}()
+		}
+	}
 
 	// v3.7.0：操作记录保留期清理，启动跑一次，之后每 24 小时跑一次。
 	retentionCtx, stopRetention := context.WithCancel(context.Background())
@@ -332,7 +370,13 @@ func main() {
 	// Shutdown 5 秒超时后照常关库，批量操作照样半途而废。
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_ = httpSrv.Shutdown(ctx)
+	_ = tcpSrv.Shutdown(ctx)
+	if unixSrv != nil {
+		_ = unixSrv.Shutdown(ctx)
+	}
+	if *unixSocket != "" {
+		_ = os.Remove(*unixSocket)
+	}
 	eng.WaitWritesIdle(30 * time.Second)
 }
 

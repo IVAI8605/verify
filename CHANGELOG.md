@@ -4,6 +4,22 @@
 >
 > 以下版本均已通过单元测试与真机冒烟验证，逐次验证记录不随仓库分发。
 
+## v4.8.0（2026-12-04）
+
+> 应用中心提审版本（纳管基线 v4.2.2 起）。本版接入飞牛统一网关，外部访问不再依赖对外端口。
+
+### 改进（访问模型：接入统一网关）
+
+- **外部访问改为飞牛统一网关 `/app/verify`**：入口 `type=iframe` + `gatewayPrefix=/app/verify` + `gatewaySocket=app.sock`，复用飞牛 NAS 登录态，不再对外监听 TCP 端口（`manifest` 去掉 `service_port`、`checkport=false`，按官方网关标准配置）。
+- **双监听**：服务同时监听网关 Unix Socket（`${TRIM_APPDEST}/app.sock`）与一个仅绑 `127.0.0.1:18898` 的本地 TCP 端口——后者专供本机 CLI（`verifyctl`）/ PartZ 直连，对外不可达。两个 `*http.Server` 共享同一 handler（同一实例不能重复 listen）。
+- **网关身份信任**：仅在 Unix Socket 连接上信任网关转发的 `X-Trim-Userid`/`X-Trim-Isadmin`/`X-Trim-Username`（经 `ConnContext` 打连接标记）；TCP 直连即便伪造头也不当身份，防止绕过网关。应用仍保留自身密码鉴权，身份头默认不参与鉴权（单用户工具，令牌即管理凭据）。
+- 安装/升级向导不再收集端口（网关形态无需选端口）；`apply-wizard-port.sh` 相关逻辑移除。
+
+### 升级说明
+
+- 纳管基线 v4.2.2，跨版本升级到 v4.8.0；数据目录 `@appdata/verify/data` 升级保留、卸载不删除。
+- 旧书签若指向 `http://NAS:18898`，请改用应用中心图标入口（走 `/app/verify`）；本机 CLI 仍可用 `http://127.0.0.1:18898`。
+
 ## v4.7.0（2026-12-03）
 
 > 应用中心提审版本（开发者账号纳管基线 v4.2.2 起的新版本，appname 保持 `verify` 不变）。

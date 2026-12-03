@@ -1,17 +1,10 @@
 [
   {
-    "stepTitle": "访问端口",
+    "stepTitle": "升级说明",
     "items": [
       {
-        "type": "text",
-        "field": "wizard_port",
-        "label": "Web 访问端口",
-        "defaultValue": "18898",
-        "helpText": "升级会沿用你在此填写的端口（默认 <b>18898</b>）。若旧实例用的是其它端口，请填回同一个，否则旧书签需要手动更新。数据目录不受影响。",
-        "rules": [
-          { "required": true, "message": "请填写端口" },
-          { "pattern": "^[0-9]{4,5}$", "message": "端口只能是 4–5 位数字" }
-        ]
+        "type": "tips",
+        "helpText": "升级不会改动数据目录。自本版起应用通过飞牛统一网关访问（入口 <b>/app/verify</b>，复用 NAS 登录态），不再监听对外端口；旧书签若指向端口地址请改用应用中心的图标入口打开。"
       }
     ]
   }

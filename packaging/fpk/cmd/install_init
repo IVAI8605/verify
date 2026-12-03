@@ -7,9 +7,4 @@ MSG="$(date '+%Y-%m-%d %H:%M') install_init：安装前无额外动作"
 echo "$MSG" >> /tmp/verify-fpk-hook.log 2>/dev/null
 [ -n "${TRIM_TEMP_LOGFILE}" ] && echo "$MSG" >> "${TRIM_TEMP_LOGFILE}" 2>/dev/null
 
-# v4.7.0：按向导端口重写 ui/config（老系统平台不替换 ${wizard_port}，脚本补上）
-if [ -n "${TRIM_APPDEST:-}" ] && [ -x "${TRIM_APPDEST}/cmd/apply-wizard-port.sh" ]; then
-    "${TRIM_APPDEST}/cmd/apply-wizard-port.sh" "${TRIM_APPDEST}/ui/config" || true
-fi
-
 exit 0
