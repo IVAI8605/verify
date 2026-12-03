@@ -733,3 +733,19 @@ if [ -n "$g34_rel" ] && [ -n "$g34_res" ] && [ "$g34_res" -gt "$g34_rel" ]; then
 else
 	bad "releaseFFmpegTask 之后缺 acquired = false（panic 时会偷别人的闸门名额）：release 行=$g34_rel 复位行=$g34_res"
 fi
+
+printf '[类别门禁 G35 撤销路径必须逐条同步索引]\n'
+# 类别（第三十一轮审计，中危）：UndoMove 批量 syncMovedIndex 失败只 Warn，
+# 条目照样 done++——「文件已搬回、索引仍指旧路径」报成功（假成功）。
+g35_body=$(awk '/^func \(e \*Engine\) UndoMove\(/,/^}/' internal/engine/move.go || true)
+if printf '%s\n' "$g35_body" | grep -q 'RenameFilePathsBatch' && \
+   printf '%s\n' "$g35_body" | grep -q 'failed++'; then
+	# 必须逐条同步（pairs 批量收集后统一同步=假成功形状）
+	if printf '%s\n' "$g35_body" | grep -q 'pairs = append'; then
+		bad "UndoMove 仍用批量 pairs + 统一同步（索引失败会报成功）"
+	else
+		ok "UndoMove 逐条同步索引，失败计入 failed"
+	fi
+else
+	bad "UndoMove 缺索引同步或失败计数"
+fi

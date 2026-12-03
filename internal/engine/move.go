@@ -216,7 +216,6 @@ func (e *Engine) UndoMove(ctx context.Context, taskID int64) (done, failed int, 
 		return 0, 0, err
 	}
 	// 逆序回放
-	pairs := make([][2]string, 0, len(entries))
 	for i := len(entries) - 1; i >= 0; i-- {
 		a := entries[i]
 		if a.Operation != "move" {
@@ -241,11 +240,14 @@ func (e *Engine) UndoMove(ctx context.Context, taskID int64) (done, failed int, 
 			failed++
 			continue
 		}
-		pairs = append(pairs, [2]string{a.NewPath, dst})
+		// v4.6.39：索引同步逐条做、失败计入 failed——与 UndoGroupRename 同口径。
+		// 批量同步会让「文件已搬回、索引仍指旧路径」的条目报成功（假成功）。
+		if _, rerr := e.st.RenameFilePathsBatch(wctx, [][2]string{{a.NewPath, dst}}); rerr != nil {
+			failed++
+			applog.Warn("撤销移动后索引更新失败（%s）：%v", a.OriginalPath, rerr)
+			continue
+		}
 		done++
-	}
-	if len(pairs) > 0 {
-		e.syncMovedIndex(wctx, pairs)
 	}
 	if done > 0 {
 		e.bumpVersion()

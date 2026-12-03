@@ -117,7 +117,9 @@ func (e *Engine) EmptyDirClean(ctx context.Context, dirs []string) *EmptyDirResu
 
 	taskID, err := e.st.NewAuditTaskID(wctx)
 	if err != nil {
-		applog.Warn("获取审计任务号失败：%v", err)
+		// v4.6.39：取号失败必须中止（与 FolderRename 同口径）——带 task_id=0 写
+		// rmdir 行会与其它历史 task-0 行混在一起，事后按任务号追溯错乱。
+		return &EmptyDirResult{Errors: map[string]string{"": "获取审计任务号失败：" + err.Error()}}
 	}
 	// v3.10.5：空目录清理会挪走目录，动手前先按本次目录拍快照（每个仅一次 Lstat）。
 	snap := e.beginOpSnapshot(ctx, "emptydir", sorted)

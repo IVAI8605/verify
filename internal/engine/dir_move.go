@@ -294,8 +294,14 @@ func (e *Engine) UndoMoveDir(ctx context.Context, taskID int64) (done, failed in
 		if a.Operation != "move_dir" {
 			continue
 		}
-		// 新位置必须有目录才能撤销；原位置已存在同名时不覆盖（记录失败，用户自行处理）
+		// v4.6.39：上一轮「目录已搬回、索引改写失败」的条目，重试时 NewPath 已不存在、
+		// 原位置已就位——按「已撤销」收尾而不是再失败一次（死锁），并提示需重扫。
 		if _, serr := os.Stat(a.NewPath); serr != nil {
+			if _, oerr := os.Lstat(a.OriginalPath); oerr == nil {
+				done++
+				applog.Warn("目录此前已搬回原位（%s），索引需重扫纠正：%v", a.OriginalPath, serr)
+				continue
+			}
 			failed++
 			// v4.6.17：失败原因此前不进任何输出，界面只看到 failed=1 无从下手。
 			applog.Warn("撤销目录移动失败：新位置不存在 %s（%v）", a.NewPath, serr)
