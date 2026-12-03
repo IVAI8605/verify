@@ -635,7 +635,7 @@ async function exportRuleSearch(){
       type: S.resultType || 'all', sort: S.sort || 'waste', order: S.sortOrder || 'desc',
     });
     if (S.listFilter.q) p.set('q', S.listFilter.q);
-    const r = await fetch('/api/rule-search/export?' + p.toString());
+    const r = await fetch(apiURL('/api/rule-search/export?' + p.toString()));
     if (r.status === 401) { showLogin(S.authMode); return; }
     if (!r.ok) { let m = '导出失败'; try { const j = await r.json(); m = j.error || m; } catch(e){} throw new Error(m); }
     const blob = await r.blob();
@@ -757,7 +757,7 @@ async function loadIntro(){
 
 function reportMetric(name, ms, detail){
   try {
-    fetch('/api/metric', {
+    fetch(apiURL('/api/metric'), {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'verify' },
       body: JSON.stringify({ name, ms: Math.round(ms || 0), detail: detail || '' })
     }).catch(() => {});
@@ -2097,7 +2097,7 @@ function trashExport(ids, all){
   if (!all && !ids.length) { toast('请先勾选要导出的条目'); return; }
   const q = all ? 'all=true' : ('ids=' + ids.join(','));
   const a = document.createElement('a');
-  a.href = '/api/trash/export?' + q;
+  a.href = apiURL('/api/trash/export?' + q);
   a.download = '';
   document.body.appendChild(a);
   a.click();

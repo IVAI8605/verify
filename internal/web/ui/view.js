@@ -1620,9 +1620,9 @@ function renderBig(expectedTab){
     const ext = nameExt(f.path);
     let thumb;
     if (VID_EXT.includes(ext)) {
-      thumb = `<img class="rowthumb" loading="lazy" decoding="async" alt="" data-ext="${esc(ext)}" src="/api/thumb?path=${encodeURIComponent(f.path)}&t=1${stamp}" data-act="preview" data-path="${esc(f.path)}" data-name="${esc(f.name)}">`;
+      thumb = `<img class="rowthumb" loading="lazy" decoding="async" alt="" data-ext="${esc(ext)}" src="${apiURL('/api/thumb?path='+encodeURIComponent(f.path)+'&t=1')}${stamp}" data-act="preview" data-path="${esc(f.path)}" data-name="${esc(f.name)}">`;
     } else if (IMG_EXT.includes(ext)) {
-      thumb = `<img class="rowthumb" loading="lazy" decoding="async" alt="" data-ext="${esc(ext)}" src="/api/raw?path=${encodeURIComponent(f.path)}${stamp}" data-act="preview" data-path="${esc(f.path)}" data-name="${esc(f.name)}">`;
+      thumb = `<img class="rowthumb" loading="lazy" decoding="async" alt="" data-ext="${esc(ext)}" src="${apiURL('/api/raw?path='+encodeURIComponent(f.path))}${stamp}" data-act="preview" data-path="${esc(f.path)}" data-name="${esc(f.name)}">`;
     } else {
       thumb = `<div class="rowthumb ph">${esc(ext || '—')}</div>`;
     }

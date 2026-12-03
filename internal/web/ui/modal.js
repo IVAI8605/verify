@@ -564,7 +564,7 @@ function openAssistFilter(){
 // 组内勾选两张 → 左右并排，滚轮缩放 / 拖动平移双向同步（CSS transform）。
 // 图片走 /api/raw 现有通道，不生成新尺寸；大图由浏览器自行解码。
 function openCompare(pathA, pathB){
-  const raw = p => '/api/raw?path=' + encodeURIComponent(p);
+  const raw = p => apiURL('/api/raw?path=' + encodeURIComponent(p));
   const name = p => p.split('/').pop();
   const html = `<div class="cmpwrap">
     <div class="cmppane"><div class="cmpname" title="${esc(pathA)}">${esc(name(pathA))}</div>
@@ -1074,10 +1074,10 @@ function openPreview(path, name){
   $('mTitle').textContent = name || path.split('/').pop();
   const body = $('mBody');
   const ext = nameExt(path);
-  const raw = '/api/raw?path=' + encodeURIComponent(path);
+  const raw = apiURL('/api/raw?path=' + encodeURIComponent(path));
   let html = '';
   if (IMG_EXT.includes(ext)) html = `<img src="${raw}" alt="">`;
-  else if (VID_EXT.includes(ext)) html = `<video controls autoplay muted playsinline preload="metadata" poster="/api/thumb?path=${encodeURIComponent(path)}&t=1"><source src="${raw}"></video>`;
+  else if (VID_EXT.includes(ext)) html = `<video controls autoplay muted playsinline preload="metadata" poster="${apiURL('/api/thumb?path='+encodeURIComponent(path)+'&t=1')}"><source src="${raw}"></video>`;
   else html = '<div class="empty" style="width:100%">该类型不支持预览</div>';
   setModal(name || path.split('/').pop(), html + `<div class="meta">${esc(path)}</div>`, null);
 }

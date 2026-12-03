@@ -14,6 +14,7 @@
 - **双监听**：服务同时监听网关 Unix Socket（`${TRIM_APPDEST}/app.sock`）与一个仅绑 `127.0.0.1:18898` 的本地 TCP 端口——后者专供本机 CLI（`verifyctl`）/ PartZ 直连，对外不可达。两个 `*http.Server` 共享同一 handler（同一实例不能重复 listen）。
 - **网关身份信任**：仅在 Unix Socket 连接上信任网关转发的 `X-Trim-Userid`/`X-Trim-Isadmin`/`X-Trim-Username`（经 `ConnContext` 打连接标记）；TCP 直连即便伪造头也不当身份，防止绕过网关。应用仍保留自身密码鉴权，身份头默认不参与鉴权（单用户工具，令牌即管理凭据）。
 - 安装/升级向导不再收集端口（网关形态无需选端口）；`apply-wizard-port.sh` 相关逻辑移除。
+- **（真机抓到的 bug，已修）** 网关入口打开 404：统一网关转发带 `/app/verify` 前缀的完整路径，应用未自剥前缀、前端又用绝对 `/api`（绕过网关前缀请求根域）。修：unix listener 包 `gatewayHandler` 剥前缀（`/app/verify`→302 补斜杠），前端加 `apiURL()`/`__API_BASE__` 给 `/api` 请求与图片地址带前缀。G56 门禁。
 - **（真机抓到的 bug，已修）** `cmd/main` 的网关 socket 清理误放在模块顶层——fnOS 每 30s 调一次 `cmd/main status`，每次都会 `rm` 掉正在运行的活 socket，网关几十秒后失效。改为只在 `start_process` 里准备/清理 socket；socket 权限设 `0770`。G55 门禁防回潮。
 
 ### 升级说明

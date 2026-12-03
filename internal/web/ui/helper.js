@@ -4,6 +4,19 @@
 
 const $ = (id) => document.getElementById(id);
 
+// v4.8.0：统一网关子路径部署。页面在 /app/verify/ 下打开时，所有 /api 请求要带上该前缀
+// （后端 Unix handler 会剥掉 /app/verify 再交主路由）。TCP 直连（CLI 本机）时 base 为空、行为不变。
+const __API_BASE__ = (() => {
+  try { return /^\/app\/verify(\/|$)/.test(location.pathname || '') ? '/app/verify' : ''; }
+  catch (e) { return ''; }
+})();
+function apiURL(u){
+  if (typeof u !== 'string' || u.charCodeAt(0) !== 47 /* / */) return u;
+  if (u !== '/api' && u.slice(0, 5) !== '/api/') return u; // 只处理 /api 前缀，资源/外链不动
+  if (!__API_BASE__ || u.indexOf(__API_BASE__ + '/api') === 0) return u;
+  return __API_BASE__ + u;
+}
+
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 // v3.10.0：把 textarea 里「每行一个路径」的内容读成数组，供目录选择器预勾选
@@ -490,9 +503,9 @@ function prefDirOptions(key, dir){
 function thumbSrc(f){
   const ext = nameExt(f.path);
   if (S.tab === 'video' || S.tab === 'intro' || VID_EXT.includes(ext)) {
-    return '/api/thumb?path=' + encodeURIComponent(f.path) + '&t=1';
+    return apiURL('/api/thumb?path=' + encodeURIComponent(f.path) + '&t=1');
   }
-  if (IMG_EXT.includes(ext)) return '/api/raw?path=' + encodeURIComponent(f.path);
+  if (IMG_EXT.includes(ext)) return apiURL('/api/raw?path=' + encodeURIComponent(f.path));
   return '';
 }
 
@@ -939,7 +952,7 @@ async function api(url, opts){
   const timer = setTimeout(() => ctl.abort(), tmo);
   o.signal = o.signal || ctl.signal;
   try {
-    const r = await fetch(url, o);
+    const r = await fetch(apiURL(url), o);
     clearTimeout(timer);
     if (r.status === 401) throw await makeErr(r, '需要访问密码');
     const ct = r.headers.get('content-type') || '';
@@ -1794,7 +1807,7 @@ function photoCellHtml(f, gkey){
   const sel = S.photoSel.has(f.path);
   return `<div class="pcell${sel?' pcell-sel':''}">
     <label class="pcheck"><input type="checkbox" data-act="photo-sel" data-path="${esc(f.path)}" data-gkey="${esc(gkey)}"${sel?' checked':''}></label>
-    <img class="pimg" loading="lazy" src="/api/raw?path=${encodeURIComponent(f.path)}" alt="">
+    <img class="pimg" loading="lazy" src="${apiURL('/api/raw?path='+encodeURIComponent(f.path))}" alt="">
     <div class="pname" title="${esc(f.path)}">${esc(f.name)}</div>
     <div class="pmeta">${fmtB(f.size)}${isProtectedPath(f.path) ? ' · <span class="badge">保护</span>' : ''}</div>
   </div>`;

@@ -356,6 +356,9 @@ func main() {
 			// 让非同组进程连不上（网关通常 root 不受影响，但 0770 更保险、与 niudao 同口径）。
 			_ = os.Chmod(*unixSocket, 0o770)
 			unixSrv = newSrv()
+			// v4.8.0：网关转发的是带前缀的完整路径（/app/verify/...），应用需自己剥掉
+			// gatewayPrefix（官方 HelloFnos 示例同口径）。TCP listener 保持根路径不变。
+			unixSrv.Handler = gatewayHandler("/app/verify", handler)
 			unixSrv.ConnContext = func(ctx context.Context, c net.Conn) context.Context {
 				return web.WithGatewayConn(ctx)
 			}
@@ -446,4 +449,24 @@ func forceLoopback(addr string) string {
 		return net.JoinHostPort("127.0.0.1", port)
 	}
 	return addr
+}
+
+// gatewayHandler 把统一网关转发来的 /app/verify 前缀请求剥掉再交给主 handler。
+// 网关转发的路径带 gatewayPrefix（官方 HelloFnos 示例：应用自己 strip），若直接交给
+// mux 会 404。纯 /app/verify（无尾斜杠）重定向到 /app/verify/，让相对资源路径解析正确。
+func gatewayHandler(prefix string, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		if p == prefix {
+			http.Redirect(w, r, prefix+"/", http.StatusFound)
+			return
+		}
+		if strings.HasPrefix(p, prefix+"/") {
+			r2 := r.Clone(r.Context())
+			r2.URL.Path = strings.TrimPrefix(p, prefix)
+			h.ServeHTTP(w, r2)
+			return
+		}
+		http.NotFound(w, r)
+	})
 }

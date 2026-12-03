@@ -1882,7 +1882,7 @@ function connectSSE(){
   let _everConnected = false;
   // v4.6.13：重连退避间隔（毫秒），onopen 后复位。
   let sseDelay = 5000;
-  const es = new EventSource('/api/events');
+  const es = new EventSource(apiURL('/api/events'));
   es.addEventListener('progress', (ev) => {
     try {
       const state = JSON.parse(ev.data);

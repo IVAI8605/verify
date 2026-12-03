@@ -1059,6 +1059,23 @@ else
 	bad "socket 清理在模块顶层或缺失（fnOS 每 30s status 会删掉活 socket）：sock_line=$sock_line start_line=$start_line"
 fi
 
+printf '[类别门禁 G56 网关子路径：服务端剥前缀 + 前端 API 带 base]\n'
+# 类别（2026-12-04 真机 404）：统一网关转发的是带 /app/verify 前缀的完整路径，
+# 应用若不自剥 → 404；前端若用绝对 /api → 浏览器绕过网关前缀请求根域 → 404。
+if grep -q 'gatewayHandler("/app/verify"' main.go 2>/dev/null && \
+   grep -q 'func gatewayHandler' main.go 2>/dev/null; then
+	ok "服务端 unix handler 剥 /app/verify 前缀"
+else
+	bad "服务端未剥网关前缀（/app/verify/... 会 404）"
+fi
+if grep -q '__API_BASE__' internal/web/ui/helper.js 2>/dev/null && \
+   grep -q 'function apiURL' internal/web/ui/helper.js 2>/dev/null && \
+   grep -q 'fetch(apiURL(url)' internal/web/ui/helper.js 2>/dev/null; then
+	ok "前端 apiURL 前缀机制存在且中央 api() 使用"
+else
+	bad "前端缺 apiURL/__API_BASE__（网关下 /api 会绕过前缀）"
+fi
+
 printf '\n按类别门禁：%d 项通过，%d 项失败\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
 exit $fail
