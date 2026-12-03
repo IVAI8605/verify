@@ -252,7 +252,15 @@ func (e *Engine) FolderRename(ctx context.Context, dir string, opt FolderRenameO
 			continue
 		}
 		if err := e.st.AddAudit(wctx, store.AuditEntry{TaskID: taskID, Operation: "folder_rename", OriginalPath: it.Path, NewPath: newPath}); err != nil {
-			applog.Warn("改名已完成，但操作记录写入失败：%s → %s（%v）", it.Path, newPath, err)
+			// v4.6.41：审计是撤销入口——写失败回滚磁盘改名（与 ExecuteRenamePlan 同口径）。
+			if rerr := renameNoOverwrite(newPath, it.Path); rerr != nil {
+				applog.Error("目录改名审计写入失败且回滚失败（%s → %s）：%v / %v，需人工核对", it.Path, newPath, err, rerr)
+				it.Err = "改名已回滚失败（操作记录写入失败），需人工核对：" + err.Error()
+			} else {
+				applog.Warn("目录改名已回滚（操作记录写入失败：%s → %s）：%v", it.Path, newPath, err)
+				it.Err = "改名已回滚：操作记录写入失败（" + err.Error() + "）"
+			}
+			continue
 		}
 		// v3.10.8：同步 path/name/ext 并删旧路径的健康结果；
 		// 只调 UpdatePath(newPath) 会留下旧路径的脏行，直到下次全量扫描才消失。

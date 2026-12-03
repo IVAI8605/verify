@@ -17,6 +17,8 @@ import (
 	"testing"
 
 	"golang.org/x/image/bmp"
+
+	"verify/internal/phash"
 )
 
 // makeTestImage 画一张确定性的测试图（渐变+形状），base 决定图案。
@@ -85,7 +87,9 @@ func distance(a, b FP) int {
 			if d := hamming(a.Hashes[i], b.Hashes[j]); d < md {
 				md = d
 			}
-			if d := hamming(a.Hashes[i], mirror(b.Hashes[j])); d < md {
+			// v4.6.41：直接调 phash.MirrorDistance（此前测试内分叉副本与生产
+			// 实现不一致——删掉分叉，锁不住语义）。
+			if d := phash.MirrorDistance(a.Hashes[i], b.Hashes[j]); d < md {
 				md = d
 			}
 		}
@@ -101,18 +105,6 @@ func hamming(a, b uint64) int {
 		d++
 	}
 	return d
-}
-
-func mirror(v uint64) uint64 {
-	var out uint64
-	for r := 0; r < 8; r++ {
-		for c := 0; c < 8; c++ {
-			if v&(uint64(1)<<uint(r*8+c)) != 0 {
-				out |= 1 << uint(r*8+7-c)
-			}
-		}
-	}
-	return out
 }
 
 // TestFourWayInvariance 验收核心：原图/旋转/翻转/缩放/重压缩必须判相似。

@@ -377,10 +377,8 @@ func ThumbsMostlyClose(a, b string, maxHamb int) bool {
 	}
 	hit := 0
 	for i := 0; i < n; i++ {
-		d := phash.Hamming(ha[i], hb[i])
-		if md := phash.Hamming(ha[i], phash.MirrorBits(hb[i])); md < d {
-			d = md
-		}
+		// v4.6.41：镜像双变体（平局位置与 A<B 位置误差互补，取最小）。
+		d := phash.MirrorDistance(ha[i], hb[i])
 		if d <= maxHamb {
 			hit++
 		}
@@ -728,10 +726,8 @@ func MinHamming(a, b string) int {
 	best := 64
 	for _, x := range ha {
 		for _, y := range hb {
-			d := phash.Hamming(x, y)
-			if md := phash.Hamming(x, phash.MirrorBits(y)); md < d {
-				d = md
-			}
+			// v4.6.41：同上——镜像双变体。
+			d := phash.MirrorDistance(x, y)
 			if d < best {
 				best = d
 			}

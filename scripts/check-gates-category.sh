@@ -759,3 +759,46 @@ if printf '%s\n' "$g36_body" | grep -qE '\^ 0x[0-9A-Fa-f_]{8,}'; then
 else
 	bad "MirrorBits 缺整体取反（水平翻转图判不成相似）"
 fi
+
+printf '[类别门禁 G37 审计写失败必须回滚或标记问题]\n'
+# 类别（第三十一轮审计，中危）：改名/移动等路径审计写失败只 Warn，磁盘照改——
+# 该条目失去唯一撤销入口（审计行就是撤销记录）。
+g37_bad=""
+for f in internal/engine/group_rename.go internal/engine/rename_folder.go internal/engine/move.go internal/engine/relink.go internal/engine/emptydir.go; do
+	[ -f "$f" ] || continue
+	# 每个 AddAudit 之后 6 行内必须出现回滚/标记（renameNoOverwrite 回滚、moveFileAcross 回滚、item.OK=false、res.Failed、applog.Error）
+	while IFS=: read -r ln rest; do
+		seg=$(sed -n "$((ln+1)),$((ln+8))p" "$f")
+		if ! printf '%s\n' "$seg" | grep -qE 'renameNoOverwrite|moveFileAcross|item\.OK = false|res\.Failed = append|applog\.Error'; then
+			g37_bad+="$f:$ln"$'\n'
+
+		fi
+	done < <(grep -n 'e\.st\.AddAudit(' "$f" || true)
+done
+if [ -z "$g37_bad" ]; then
+	ok "审计写失败都有回滚或问题标记"
+else
+	bad "审计写失败只 Warn（条目失去撤销入口）："
+	printf '%s\n' "$g37_bad" | head -5
+fi
+
+printf '[类别门禁 G38 类型生成器必须覆盖全部登记类型]\n'
+# 类别（第三十三轮审计，中危）：gen_types.py 的 EXTRA_SOURCES 把类型登记在错的
+# 文件名下，生成器找不到就静默降级成 any[]——tsc 永远绿，契约漂移无人拦。
+g38_missing=""
+for pair in "internal/store/import_session.go:ImportSession" "internal/store/import_session.go:ImportGroup" \
+            "internal/store/rename_batch.go:RenameBatchItem" "internal/store/sync_peer.go:SyncPeer" \
+            "internal/store/store.go:TrimLogEntry"; do
+	f="${pair%%:*}"; n="${pair##*:}"
+	if ! grep -q "Store$n" webtypes/types.d.ts 2>/dev/null; then
+		g38_missing+="$n "
+	fi
+	if ! grep -q "\"$n\"" tools/gen_types.py 2>/dev/null; then
+		g38_missing+="$n(未登记) "
+	fi
+done
+if [ -z "$g38_missing" ]; then
+	ok "类型生成器覆盖全部登记类型（无 any[] 静默降级）"
+else
+	bad "类型生成器漏登记或产物缺类型：$g38_missing"
+fi

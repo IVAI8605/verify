@@ -192,7 +192,12 @@ func (e *Engine) EmptyDirClean(ctx context.Context, dirs []string) *EmptyDirResu
 			OriginalPath: d,
 			NewPath:      dst,
 		}); err != nil {
-			applog.Warn("空目录已移入隔离区，但操作记录写入失败：%s（%v）", d, err)
+			// v4.6.41：目录已进隔离区（可由隔离区页恢复），但审计撤销入口缺失——
+			// 记为问题条目，不静默算成功。
+			applog.Error("空目录已移入隔离区，但操作记录写入失败（%s）：%v，需人工核对", d, err)
+			res.Failed = append(res.Failed, d)
+			res.Errors[d] = "目录已移入隔离区，但操作记录写入失败：" + err.Error() + "（可从隔离区恢复）"
+			continue
 		}
 		res.Removed = append(res.Removed, d)
 	}

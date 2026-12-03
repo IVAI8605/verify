@@ -65,7 +65,9 @@ func Distance(a, b [4]uint64) int {
 			if d := phash.Hamming(a[i], b[j]); d < md {
 				md = d
 			}
-			if d := phash.Hamming(a[i], phash.MirrorBits(b[j])); d < md {
+			// v4.6.41：镜像分支双变体——平局位置 MirrorBits 给 1（错）、
+			// A<B 位置 MirrorRowOnly 给 0（错），互补取最小。
+			if d := phash.MirrorDistance(a[i], b[j]); d < md {
 				md = d
 			}
 		}

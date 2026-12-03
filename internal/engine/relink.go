@@ -184,7 +184,13 @@ func (e *Engine) RelinkFiles(ctx context.Context, keepPath string, targets []str
 			OriginalPath: t,
 			NewPath:      keepPath,
 		}); err != nil {
-			applog.Warn("硬链接替换已完成，但操作记录写入失败：%s → %s（%v）", t, keepPath, err)
+			// v4.6.41：硬链接替换的原文内容已被消费，无法干净回滚——
+			// 记为问题条目（用户可见、可人工恢复），不能静默算成功。
+			applog.Error("硬链接替换审计写入失败（%s → %s）：%v，需人工核对", t, keepPath, err)
+			item.OK = false
+			item.Reason = "硬链接替换已完成，但操作记录写入失败：" + err.Error() + "（需人工核对）"
+			res.Items = append(res.Items, item)
+			continue
 		}
 		e.refreshLinkMeta(keepPath, t)
 		if info, err := os.Stat(t); err == nil {

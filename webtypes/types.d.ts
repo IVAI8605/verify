@@ -54,6 +54,25 @@ interface Counts {
   videos: number;
 }
 
+/** 后端 ImportRow（15 个字段）。 */
+interface ImportRow {
+  id: number;
+  group_no: number;
+  path: string;
+  name: string;
+  size: number;
+  hash: string;
+  chk: boolean;
+  protect: boolean;
+  hardlink: number;
+  datec: number;
+  datem: number;
+  duration: number;
+  width: number;
+  height: number;
+  matched: boolean;
+}
+
 /** 后端 IntroFP（1 个字段）。 */
 interface IntroFP extends StoreMediaMeta {
 }
@@ -62,22 +81,44 @@ interface IntroFP extends StoreMediaMeta {
 interface IntroResult extends StoreMediaMeta {
 }
 
-/** 后端 TrimLogEntry（14 个字段）。 */
-interface TrimLogEntry {
-  id: number;
-  file_path: string;
-  group_key: string;
-  mode: string;
-  start_offset: number;
-  original_duration: number;
-  output_duration: number;
-  output_path: string;
-  status: string;
-  error_message: string;
-  validation_passed: boolean;
-  validation_detail: string;
-  quarantine_path: string;
+/** 后端 PeerExportRow（4 个字段）。 */
+interface PeerExportRow {
+  path: string;
+  size: number;
+  hash?: string;
+  quick?: string;
+}
+
+/** 后端 PeerFile（4 个字段）。 */
+interface PeerFile {
+  path: string;
+  size: number;
+  hash?: string;
+  quick?: string;
+}
+
+/** 后端 RecentRenameBatch（5 个字段）。 */
+interface RecentRenameBatch {
+  batch_id: number;
   created_at: number;
+  status: string;
+  files_count: number;
+  failed: number;
+}
+
+/** 后端 RunningRenameBatch（11 个字段）。 */
+interface RunningRenameBatch {
+  batch_id: number;
+  preset_id: number;
+  preset_name: string;
+  files_count: number;
+  done: number;
+  created_at: number;
+  task_id: number;
+  status: string;
+  failed: number;
+  started_at: number;
+  total: number;
 }
 
 /** 后端 VideoFP（1 个字段）。 */
@@ -375,7 +416,7 @@ interface HealthStatusResp {
 /** 后端 importGroupsResponse（3 个字段）。 */
 interface ImportGroupsResp {
   session: any;
-  groups: any[];
+  groups: StoreImportGroup[];
   total_groups: number;
 }
 
@@ -391,7 +432,7 @@ interface ImportResultResp {
 
 /** 后端 importSessionsResponse（1 个字段）。 */
 interface ImportSessionsResp {
-  sessions: any[];
+  sessions: StoreImportSession[];
 }
 
 /** 后端 indexRepairResultResp（6 个字段）。 */
@@ -941,7 +982,7 @@ interface SyncImportResp {
 
 /** 后端 syncPeersResponse（2 个字段）。 */
 interface SyncPeersResp {
-  peers: any[];
+  peers: StoreSyncPeer[];
   machine: string;
 }
 
@@ -1035,7 +1076,7 @@ interface TrimDoneResp {
 
 /** 后端 trimLogResponse（1 个字段）。 */
 interface TrimLogResp {
-  log: TrimLogEntry[];
+  log: StoreTrimLogEntry[];
 }
 
 /** 后端 trimProbeResponse（3 个字段）。 */
@@ -1123,6 +1164,23 @@ interface StoreGroup {
   files: StoreFileRow[];
 }
 
+/** 后端 store.ImportGroup（2 个字段）。 */
+interface StoreImportGroup {
+  group_no: number;
+  rows: ImportRow[];
+}
+
+/** 后端 store.ImportSession（7 个字段）。 */
+interface StoreImportSession {
+  id: number;
+  name: string;
+  source: string;
+  created_at: number;
+  total_rows: number;
+  group_count: number;
+  matched_rows: number;
+}
+
 /** 后端 store.MediaMeta（5 个字段）。 */
 interface StoreMediaMeta {
   width?: number;
@@ -1130,6 +1188,23 @@ interface StoreMediaMeta {
   codec?: string;
   bit_rate?: number;
   sample_rate?: number;
+}
+
+/** 后端 store.RenameBatchItem（6 个字段）。 */
+interface StoreRenameBatchItem {
+  path: string;
+  orig: string;
+  target: string;
+  new_path?: string;
+  task_id?: number;
+  error?: string;
+}
+
+/** 后端 store.SyncPeer（3 个字段）。 */
+interface StoreSyncPeer {
+  machine: string;
+  imported_at: number;
+  row_count: number;
 }
 
 /** 后端 store.TagValue（2 个字段）。 */
@@ -1149,6 +1224,24 @@ interface StoreTrashRow {
   deleted_at: number;
   reason?: string;
   exported_at?: number;
+}
+
+/** 后端 store.TrimLogEntry（14 个字段）。 */
+interface StoreTrimLogEntry {
+  id: number;
+  file_path: string;
+  group_key: string;
+  mode: string;
+  start_offset: number;
+  original_duration: number;
+  output_duration: number;
+  output_path: string;
+  status: string;
+  error_message: string;
+  validation_passed: boolean;
+  validation_detail: string;
+  quarantine_path: string;
+  created_at: number;
 }
 
 /** 后端 store.VideoTag（8 个字段）。 */

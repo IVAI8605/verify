@@ -35,6 +35,37 @@ func Hamming(a, b uint64) int {
 	return d
 }
 
+// MirrorRowOnly 只逐行反转比特序、不取反（v4.6.41 补）。
+// dHash 比特是 A>B：平局（A==B）与 A<B 都写 0，哈希无法区分。
+// 翻转图在非平局位置取反、平局位置保持 0——MirrorBits（带取反）在平局
+// 位置给出 1（错），MirrorRowOnly 在 A<B 位置给出 0（错）。两种误差互补，
+// 比对时两个变体都试、取最小（见 MirrorDistance）。
+func MirrorRowOnly(v uint64) uint64 {
+	var out uint64
+	for r := 0; r < 8; r++ {
+		for c := 0; c < 8; c++ {
+			if v&(uint64(1)<<uint(r*8+c)) != 0 {
+				out |= 1 << uint(r*8+7-c)
+			}
+		}
+	}
+	return out
+}
+
+// MirrorDistance 两个哈希的镜像感知距离：原值 / 带取反镜像 / 只行反转，
+// 三者取最小。单一变体在大面积平局（截图、白底）或大面积 A<B 的图上
+// 都会失真，双变体互补。
+func MirrorDistance(a, b uint64) int {
+	m := Hamming(a, b)
+	if d := Hamming(a, MirrorBits(b)); d < m {
+		m = d
+	}
+	if d := Hamming(a, MirrorRowOnly(b)); d < m {
+		m = d
+	}
+	return m
+}
+
 // MirrorBits 返回水平翻转图的 dHash：逐行反转比特序后**整体取反**。
 // 数学关系：hash(翻转图) = MirrorBits(hash(原图))，即 MirrorBits(MirrorBits(x)) == ^x。
 // v4.6.40：此前漏了取反——「原图 vs 水平翻转图」的汉明距离实测 13–19 而非

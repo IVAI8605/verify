@@ -252,7 +252,14 @@ func (e *Engine) RenameOne(ctx context.Context, path, newName string, opts ...Op
 	}
 	// v3.10.10（第五轮 P1-3）：磁盘已改名，审计与索引必须写完。
 	if err := e.st.AddAudit(wctx, store.AuditEntry{TaskID: taskID, Operation: "rename", OriginalPath: path, NewPath: newPath}); err != nil {
-		applog.Warn("改名已完成，但操作记录写入失败：%s → %s（%v）", path, newPath, err)
+		// v4.6.41：审计是撤销入口——写失败必须回滚磁盘改名（与 ExecuteRenamePlan
+		// 同口径），否则该条目「改了名但无撤销记录」，用户只能手工改回。
+		if rerr := renameNoOverwrite(newPath, path); rerr != nil {
+			applog.Error("改名审计写入失败且回滚失败（%s → %s）：%v / %v，需人工核对", path, newPath, err, rerr)
+		} else {
+			applog.Warn("改名已回滚（操作记录写入失败：%s → %s）：%v", path, newPath, err)
+		}
+		return "", "", fmt.Errorf("改名已回滚：操作记录写入失败（%v）", err)
 	}
 	// v3.10.8：改名只动路径字段，不再「删旧行 + 重建新行」。
 	// 重建会丢掉视频/音频/缩略图指纹与打标记录（都挂在 files.id 上），

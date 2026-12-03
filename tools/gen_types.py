@@ -77,9 +77,14 @@ interface AnyResp {
 # 除 contracts*.go 外，还要从这些文件里取类型（前端直接消费它们的 JSON 形态）
 EXTRA_SOURCES = [
     ("internal/store/exact.go", ["Group", "GroupQuery"]),
+    # v4.6.41：ImportSession/ImportGroup 实际在 import_session.go、RenameBatchItem
+    # 在 rename_batch.go、SyncPeer 在 sync_peer.go——此前误登记在 store.go 下，
+    # 生成器找不到就静默降级成 any[]（tsc 永远绿，漂移无人拦）。
     ("internal/store/store.go", ["FileRow", "MediaMeta", "TagValue", "TrashRow",
-                                 "VideoTag", "ImportSession", "ImportGroup",
-                                 "RenameBatchItem"]),
+                                 "VideoTag", "TrimLogEntry"]),
+    ("internal/store/import_session.go", ["ImportSession", "ImportGroup"]),
+    ("internal/store/rename_batch.go", ["RenameBatchItem"]),
+    ("internal/store/sync_peer.go", ["SyncPeer"]),
 ]
 
 # 这些类型来自 store，生成时加 Store 前缀，避免与前端手写的类型重名

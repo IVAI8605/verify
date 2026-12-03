@@ -218,7 +218,8 @@ func (s *Store) PhotoGroups(ctx context.Context, threshold int) ([]Group, int64,
 	index := make(map[uint64][]int)
 	for i, fp := range fps {
 		for _, h := range fp.Hashes {
-			// 倒排索引同时收录镜像哈希：一张图与其水平翻转共享「翻转后的单值哈希」
+			// 倒排索引同时收录镜像哈希：一张图与其水平翻转共享「翻转后的单值哈希」。
+			// 精确阶段的镜像判定用 phash.MirrorDistance（双变体），索引只做召回。
 			index[h] = append(index[h], i)
 			index[phash.MirrorBits(h)] = append(index[phash.MirrorBits(h)], i)
 		}

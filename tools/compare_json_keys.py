@@ -187,14 +187,32 @@ def scan_old(web_dir):
     return out
 
 
+def build_converters(web_dir):
+    """converter 名 → 返回的契约 struct 名（v4.6.41 补第三形态）。
+
+    writeJSON(w, code, toXxx(...)) 的签名里没有字面量，此前完全不进扫描结果——
+    34 处 converter 调用点漏扫，键集合漂移可静默通过。
+    """
+    conv = {}
+    for p in sorted(pathlib.Path(web_dir).glob("*.go")):
+        if p.name.endswith("_test.go"):
+            continue
+        src = p.read_text(encoding='utf-8')
+        for m in re.finditer(r'func (to\w+)\([^)]*\)\s*([A-Za-z_][A-Za-z0-9_]*)\s*\{', src):
+            conv[m.group(1)] = m.group(2)
+    return conv
+
+
 def scan_new(web_dir, defs):
     """扫出改造后的 struct 字面量键集合（已映射成 JSON 键名）。
 
-    两种形态都要扫：
+    三种形态都要扫：
       1. writeJSON(w, code, XxxResp{...})   —— 直接字面量
       2. resp := XxxResp{...}; writeJSON(w, code, resp) —— 变量中转
+      3. writeJSON(w, code, toXxx(...))    —— converter（v4.6.41 补）
     """
     out = []
+    converters = build_converters(web_dir)
     for p in sorted(pathlib.Path(web_dir).glob("*.go")):
         if p.name.endswith("_test.go"):
             continue
@@ -203,6 +221,16 @@ def scan_new(web_dir, defs):
             rest = src[m.end():]
             km = re.match(r'([A-Za-z_][A-Za-z0-9_]*)\{', rest)
             if not km:
+                # v4.6.41 第三形态：writeJSON(w, code, toXxx(...))——
+                # converter 的返回 struct 的完整键集合计入（used 为空=全字段）。
+                cm = re.match(r'(to\w+)\s*\(', rest)
+                if cm and cm.group(1) in converters:
+                    rtype = converters[cm.group(1)]
+                    fields = defs.get(rtype)
+                    if fields:
+                        keys = struct_keys(fields, "", [])
+                        line = src[:m.start()].count('\n') + 1
+                        out.append((p.name, line, rtype, keys))
                 continue
             name = km.group(1)
             fields = defs.get(name)

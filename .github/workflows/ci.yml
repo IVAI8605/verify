@@ -47,6 +47,28 @@ jobs:
       - name: Category gates
         run: bash scripts/check-gates-category.sh
 
+      # v4.6.41：类型门禁进 CI（此前只在本地 quick-check）——绕过 quick-check
+      # 的提交路径无人拦契约漂移。tsc 的 TS2339-DOM 噪音按 quick-check 同口径豁免。
+      - name: Setup Node (frontend types)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package.json
+
+      - name: Frontend types (tsc)
+        run: |
+          npm ci
+          out=$(node_modules/.bin/tsc --noEmit 2>&1 || true)
+          bad=$(printf '%s\n' "$out" | grep -v "TS2339" | grep -E "error TS" || true)
+          if [ -n "$bad" ]; then
+            printf '%s\n' "$bad"
+            exit 1
+          fi
+
+      - name: Type contract sync (gen_types --check)
+        run: python3 tools/gen_types.py --check
+
       - name: Vet
         run: go vet ./...
 

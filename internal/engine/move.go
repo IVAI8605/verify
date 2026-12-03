@@ -177,7 +177,18 @@ func (e *Engine) MoveFiles(ctx context.Context, targetDir string, paths []string
 			OriginalPath: src,
 			NewPath:      dst,
 		}); err != nil {
-			applog.Warn("移动已完成，但操作记录写入失败：%s → %s（%v）", src, dst, err)
+			// v4.6.41：审计是撤销入口——写失败回滚磁盘移动（与 ExecuteRenamePlan 同口径），
+			// 否则该条目「移了但无撤销记录」。
+			if rerr := moveFileAcross(dst, src); rerr != nil {
+				applog.Error("移动审计写入失败且回滚失败（%s → %s）：%v / %v，需人工核对", src, dst, err, rerr)
+				res.Failed = append(res.Failed, src)
+				res.Errors[src] = "移动审计写入失败且回滚失败，需人工核对：" + err.Error()
+			} else {
+				applog.Warn("移动已回滚（操作记录写入失败：%s → %s）：%v", src, dst, err)
+				res.Failed = append(res.Failed, src)
+				res.Errors[src] = "移动已回滚：操作记录写入失败（" + err.Error() + "）"
+			}
+			continue
 		}
 		// 索引同步：只改路径不删行（见 syncMovedIndex）。
 		pairs = append(pairs, [2]string{src, dst})
