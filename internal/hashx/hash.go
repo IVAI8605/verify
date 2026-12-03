@@ -44,9 +44,14 @@ func QuickHash(path string, size int64) (string, error) {
 		return "", err
 	}
 	if size <= QuickChunk*2 {
-		if _, err := io.Copy(h, f); err != nil {
+		// v4.6.40：小文件分支与大数据分支同口径——严格按 size 读满，
+		// 短了直接报错。此前 io.Copy 整文件读，size 与实际不符时把半截内容
+		// 哈希当完整预哈希落库（两个不同内容的截断文件可能同 quick 值）。
+		buf := make([]byte, size)
+		if _, err := io.ReadFull(f, buf); err != nil {
 			return "", err
 		}
+		_, _ = h.Write(buf)
 	} else {
 		buf := make([]byte, QuickChunk)
 		if _, err := io.ReadFull(f, buf); err != nil {

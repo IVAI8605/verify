@@ -95,9 +95,8 @@ func (r *Runner) ProbeInfo(ctx context.Context, path string) (MediaInfo, error) 
 					info.SampleRate = v
 				}
 			}
-			if info.Codec == "" {
-				info.Codec = s.CodecName
-			}
+			// v4.6.40：Codec 只取视频流——纯音频带封面时此前被写成音频编码名，
+			// 按编码过滤会误排。
 		}
 	}
 	if info.Duration <= 0 {

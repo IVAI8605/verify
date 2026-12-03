@@ -89,7 +89,10 @@ func TestMirrorHashAndHamming(t *testing.T) {
 		t.Fatalf("相同哈希距离应为 0，实际 %d", d)
 	}
 	if d := MinHamming(h, fmt.Sprintf("%016x", phash.MirrorBits(0x0123456789abcdef))); d != 0 {
-		t.Fatalf("镜像哈希距离应为 0，实际 %d", d)
+		// v4.6.40：这是真语义断言——h 与「自己水平翻转后的哈希」距离应为 0。
+		// 旧实现靠 MirrorBits 的对合性（对合恒真）测不出语义错误，修复后
+		// 这条才真正锁住「翻转图判相似」的能力。
+		t.Fatalf("翻转图哈希距离应为 0，实际 %d", d)
 	}
 }
 

@@ -122,7 +122,9 @@ func TestPhotoGroupsDistance(t *testing.T) {
 	idB := insertImgFile(t, s, "/v/y.jpg", "jpg")
 	idC := insertImgFile(t, s, "/v/z.jpg", "jpg")
 	if err := s.SetImgBatch(ctx, []ImgResult{
-		{ID: idA, Hash: imgHashes(0xa1b2c3d4e5f60718, 0, 0, 0), Size: 100, Mtime: 12345},
+		// v4.6.40：A 的旋转方向此前用全 0——正确镜像语义下 MirrorBits(0)=全 1，
+		// 会与 C 的全 1 哈希互为镜像而误并。改用与 hA 相同的非退化哈希。
+		{ID: idA, Hash: imgHashes(0xa1b2c3d4e5f60718, 0xa1b2c3d4e5f60718, 0xa1b2c3d4e5f60718, 0xa1b2c3d4e5f60718), Size: 100, Mtime: 12345},
 		{ID: idB, Hash: imgHashes(0xa1b2c3d4e5f60718, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff), Size: 100, Mtime: 12345},
 		{ID: idC, Hash: imgHashes(0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff), Size: 100, Mtime: 12345},
 	}); err != nil {

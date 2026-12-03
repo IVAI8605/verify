@@ -403,7 +403,13 @@ func csvSafe(s string) string {
 	if s == "" {
 		return s
 	}
-	switch s[0] {
+	// v4.6.40：Excel 对「空格 + =」也按公式求值——先跳过前导空白再判首字符，
+	// 但转义仍作用于原串（不动用户数据）。
+	l := strings.TrimLeft(s, " \t")
+	if l == "" {
+		return s
+	}
+	switch l[0] {
 	case '=', '+', '-', '@', '\t', '\r':
 		return "'" + s
 	}

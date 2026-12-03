@@ -77,9 +77,17 @@ func (e *Engine) RepairIndex(ctx context.Context, dryRun bool) (IndexRepairResul
 	defer unlock()
 
 	vols := e.Volumes()
+	// states 跨批累计（用于末尾汇总不可信卷），但 usable 判定按批重探——
+	// v4.6.40：整轮缓存时，体检中途卸载的卷此后的 Lstat 全 ENOENT，
+	// 会被按「文件已删除」清掉索引（盘回来后索引全空）。
 	states := map[string]*volumeSkipState{}
 	var after int64
 	for {
+		for vol, st := range states {
+			usable, reason := volumeTrustFn(vol)
+			st.usable = usable
+			st.reason = reason
+		}
 		if err := ctx.Err(); err != nil {
 			return res, err
 		}

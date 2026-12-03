@@ -749,3 +749,13 @@ if printf '%s\n' "$g35_body" | grep -q 'RenameFilePathsBatch' && \
 else
 	bad "UndoMove 缺索引同步或失败计数"
 fi
+
+printf '[类别门禁 G36 镜像哈希必须含整体取反]\n'
+# 类别（第三十二轮审计，中危）：MirrorBits 只做逐行反转、漏了整体取反——
+# 「原图 vs 水平翻转图」的汉明距离实测 13–19 而非恒 0，翻转图判不成相似组。
+g36_body=$(awk '/^func MirrorBits/,/^}/' internal/phash/phash.go || true)
+if printf '%s\n' "$g36_body" | grep -qE '\^ 0x[0-9A-Fa-f_]{8,}'; then
+	ok "MirrorBits 含整体取反（翻转图距离应为 0）"
+else
+	bad "MirrorBits 缺整体取反（水平翻转图判不成相似）"
+fi
