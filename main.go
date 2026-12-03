@@ -70,27 +70,29 @@ func migrateLegacyDataDir(newDir string) {
 	if _, err := os.Stat(legacyDir); err != nil {
 		return
 	}
-	// 先清掉新目录里「未初始化」的生成物（v1.20.2 实测：rename 到非空目录会 ENOTEMPTY，
-	// 必须先清空 newDir 再接管——仅当 newDirUninitialized 已判定安全）
-	_ = os.Remove(filepath.Join(newDir, "verify.db"))
-	_ = os.Remove(filepath.Join(newDir, "verify.db-shm"))
-	_ = os.Remove(filepath.Join(newDir, "verify.db-wal"))
-	_ = os.Remove(filepath.Join(newDir, "config.json"))
-	_ = os.RemoveAll(filepath.Join(newDir, "logs"))
-	_ = os.RemoveAll(filepath.Join(newDir, "cache"))
-	// 逐项 move（文件级 rename 目标不存在必成功；整目录 rename 到已存在目录
-	// 在部分内核/挂载下报 EEXIST——v1.20.3 真机 /tmp 复现）
+	// v4.6.32（数据安全）：先搬迁、全部成功后再清残留壳。旧实现先删新目录的
+	// db/logs/cache 再逐项 rename，任一项失败就留下「DB 已空、旧数据还没搬完」
+	// 的状态——隔离区的恢复线索只在 DB 里，丢了就救不回。
 	entries, rerr := os.ReadDir(legacyDir)
 	if rerr != nil {
 		log.Printf("读取旧数据目录失败：%v", rerr)
 		return
 	}
+	moved := make([]string, 0, len(entries))
 	for _, en := range entries {
 		from := filepath.Join(legacyDir, en.Name())
 		to := filepath.Join(newDir, en.Name())
 		if err := os.Rename(from, to); err != nil {
-			log.Printf("迁移 %s 失败：%v", en.Name(), err)
+			// 新目录里的同名占位（未初始化的空库/空目录）先清掉再重试一次。
+			// 仅在判定「未初始化」后才走到这里，清的是空壳，不是用户数据。
+			_ = os.Remove(to)
+			_ = os.RemoveAll(to)
+			if err2 := os.Rename(from, to); err2 != nil {
+				log.Printf("迁移 %s 失败（保留旧目录，请手动核对）：%v", en.Name(), err2)
+				return // 中止：不清理任何东西，旧数据保持原样
+			}
 		}
+		moved = append(moved, en.Name())
 	}
 	_ = os.Remove(legacyDir) // 移空后删壳（非空则保留供排查）
 	oldDB := filepath.Join(newDir, "dupclean.db")

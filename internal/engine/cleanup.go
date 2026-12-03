@@ -95,6 +95,11 @@ func parseCleanupSchedule(raw string) (cleanupSchedule, error) {
 		if err != nil || sec < 60 {
 			return cleanupSchedule{}, fmt.Errorf("interval 的秒数必须 ≥60")
 		}
+		// v4.6.32：上界必须钳住——time.Duration(sec)*time.Second 会溢出回绕，
+		// 得到负值或极小间隔（计划永不到期或每分钟狂跑）。
+		if sec > int64(math.MaxInt64/time.Second) {
+			return cleanupSchedule{}, fmt.Errorf("interval 的秒数过大（上限 %d）", int64(math.MaxInt64/time.Second))
+		}
 		return cleanupSchedule{kind: "interval", interval: time.Duration(sec) * time.Second}, nil
 	default:
 		return cleanupSchedule{}, fmt.Errorf("不认识的时间类型「%s」", fields[0])

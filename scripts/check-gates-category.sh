@@ -629,3 +629,22 @@ else
 	[ -n "$g27_hits" ] && printf '%s\n' "$g27_hits" | head -3
 	[ -n "$g27_ps" ] && printf '%s\n' "$g27_ps" | head -3
 fi
+
+printf '[类别门禁 G28 后台等待的 select 必须含关闭分支]\n'
+# 类别（第二十一轮审计，高危）：videoWorker 的暂停 select 只有 pauseDone 与
+# 30 分钟定时器，没有 baseCtx.Done——关闭时 bgWG.Wait 会 park 满 30 分钟。
+g28_hits=$(awk '
+	/select \{/ { sel=NR; hasdone=0; ctx=0 }
+	sel && /e\.baseCtx\.Done\(\)|workerStop|ctx\.Done\(\)|isClosed\(\)/ { hasdone=1 }
+	sel && /time\.After\(/ { hastimer=1 }
+	sel && /^\t\t\}/ {
+		if (hastimer && !hasdone) print FILENAME ":" sel
+		sel=0; hastimer=0
+	}
+' internal/engine/engine.go || true)
+if [ -z "$g28_hits" ]; then
+	ok "引擎后台等待的 select 含关闭分支"
+else
+	bad "后台 select 只有定时器没有关闭分支（关闭时会 park 到定时器到期）："
+	printf '%s\n' "$g28_hits" | head -5
+fi

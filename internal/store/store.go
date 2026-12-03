@@ -1496,7 +1496,18 @@ func (s *Store) SetVideo(ctx context.Context, id, size, mtime, ctime int64, audi
 		return false, err
 	}
 	n, err := res.RowsAffected()
-	return n > 0, err
+	if err != nil {
+		return false, err
+	}
+	if n == 0 {
+		// v4.6.32：乐观条件未命中（分析期间文件被替换）时让该行回到候选集，
+		// 与 SetVideoBatch 的 v4.6.14 回队同口径；否则行停在「已分析」，
+		// VideoCandidates 永不重选，指纹静默丢失。
+		if _, rerr := s.db.ExecContext(ctx, `UPDATE files SET video_at=0, video_error=NULL WHERE id=?`, id); rerr != nil {
+			return false, rerr
+		}
+	}
+	return n > 0, nil
 }
 
 // VideoResult 是视频分析的落库结果；Err 非空表示分析失败。

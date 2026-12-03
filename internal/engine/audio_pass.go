@@ -123,8 +123,13 @@ func (e *Engine) RunAudioPass(ctx context.Context, cfg *config.Config) {
 		}
 		wg.Wait()
 		if len(batch) > 0 {
-			if err := e.st.SetAudioBatch(ctx, batch); err != nil {
-				e.fail(err)
+			// v4.6.32：落库用脱钩 ctx——取消时已算好的整批指纹不该白做
+			// （与 RunPhotoPass 同口径）。
+			wctx, wcancel := detachCtx(ctx)
+			werr := e.st.SetAudioBatch(wctx, batch)
+			wcancel()
+			if werr != nil {
+				e.fail(werr)
 				return
 			}
 		}

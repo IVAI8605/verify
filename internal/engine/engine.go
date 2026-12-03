@@ -87,7 +87,9 @@ type Engine struct {
 	videoJobs   chan int64
 	videoSetMu  sync.Mutex
 	videoQueued map[int64]bool
-	workerStop  chan struct{}
+	// droppedVideos 统计队列满时被丢弃的视频任务数（v4.6.32）。
+	droppedVideos atomic.Int64
+	workerStop    chan struct{}
 
 	// baseCtx 是后台任务（文件监控、视频队列）的根上下文，进程退出时统一取消。
 	baseCtx    context.Context
@@ -1257,7 +1259,10 @@ func (e *Engine) runScan(ctx context.Context, mode ScanMode) {
 		unsafeReason = e.missingDeclaredVolume(vols)
 	}
 	if unsafeReason == "" {
-		if bad := e.stats.readErrors.Load(); bad > 0 {
+		// v4.6.32：阈值化——单个文件 d.Info() 抖动（枚举瞬间被删/权限毛刺）
+		// 不该否决整卷清理（此前 >0 即跳过，幽灵索引持续累积）；目录级
+		// walkErr 仍会大量计数，自然越过阈值。
+		if bad := e.stats.readErrors.Load(); bad > readErrorVetoThreshold {
 			unsafeReason = fmt.Sprintf("有 %d 个目录或文件读取失败", bad)
 		}
 	}
@@ -1278,6 +1283,8 @@ func (e *Engine) runScan(ctx context.Context, mode ScanMode) {
 		s.Total = done
 		s.Phase = "quick"
 		s.Message = "正在计算预哈希…" + flushFailMsg
+		// v4.6.32：只有确实没有入库失败时才清错误——否则「索引不全」会被
+		// quick 模式收尾伪装成成功扫描（LastScan 照常前移，保鲜据此误判最新）。
 		if flushFailMsg == "" {
 			s.LastError = ""
 		}
@@ -1309,8 +1316,9 @@ func (e *Engine) runScan(ctx context.Context, mode ScanMode) {
 	}
 	if mode == ScanModeQuick {
 		// 快速模式到此为止，不再调用 FFmpeg；结果直接由 BLAKE3 分组。
+		// v4.6.32：入库失败时同样不能前移 LastScan——索引不全会让保鲜误判最新。
 		e.mu.Lock()
-		if e.state.LastError == "" {
+		if e.state.LastError == "" && e.stats.flushFails.Load() == 0 {
 			e.state.LastScan = time.Now().Unix()
 		}
 		e.mu.Unlock()
@@ -1335,7 +1343,7 @@ func (e *Engine) runScan(ctx context.Context, mode ScanMode) {
 	// v4.6.15：失败时不置「上次扫描」时间戳，否则界面保鲜提示会据此误判
 	//（取消路径在前面已 return，不会走到这里）。
 	e.mu.Lock()
-	if e.state.LastError == "" {
+	if e.state.LastError == "" && e.stats.flushFails.Load() == 0 {
 		e.state.LastScan = time.Now().Unix()
 	}
 	e.mu.Unlock()
@@ -1605,6 +1613,10 @@ func hashStageName(quick bool) string {
 //
 // v3.10.4：落库失败时把对应条数从 done 里扣回，并让调用方回退游标重试，
 // 避免「写库失败但进度照走、游标已越过」导致这一批永远漏算。
+// readErrorVetoThreshold 是「读取失败否决整卷清理」的阈值（v4.6.32）：
+// 单个文件 d.Info() 抖动不该否决，目录级 walkErr 会大量计数自然越界。
+const readErrorVetoThreshold = 50
+
 func (e *Engine) hashBatch(ctx context.Context, files []store.FileRow, quick bool, done *int64, total int64) int {
 	// v4.6.15：并发数取实时配置——设置页改了 hash_workers 立即生效，
 	// 与同阶段「每批重读 min_size」同口径。
@@ -2456,9 +2468,15 @@ func (e *Engine) queueVideo(id int64) {
 	select {
 	case e.videoJobs <- id:
 	default:
+		// v4.6.32：满队列此前静默丢任务（监控风暴下一批指纹永不计算且无痕），
+		// 与 ReindexSubtree 的「放弃要留痕」同口径，加限流告警与计数。
+		e.droppedVideos.Add(1)
 		e.videoSetMu.Lock()
 		delete(e.videoQueued, id)
 		e.videoSetMu.Unlock()
+		if n := e.droppedVideos.Load(); n%500 == 1 {
+			applog.Warn("视频队列已满（2048），%d 个视频指纹任务被丢弃（监控风暴下会丢）", n)
+		}
 	}
 }
 
@@ -2510,6 +2528,10 @@ func (e *Engine) videoWorker() {
 		case <-pauseDone:
 		case <-time.After(30 * time.Minute):
 			applog.Warn("视频分析暂停超过 30 分钟，放弃当前条目（%d）", id)
+		case <-e.baseCtx.Done():
+			// v4.6.32：进程关闭时立即退出——否则 Close 的 bgWG.Wait 会 park 满
+			// 30 分钟，退出路径上的写库全堵在 WAL 上。
+			applog.Info("进程关闭，视频分析条目退出（%d）", id)
 		}
 		func() {
 			defer doneGuard("done")
