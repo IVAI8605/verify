@@ -56,6 +56,9 @@ func ParseCSV(data []byte) ([]store.ImportRow, string, []string, error) {
 	lr := io.LimitReader(bytes.NewReader(data), MaxImportBytes+1)
 	r := csv.NewReader(lr)
 	r.FieldsPerRecord = -1 // 列数容错：允许行内列数不齐，缺的按空处理
+	// v4.6.34：DC5 最小引用风格下，含裸双引号但不含逗号的文件名不加引号，
+	// Go csv 的严格 RFC 解析会报 `bare " in non-quoted-field` 让整份导入 400。
+	r.LazyQuotes = true
 	headerRec, err := r.Read()
 	if err == io.EOF {
 		return nil, "", nil, errors.New("文件为空或不是有效的 CSV")

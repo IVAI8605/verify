@@ -391,9 +391,17 @@ func (s *Server) handleHealthIgnore(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, 200, toHealthOpResultResp(s.e.IgnoreHealthFiles(r.Context(), body.Kind, body.Paths)))
 	case http.MethodDelete:
-		var body healthPathsRequest
+		// v4.6.34：DELETE 只要 paths——此前解码整个 healthPathsRequest 且
+		// 空 body 也报成功（取消 0 条是假成功）。
+		var body struct {
+			Paths []string `json:"paths"`
+		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			writeJSON(w, http.StatusBadRequest, errorResponse{Error: friendlyDecodeError(err)})
+			return
+		}
+		if len(body.Paths) == 0 {
+			writeJSON(w, http.StatusBadRequest, errorResponse{Error: "未选择文件"})
 			return
 		}
 		n, err := s.e.UnignoreHealth(r.Context(), body.Paths)

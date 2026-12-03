@@ -667,3 +667,16 @@ else
 	bad "关闭分支只打日志不退出（关闭后仍会继续干活）："
 	printf '%s\n' "$g29_hits" | head -5
 fi
+
+printf '[类别门禁 G30 响应头必须在落盘成功后才发]\n'
+# 类别（第二十三轮审计，高危）：handleExport 先写 Content-Type/Disposition 再落盘，
+# 写失败回 JSON 500 就成了「头部已发 + JSON」的坏响应，浏览器既拿不到 CSV 也拿不到干净错误。
+# 判定：handleExport 函数体内，Content-* 头设置行号必须大于 CSV 写入行号。
+g30_body=$(awk '/^func \(s \*Server\) handleExport\(/,/^}/' internal/web/server.go || true)
+hdr_line=$(printf '%s\n' "$g30_body" | grep -nE 'w\.Header\(\)\.Set\("Content-' | head -1 | cut -d: -f1)
+csv_line=$(printf '%s\n' "$g30_body" | grep -nE 'Write(DC5|Readable)CSV' | head -1 | cut -d: -f1)
+if [ -n "$hdr_line" ] && [ -n "$csv_line" ] && [ "$hdr_line" -gt "$csv_line" ]; then
+	ok "handleExport 的响应头在 CSV 落盘之后设置"
+else
+	bad "handleExport 的响应头早于 CSV 落盘（失败时返回坏响应）：头行=$hdr_line 写行=$csv_line"
+fi

@@ -232,7 +232,10 @@ func (e *Engine) EmptyDirValidate(ctx context.Context, dirs []string) *EmptyDirR
 			res.Errors[d] = reason
 			continue
 		}
-		if e.VolumeOf(d) == "" {
+		// v4.6.34：预检必须与清理同口径（ValidDirPath：Clean + 软链接解析 +
+		// 卷前缀重判）——此前只用 VolumeOf 字符串前缀，预检通过的目录清理时
+		// 可能被拒，界面「可清理」列表与实际结果对不上。
+		if !e.ValidDirPath(d) {
 			res.Failed = append(res.Failed, d)
 			res.Errors[d] = "路径不在受管卷内"
 			continue

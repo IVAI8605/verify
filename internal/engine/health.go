@@ -316,17 +316,13 @@ func (e *Engine) runHealth(ctx context.Context, kind health.Kind, taskID int64, 
 	// 先清空本轮类型的旧结果：遍历本身可能耗时几十秒，
 	// 若等到遍历结束才清，界面会在这段时间里挂着上一轮的条目，看起来像没刷新。
 	// 续跑模式下清理会导致已完成的条目消失，因此逐个重新入库。
-	if err := e.st.ClearHealthResults(ctx, string(kind)); err != nil {
-		applog.Warn("清空文件健康旧结果失败（%s）: %v", kind.Label(), err)
-	}
-	if len(keepRows) > 0 {
-		if err := e.st.AppendHealthResults(context.Background(), string(kind), keepRows); err != nil {
-			applog.Warn("回写已完成结果失败（%s）: %v", kind.Label(), err)
-			// v4.1.1：旧行已被 ClearHealthResults 删掉，回写又失败。若仍保留 done，
-			// 本轮会把这些路径全部跳过 → 旧结论没了、新结论没写、这轮也不探测，
-			// 用户结论凭空消失。清空 done 让本轮重新探测，宁可多算也别丢结论。
-			done = nil
-		}
+	// v4.6.34：清空与回写必须原子（单事务）——拆两步时回写失败即永久丢失
+	// 上一轮结论（清空已成功、进程随后崩溃，无任何备份）。
+	if err := e.st.ClearHealthResultsKeep(context.Background(), string(kind), keepRows); err != nil {
+		applog.Warn("清空/回写文件健康结果失败（%s）: %v", kind.Label(), err)
+		// 旧结论仍在库里（事务回滚），但本轮不能跳过这些路径——否则本轮的
+		// 探测结果不会写入。清空 done 让本轮重新探测，宁可多算也别丢结论。
+		done = nil
 	}
 
 	grouped, walkErr := e.collectHealthCandidateGroups(ctx, roots, kind)

@@ -6,6 +6,7 @@ package health
 import (
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // BuildExtTarget 依据扩展名检测结论生成完整目标文件名（v4.2.0）。
@@ -71,8 +72,17 @@ func UniquePath(dir, name string, exists func(string) bool) string {
 			return candidate
 		}
 	}
-	// 极端情况下退化成带时间戳的名字，保证不会因为重名而失败
-	return filepath.Join(dir, base+"_"+itoa(999)+"_dup"+ext)
+	// v4.6.34：退化名也必须过 exists——此前直接返回 _999_dup，该名已存在时
+	// 会被 rename 覆盖（planHealthRenames 的 used map 也不含它，两个文件
+	// 可能都算出同一个退化名）。
+	for i := 1; i <= 999; i++ {
+		candidate = filepath.Join(dir, base+"_999_dup_"+itoa(i)+ext)
+		if !exists(candidate) {
+			return candidate
+		}
+	}
+	// 兜底：再撞就用纳秒时间戳（同一纳秒内不可能有两个文件同时改名）。
+	return filepath.Join(dir, base+"_999_dup_"+itoa(int(time.Now().UnixNano()%1_000_000_000))+ext)
 }
 
 // itoa 是极简的正整数转字符串，避免为几个字符引入 strconv 之外的分支。

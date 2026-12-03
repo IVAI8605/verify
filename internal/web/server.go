@@ -45,7 +45,7 @@ import (
 //go:embed ui
 var uiFS embed.FS
 
-const Version = "4.6.33"
+const Version = "4.6.34"
 
 type Server struct {
 	e       *engine.Engine
@@ -2557,15 +2557,9 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 	// v4.6.23：任何返回路径都要清理——手工调用的三个分支漏了 panic/异常提前退出，
 	// 残留的 CSV 含全库路径且没有任何回收逻辑。
 	defer cleanupTmp()
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
-	if truncated {
-		// v3.10.8（P2-9）：DC5 格式不能插入说明行（会破坏导入契约），
-		// 因此把截断事实放在响应头并记日志，界面可读该头提示用户。
-		w.Header().Set("X-Verify-Truncated", "true")
-		w.Header().Set("X-Verify-Group-Limit", fmt.Sprintf("%d", reportMaxGroups))
-		applog.Warn("导出结果超过 %d 组，已截断（模式 %s，格式 %s）", reportMaxGroups, body.Mode, body.Format)
-	}
+	// v4.6.34：响应头必须等 CSV 落盘成功后再发——此前头部先行，写库失败时
+	// 回 JSON 500 就成了「头部已发、又写 JSON」的混合体，浏览器拿到既不是 CSV
+	// 也不是干净 JSON 的坏响应。
 	opt := s.exportOptions(marked, onlyMarked)
 	// v3.10.8（P2-7）：未勾选且导出全部行时传 nil，让 walkRows 走「每组保留第一个、
 	// 其余标记」的默认规则；否则标记列整列为 0，用户无从判断哪份是副本。
@@ -2591,6 +2585,16 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 		cleanupTmp()
 		writeJSON(w, 500, errorResponse{Error: "导出收尾失败：" + err.Error()})
 		return
+	}
+	// 落盘成功后才发响应头与文件。
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	if truncated {
+		// v3.10.8（P2-9）：DC5 格式不能插入说明行（会破坏导入契约），
+		// 因此把截断事实放在响应头并记日志，界面可读该头提示用户。
+		w.Header().Set("X-Verify-Truncated", "true")
+		w.Header().Set("X-Verify-Group-Limit", fmt.Sprintf("%d", reportMaxGroups))
+		applog.Warn("导出结果超过 %d 组，已截断（模式 %s，格式 %s）", reportMaxGroups, body.Mode, body.Format)
 	}
 	http.ServeFile(w, r, tmpName)
 	// ServeFile 已把文件读完，删除暂存。

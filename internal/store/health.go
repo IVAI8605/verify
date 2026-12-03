@@ -368,6 +368,30 @@ func (s *Store) ClearHealthResults(ctx context.Context, kind string) error {
 	return err
 }
 
+// ClearHealthResultsKeep 在一个事务内「清空 kind 旧行 + 回写保留行」（v4.6.34）。
+// 续跑模式下 keepRows 是上一轮已完成结论；拆成两步时回写失败即永久丢失
+// （清空已成功、进程随后崩溃），单事务保证原子。
+func (s *Store) ClearHealthResultsKeep(ctx context.Context, kind string, keep []HealthResult) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM health_results WHERE kind=?`, kind); err != nil {
+		return err
+	}
+	for _, r := range keep {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO health_results(kind,path,reason,detail,size,suggest,reasons,detected_at)
+			VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(kind,path) DO UPDATE SET
+			reason=excluded.reason, detail=excluded.detail, size=excluded.size,
+			suggest=excluded.suggest, reasons=excluded.reasons, detected_at=excluded.detected_at`,
+			r.Kind, r.Path, r.Reason, r.Detail, r.Size, r.Suggest, encodeReasons(r.Reasons), r.DetectedAt); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // DeleteHealthDetectedBefore 删除本轮开始前写入、且属于本轮覆盖类型的健康结果。
 //
 // v3.10.4：全量检测改为「边扫边 upsert、成功后清理旧行」，取消时不再
@@ -527,6 +551,28 @@ type HealthIgnore struct {
 }
 
 // AddHealthIgnore 记录一条忽略；同一路径重复标记时覆盖（以最新文件身份为准）。
+// IgnoreHealthAndDropResult 在一个事务内「写忽略标记 + 删结论行」（v4.6.34）。
+// 拆两步时删除失败会让条目同时存在于忽略表与结果页（双份展示）；
+// 或写入失败后条目已从结果页消失却没被忽略（下次检测又冒出来）。
+func (s *Store) IgnoreHealthAndDropResult(ctx context.Context, it HealthIgnore, kind, path string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO health_ignored(path,kind,size,mtime,reason,created_at)
+		VALUES(?,?,?,?,?,?) ON CONFLICT(path,kind) DO UPDATE SET
+		kind=excluded.kind, size=excluded.size, mtime=excluded.mtime,
+		reason=excluded.reason, created_at=excluded.created_at`,
+		it.Path, it.Kind, it.Size, it.Mtime, it.Reason, it.CreatedAt); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM health_results WHERE kind=? AND path=?`, kind, path); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (s *Store) AddHealthIgnore(ctx context.Context, it HealthIgnore) error {
 	if it.CreatedAt == 0 {
 		it.CreatedAt = time.Now().Unix()

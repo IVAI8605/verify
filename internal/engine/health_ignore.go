@@ -33,15 +33,15 @@ func (e *Engine) IgnoreHealthFiles(ctx context.Context, kind string, paths []str
 			res.Items = append(res.Items, HealthOpItem{Path: p, Error: "文件不存在或不是普通文件，无法标记"})
 			continue
 		}
-		if err := e.st.AddHealthIgnore(ctx, store.HealthIgnore{
+		// v4.6.34：写忽略 + 删结论一个事务——拆两步时删除失败会让条目
+		// 同时留在忽略表和结果页（双份展示），写入失败则条目从结果页消失却
+		// 没被忽略，下次检测又冒出来。
+		if err := e.st.IgnoreHealthAndDropResult(ctx, store.HealthIgnore{
 			Path: p, Kind: kind, Size: fi.Size(), Mtime: fi.ModTime().Unix(), Reason: "user",
-		}); err != nil {
+		}, kind, p); err != nil {
 			res.Failed++
 			res.Items = append(res.Items, HealthOpItem{Path: p, Error: "写入忽略标记失败：" + err.Error()})
 			continue
-		}
-		if derr := e.st.DeleteHealthResult(ctx, kind, p); derr != nil {
-			applog.Warn("标记误报后删除健康结论失败（%s）：%v", p, derr)
 		}
 		res.Done++
 		res.Items = append(res.Items, HealthOpItem{Path: p})

@@ -90,7 +90,9 @@ func probe(ctx context.Context, ffmpeg, ffprobe, path string, run CmdRunner, tim
 		// v3.12.0（第十一轮 P2-10 决策 C）：首次超时多为同机其它 ffmpeg 抢 CPU 的偶发超时，
 		// 直接记「疑似损坏」会把好文件报坏。重试一次，仍超时才保留结论。
 		if ctx.Err() != nil {
-			return first
+			// v4.6.34：取消不能产生结论——此前返回首次超时结论，文件实际没坏却被
+			// 记成「疑似损坏」落库，下次巡检被缓存掩盖且撤销不了。
+			return nil
 		}
 		again := decodeOnce(ctx, ffmpeg, path, 0, run, timeout)
 		if again == nil {

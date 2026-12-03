@@ -287,9 +287,12 @@ func (e *Engine) planHealthRenames(paths []string, kind health.Kind, opt health.
 		if j.err != "" || j.skip || j.target == "" {
 			continue
 		}
-		if used[j.target] {
+		// v4.6.34：占用表按小写归一——大小写不敏感卷（CIFS/NTFS）上 X 与 x
+		// 是同一个文件，两个不同源文件分别改名到 X/x 会互相覆盖。
+		key := strings.ToLower(j.target)
+		if used[key] {
 			j.target = health.UniquePath(filepath.Dir(j.path), filepath.Base(j.target), func(candidate string) bool {
-				if used[candidate] {
+				if used[strings.ToLower(candidate)] {
 					return true
 				}
 				if strings.EqualFold(candidate, j.path) {
@@ -298,8 +301,9 @@ func (e *Engine) planHealthRenames(paths []string, kind health.Kind, opt health.
 				_, err := os.Lstat(candidate)
 				return err == nil
 			})
+			key = strings.ToLower(j.target)
 		}
-		used[j.target] = true
+		used[key] = true
 	}
 	return jobs
 }
@@ -657,7 +661,19 @@ func (e *Engine) UndoHealthTask(ctx context.Context, taskID int64) (*HealthOpRes
 		if _, err := os.Lstat(it.NewPath); err != nil {
 			// 2026-11-25 建议 9：改后路径已不存在，且原路径已恢复 → 说明这条
 			// 已经撤销过了，幂等返回「已撤销」，方便脚本重试不误判为失败。
-			if _, origErr := os.Lstat(it.OriginalPath); origErr == nil {
+			// v4.6.34：必须核对修改时间——外部建回同名文件时旧逻辑直接报「已撤销」，
+			// 实际那次改名从未回放（假成功）。审计行没存大小，用「原路径文件的
+			// mtime 早于审计时间」作为「就是原来那份」的判据。
+			if oi, origErr := os.Lstat(it.OriginalPath); origErr == nil {
+				// audit_log.timestamp 是 Unix 秒（rename_recover.go 同口径）。
+				if oi.ModTime().Unix() > it.Timestamp {
+					res.Failed++
+					res.Items = append(res.Items, HealthOpItem{
+						Path:  it.OriginalPath,
+						Error: "原路径上是改名之后才出现的文件，无法确认已撤销，请人工核对",
+					})
+					continue
+				}
 				res.Done++
 				res.Items = append(res.Items, HealthOpItem{
 					Path: it.OriginalPath, NewPath: it.NewPath, Class: "already_undone",
