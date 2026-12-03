@@ -188,9 +188,12 @@ func (s *Store) DeleteIndexUnderPrefix(ctx context.Context, root string) (int64,
 		sql  string
 		args []any
 	}{
+		// v4.6.20：file_tags 必须先于 files 删除——上一版顺序反了，子查询
+		// `SELECT id FROM files WHERE path=...` 在上一步删完后恒为空，标签行成孤儿
+		// （files 用 AUTOINCREMENT 不复用 id，永远清不掉，标签页命中数虚高）。
+		{`DELETE FROM file_tags WHERE file_id IN (SELECT id FROM files WHERE path = ? OR substr(path, 1, length(?)) = ?)`, []any{root, prefix, prefix}},
 		{`DELETE FROM files WHERE path = ? OR substr(path, 1, length(?)) = ?`, []any{root, prefix, prefix}},
 		{`DELETE FROM health_results WHERE path = ? OR substr(path, 1, length(?)) = ?`, []any{root, prefix, prefix}},
-		{`DELETE FROM file_tags WHERE file_id IN (SELECT id FROM files WHERE path = ? OR substr(path, 1, length(?)) = ?)`, []any{root, prefix, prefix}},
 		{`DELETE FROM probe_cache WHERE path = ? OR substr(path, 1, length(?)) = ?`, []any{root, prefix, prefix}},
 	} {
 		res, err := tx.ExecContext(ctx, q.sql, q.args...)

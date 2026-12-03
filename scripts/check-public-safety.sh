@@ -222,7 +222,15 @@ scan_files() {
 		# v4.6.19：清单改「排除二进制」而不是扩展名白名单——manifest、cmd/main、
 		# wizard/*、app/ui/config 等 16 个无扩展名文件此前永久漏扫，而它们正是
 		# 最可能夹带真实部署信息的地方。
-		*) grep -Iq . "$f" 2>/dev/null || continue ;;
+		*)
+			# v4.6.20：grep -I 把含 NUL 的 UTF-16 文本当二进制，会让下面的
+			# BOM 转码分支变成死路。带 BOM 的 UTF-16 一律放行给转码逻辑。
+			bom=$(head -c 2 "$f" 2>/dev/null | od -An -tx1 | tr -d ' \n')
+			case "$bom" in
+			fffe | feff) ;;
+			*) grep -Iq . "$f" 2>/dev/null || continue ;;
+			esac
+			;;
 		esac
 		candidates+=("$f")
 	done
@@ -374,7 +382,8 @@ selftest() {
 	echo "[自测] 构造样本，逐类确认能拦住"
 	local d
 	d=$(mktemp -d) || exit 2
-	trap 'rm -rf "$d"' EXIT
+	# v4.6.20：trap 在函数返回后执行，$d 是 local 已失效（set -u 下 rm 不执行）。
+	trap "rm -rf '$d'" EXIT
 
 	local A=192 B=168 C=10 D=0
 	printf 'server = %s.%s.1.20\nlan = %s.%s.0.7\n' "$A" "$B" "$C" "$D" >"$d/ip.txt"

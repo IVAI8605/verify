@@ -158,7 +158,12 @@ function renderProgress(state){
   const pb = $('pauseBtn');
   if (pb) {
     pb.style.display = running ? '' : 'none';
+    // v4.6.20：让路暂停（auto_paused）不再伪装成用户暂停，单独在进度条上说明原因。
     pb.textContent = (S.status && S.status.paused) ? '继续' : '暂停';
+  }
+  const letWay = $('letWayHint');
+  if (letWay) {
+    letWay.style.display = (running && S.status && S.status.auto_paused) ? '' : 'none';
   }
   $('scanBtn').disabled = running;
   $('scanBtn').textContent = running ? '查重进行中…' : '新建查重';

@@ -230,6 +230,15 @@ func (e *Engine) checkTrashRowPath(t store.TrashRow) string {
 	return ""
 }
 
+// trashVolumeUnsafe 判断「隔离文件 Lstat 不到」是否可以安全地当成「文件已不存在」。
+// v4.6.20：卷卸载后挂载点常残留空目录，此时全部隔离文件都 ENOENT；旧实现直接把
+// 这种 ENOENT 当成功并删掉 quarantine 行，卷回来后文件还在 .verify-trash 里，
+// 却再也没有恢复线索（与 v3.25.1 加卷可信判定的意图相反）。
+func (e *Engine) trashVolumeUnsafe(t store.TrashRow) bool {
+	vol := volumeOf(t.TrashPath, e.Volumes())
+	return vol == "" || !trashvol.VolumeTrusted(vol)
+}
+
 // removableReason 探测删除 path 所需的父目录权限（删除目录项需要父目录写+进入权限）。
 // 返回空串表示可删。v3.7.1 新增：让「预览可执行」与「执行」共用同一判定（审查报告 P-01）。
 // 实现：在父目录建一个隐藏临时文件后立刻删除，用真实的创建/删除结果当结论。
@@ -457,10 +466,92 @@ func fitTrashName(base, suffix string) string {
 	return stem[:cut] + ext
 }
 
+// deriveKeepOneGroups 按待处理路径反查它们所属的分组（精确重复 + 同名）。
+// 只返回成员数 >1 的组，避免给孤文件做无意义的保底校验。
+func (e *Engine) deriveKeepOneGroups(ctx context.Context, paths []string) ([]TrashGroup, error) {
+	// v4.6.20：请求已取消时不再查库——调用方随后会按「未处理」收尾，
+	// 这里把 context canceled 当校验失败会改变既有语义（回归测试锁定过）。
+	if ctx.Err() != nil {
+		return nil, nil
+	}
+	hashes := map[string]bool{}
+	names := map[string]bool{}
+	const chunk = 500
+	for start := 0; start < len(paths); start += chunk {
+		end := start + chunk
+		if end > len(paths) {
+			end = len(paths)
+		}
+		sub := paths[start:end]
+		ph := strings.TrimSuffix(strings.Repeat("?,", len(sub)), ",")
+		args := make([]any, 0, len(sub))
+		for _, p := range sub {
+			args = append(args, p)
+		}
+		var scanErr error
+		func() {
+			rows, err := e.st.DB().QueryContext(ctx,
+				`SELECT COALESCE(hash,''), lower(name) FROM files WHERE status='active' AND path IN (`+ph+`)`, args...)
+			if err != nil {
+				scanErr = err
+				return
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var h, n string
+				if err := rows.Scan(&h, &n); err != nil {
+					scanErr = err
+					return
+				}
+				if h != "" {
+					hashes[h] = true
+				}
+				if n != "" {
+					names[n] = true
+				}
+			}
+			scanErr = rows.Err()
+		}()
+		if scanErr != nil {
+			return nil, fmt.Errorf("校验分组前读取索引失败：%w", scanErr)
+		}
+	}
+	var out []TrashGroup
+	for h := range hashes {
+		m, err := e.groupPathsBySQL(ctx, `SELECT path FROM files WHERE status='active' AND hash=?`, h)
+		if err != nil {
+			return nil, err
+		}
+		if len(m) > 1 {
+			out = append(out, TrashGroup{Key: "h:" + h, Members: m})
+		}
+	}
+	for n := range names {
+		m, err := e.groupPathsBySQL(ctx, `SELECT path FROM files WHERE status='active' AND lower(name)=?`, n)
+		if err != nil {
+			return nil, err
+		}
+		if len(m) > 1 {
+			out = append(out, TrashGroup{Key: "n:" + n, Members: m})
+		}
+	}
+	return out, nil
+}
+
 // checkKeepOne 逐个分组校验「同组至少保留一个文件」。
 // 结果页会跨多个分组勾选，只要有一组被整组清空就拒绝整批（P1-2）。
 // Members 非空时直接用调用方解析好的全员（结果页快照，含规则类键），否则按分组键重算。
 func (e *Engine) checkKeepOne(ctx context.Context, groups []TrashGroup, paths []string) error {
+	// v4.6.20：「同组至少保留一份」此前完全依赖调用方传 groups——Web 层不传
+	// group_key 时 groups 为空，一次请求就能把一组清空（paths 形参没用上）。
+	// 这里改用 paths 反查索引补齐：精确重复组按 hash、同名组按小写文件名。
+	if len(groups) == 0 && len(paths) > 0 {
+		derived, derr := e.deriveKeepOneGroups(ctx, paths)
+		if derr != nil {
+			return derr
+		}
+		groups = derived
+	}
 	for _, g := range groups {
 		members := g.Members
 		if len(members) > 0 {
@@ -945,6 +1036,17 @@ func (e *Engine) DeletePermanent(ctx context.Context, ids []int64, opts ...OpOpt
 	var removeFailErrs []string
 	for _, p := range pend {
 		t := p.row
+		// v4.6.20：卷不可信时 ENOENT 不算成功——保留记录，等卷回来再处理。
+		if _, statErr := os.Lstat(t.TrashPath); os.IsNotExist(statErr) && e.trashVolumeUnsafe(*t) {
+			reason := "所在卷当前不可用（可能已卸载），已保留隔离记录"
+			applog.Warn("永久删除跳过（%s）：%s", t.TrashPath, reason)
+			snap.Skip(t.TrashPath, reason)
+			res.Failed = append(res.Failed, t.TrashPath)
+			res.Errors = append(res.Errors, reason)
+			removeFailDetails = append(removeFailDetails, oplog.Detail{Path: t.OrigPath, NewPath: t.TrashPath, Size: t.Size, Hash: t.Hash, Reason: reason})
+			removeFailErrs = append(removeFailErrs, reason)
+			continue
+		}
 		if err := os.Remove(t.TrashPath); err != nil && !os.IsNotExist(err) {
 			// 授权审计行已在前面落库且只增不改，这里只收集删除阶段的失败，稍后补写结果审计。
 			applog.Warn("永久删除失败（%s）：%v", t.TrashPath, err)
@@ -1003,6 +1105,17 @@ func (e *Engine) EmptyTrash(ctx context.Context) (int64, []string) {
 			skipped = append(skipped, t.OrigPath+"（"+reason+"）")
 			continue
 		}
+		// v4.6.20：清空此前完全绕过保护目录与硬链接策略——同一批条目走
+		// /api/trash/delete 会被拒/跳过，走 /empty 却直接永久删除。
+		if reason := e.protectedReasonResolved(t.OrigPath); reason != "" {
+			applog.Warn("清空隔离区时跳过受保护文件（%s）：%s", t.OrigPath, reason)
+			skipped = append(skipped, t.OrigPath+"（"+reason+"）")
+			continue
+		}
+		if reason := hardlinkBlocked(t.TrashPath, false); reason != "" {
+			skipped = append(skipped, t.OrigPath+"（"+reason+"）")
+			continue
+		}
 		safe = append(safe, t)
 	}
 	rows = safe
@@ -1036,6 +1149,16 @@ func (e *Engine) EmptyTrash(ctx context.Context) (int64, []string) {
 	var removeFailDetails []oplog.Detail
 	var removeFailErrs []string
 	for _, t := range rows {
+		// v4.6.20：与永久删除同口径——卷不可信时 ENOENT 保留记录。
+		if _, statErr := os.Lstat(t.TrashPath); os.IsNotExist(statErr) && e.trashVolumeUnsafe(t) {
+			reason := "所在卷当前不可用（可能已卸载），已保留隔离记录"
+			applog.Warn("清空隔离区跳过（%s）：%s", t.TrashPath, reason)
+			snap.Skip(t.TrashPath, reason)
+			errs = append(errs, reason)
+			removeFailDetails = append(removeFailDetails, oplog.Detail{Path: t.OrigPath, NewPath: t.TrashPath, Size: t.Size, Hash: t.Hash, Reason: reason})
+			removeFailErrs = append(removeFailErrs, reason)
+			continue
+		}
 		if err := os.Remove(t.TrashPath); err != nil && !os.IsNotExist(err) {
 			applog.Warn("清空隔离区时删除失败（%s）：%v", t.TrashPath, err)
 			snap.Skip(t.TrashPath, err.Error())

@@ -61,9 +61,10 @@ func Build(ctx context.Context, files []store.FileRow, rules *config.SearchRules
 		kinds = []string{config.RuleBaseContent, config.RuleBaseName}
 	}
 
-	// v4.6.19：兜底必须在成组之前——上一版写在 buildKind 之后，是死代码，
-	// 「只勾相似文件名」仍然 0 组。
-	if attrs[config.RuleAttrNameSimilar] && len(attrs) == 1 {
+	// v4.6.20：兜底只给 attributes base——只有它在 attrs 只剩 name_similar 时
+	// 会算出空键、整批被过滤。content/all/size 的键本来就非空，无条件补 name
+	// 会把「相似文件名」改严成「完全同名」，[90%,100%) 那一段全部丢失。
+	if base == config.RuleBaseAttributes && attrs[config.RuleAttrNameSimilar] && len(attrs) == 1 {
 		attrs[config.RuleAttrName] = true
 	}
 	groups := make([]store.Group, 0, len(files)/2)

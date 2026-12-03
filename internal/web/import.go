@@ -33,6 +33,13 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, errorResponse{Error: "上传失败：文件超过 128MB 上限或格式不正确"})
 		return
 	}
+	// v4.6.20：超过 8MB 的 file part 会落到系统临时目录，此前从不清理，
+	// 每次大导入都在 /tmp 留一份（fnOS 上可能是小分区/tmpfs）。
+	defer func() {
+		if r.MultipartForm != nil {
+			_ = r.MultipartForm.RemoveAll()
+		}
+	}()
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		writeJSON(w, 400, errorResponse{Error: "请求缺少 file 字段（multipart 上传）"})
@@ -143,9 +150,18 @@ func (s *Server) handleImportGroups(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, errorResponse{Error: "分页参数 page 必须是整数"})
 		return
 	}
+	// v4.6.20：负数/0 会被 store 判成「未分页」返回整会话（数百 MB），必须挡住。
+	if r.URL.Query().Get("page") != "" && page < 1 {
+		writeJSON(w, 400, errorResponse{Error: "分页参数 page 必须 ≥ 1"})
+		return
+	}
 	pageSize, pserr := strconv.Atoi(r.URL.Query().Get("page_size"))
 	if pserr != nil && r.URL.Query().Get("page_size") != "" {
 		writeJSON(w, 400, errorResponse{Error: "分页参数 page_size 必须是整数"})
+		return
+	}
+	if r.URL.Query().Get("page_size") != "" && (pageSize < 1 || pageSize > 500) {
+		writeJSON(w, 400, errorResponse{Error: "分页参数 page_size 必须是 1–500 的整数"})
 		return
 	}
 	groups, total, err := s.st.ImportGroups(r.Context(), id, page, pageSize)

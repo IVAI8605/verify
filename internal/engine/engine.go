@@ -283,7 +283,8 @@ func (e *Engine) RunnerReload() {
 		sig += "hw"
 	}
 	e.runnerSigMu.Lock()
-	same := e.runnerSig == sig && e.runner.Load() != nil
+	seen := e.runnerSig
+	same := seen == sig && e.runner.Load() != nil
 	e.runnerSigMu.Unlock()
 	if same {
 		return
@@ -291,10 +292,11 @@ func (e *Engine) RunnerReload() {
 	next := video.NewRunner(c.FFmpeg, c.FFprobe)
 	next.UseHW = c.HardwareDecode
 	next.Resolve(e.AppDest)
-	// v4.6.19：构建期间可能有另一次 Reload 先发布了更新的签名+快照；
-	// 签名与快照必须原子发布，否则旧快照会覆盖新快照并被永久当成最新。
+	// v4.6.20：复核必须比「发起时的签名」而不是「当前签名」——v4.6.19 写成
+	// e.runnerSig != sig 对任何正常配置变更都恒真，导致设置页保存后 ffmpeg/硬解
+	// 永不生效。这里只丢弃「构建期间确有别人抢先发布」的情况。
 	e.runnerSigMu.Lock()
-	if e.runnerSig != "" && e.runnerSig != sig && e.runner.Load() != nil {
+	if e.runnerSig != seen {
 		e.runnerSigMu.Unlock()
 		return
 	}
@@ -930,18 +932,21 @@ func (e *Engine) resetScanAfterPanic(seq uint64) bool {
 // 必须在 unlock() 之后调用——异步 goroutine 会与测试的临时目录清理竞态。
 func (e *Engine) recomputeGroupTagsAsync() {
 	if !e.tagsRecomputeMu.TryLock() {
-		// v4.6.19：失败不能直接丢——连续两次移动时第二次被跳过会让标签永久陈旧。
+		// 失败不能直接丢——连续两次移动时第二次被跳过会让标签永久陈旧。
 		// 置脏标记，正在跑的那次收尾时再跑一轮。
 		e.tagsDirty.Store(true)
 		return
 	}
-	defer e.tagsRecomputeMu.Unlock()
 	for {
 		e.tagsDirty.Store(false)
 		e.recomputeGroupTags()
-		if !e.tagsDirty.Load() {
+		// v4.6.20：先释放锁再复查脏标记，堵住「检查完、释放前」丢更新的窗口；
+		// 复查为真时重新拿锁再跑一轮，否则直接返回（锁已释放）。
+		e.tagsRecomputeMu.Unlock()
+		if !e.tagsDirty.Swap(false) {
 			return
 		}
+		e.tagsRecomputeMu.Lock()
 	}
 }
 

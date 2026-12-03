@@ -181,8 +181,14 @@ else
 		if ! compile_out=$(go test -run '^$' "$p" 2>&1); then
 			# v4.6.19：只有非 linux 主机 + 已知平台原因才 SKIP；其余（包名笔误、
 			# GOCACHE 不可写、init panic）一律失败，不能再「一个测试没跑却全绿」。
-			host_goos=$(go env GOOS 2>/dev/null || echo unknown)
-			if [ "$host_goos" != "linux" ] && printf '%s' "$compile_out" | grep -qE 'Stat_t|watch|syscall'; then
+			# v4.6.20：GOOS 是「目标」平台（本仓要求 vet 带 GOOS=linux），
+			# 宿主判断必须用 GOHOSTOS；包目录已被删除时提示「跳过」而不是「无法构建」。
+			host_goos=$(go env GOHOSTOS 2>/dev/null || echo unknown)
+			if [ ! -d "${p#./}" ]; then
+				printf '  SKIP  %s（包目录已删除）\n' "$p"
+				continue
+			fi
+			if [ "$host_goos" != "linux" ] && printf '%s' "$compile_out" | grep -qE 'Stat_t|syscall|exec format error'; then
 				printf '  SKIP  %s（本机无法编译，交给 CI linux）\n' "$p"
 				continue
 			fi

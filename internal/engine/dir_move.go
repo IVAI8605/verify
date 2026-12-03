@@ -13,6 +13,7 @@ import (
 	"verify/internal/applog"
 	"verify/internal/store"
 	"verify/internal/taskguard"
+	"verify/internal/volpath"
 )
 
 // 本文件实现「目录级移动」（v3.14.0）。
@@ -54,6 +55,17 @@ func (e *Engine) moveDirCheck(srcDir, dstDir string) string {
 	}
 	if strings.Contains(filepath.ToSlash(srcDir), "/.verify-trash/") {
 		return "隔离区内的目录不支持移动"
+	}
+	// v4.6.20：卷根本身不能当移动源——跨卷时会把整卷（含 @appdata/@docker 等
+	// 应用自身数据）复制后删源，服务与数据库路径当场失效。
+	// 注意：volpath.IsVolRoot 的口径是「路径在 /volN 下」，不是「路径就是卷根」；
+	// 这里只拒绝后者（/volN 自身）。
+	if cleaned := filepath.Clean(srcDir); filepath.Dir(cleaned) == "/" && volpath.IsVolRoot(cleaned) {
+		return "不支持直接移动卷根目录"
+	}
+	// 目标落进隔离区会产生没有 quarantine 记录的孤儿文件。
+	if strings.Contains(filepath.ToSlash(dstDir), "/.verify-trash/") {
+		return "目标目录不能位于隔离区内"
 	}
 	if reason := e.protectedReasonDir(srcDir); reason != "" {
 		return reason

@@ -136,6 +136,14 @@ func migrateLegacyTrashDirs(roots []string) {
 // newDirUninitialized 判断新数据目录是否从未被用户初始化：
 // config.json 不存在，或其中 volumes 为空数组（用户尚未配置任何扫描根）。
 func newDirUninitialized(newDir string) bool {
+	// v4.6.20：判据必须同时看 verify.db——只有 config.json 缺失就判定「未初始化」
+	// 时，一旦旧目录有残留、用户又误删了 config.json，接管流程会把新目录里真实的
+	// verify.db（索引 + 隔离区唯一恢复线索）删掉，属不可逆数据丢失。
+	// 但 cmd/main 预建的空库（几 KB 的占位/刚建 schema）仍属「未初始化」，按大小区分：
+	// 有真实数据（索引/隔离记录）的库远大于 16KB。
+	if fi, err := os.Stat(filepath.Join(newDir, "verify.db")); err == nil && fi.Size() > 16*1024 {
+		return false
+	}
 	b, err := os.ReadFile(filepath.Join(newDir, "config.json")) // #nosec G304 -- 固定文件名，目录来自启动参数而非请求
 	if err != nil {
 		return true
