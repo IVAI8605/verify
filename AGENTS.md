@@ -29,6 +29,7 @@
 
 - **跑别人给的测试脚本先核 SCRIPT 路径**（dirvault 实测）：测试脚本里 `SCRIPT=../fpk/cmd/...` 假设它在 `packaging/fpk-tests/` 下，对方项目在 `pack/` 下时路径解析失败 → bash 静默找不到文件 → 断言「没删」反而假通过。核法：`bash -x` 跑一遍或先 `ls` 脚本路径存在性；断言「应删」的用例还要确认脚本真执行了（`bash -x` 看有没有 rm 调用）。
 - **`wizard/uninstall` 会让 CLI 卸载被禁（2026-12-04 双项目实测确认）**：规律精确为「**卸载一个已带 `wizard/uninstall` 的实例**时，`appcenter-cli uninstall` 报 `please uninstall it from Web UI`」，与字段是否 required 无关。Verify 实测：4.8.0/4.8.1 升级成功（卸的是**没带**该文件的旧实例），4.8.2→4.8.3 被拦（卸的是**已带**的 4.8.2 实例）。CLI 无传 wizard 值的隐藏参数。**绕法已验证**：卸载前把平台侧副本 `/var/apps/<app>/wizard/uninstall` 临时移走 → CLI 卸载立刻成功 → 装新包时该文件**随包自动恢复**。`AI/_tool/bin/fnos-fpk-install` 已内置自动绕法（检测到就移走、失败则还原），升级不再需要手工处理。
+- **ui/config 随包走（2026-12-04 真机验证）**：装新包时包内 `ui/config` 直接覆盖安装实例那份（实测：装前手动改旧端口形态→装后回网关形态）。注意 fnOS **卸载应用会清掉整个 `@appcenter/<app>`**（实测卸载后目录消失），所以「卸载→装」是平凡证明（先删后铺）；in-place 升级（不卸载）无 CLI 直测通道，唯一直接途径是开发者中心「测试设备」预览版下发。旁证：ui/config 是包内文件、实例与包字节一致、无运行期代码写它、应用中心升级=铺包。
 - **共享门禁脚本改动会影响所有项目**：`AI/_tool/bin/fnos-release-gate` 加 #41 时先拿 dirvault/tongchuan 包回归确认不误伤（都是 INFO、整体仍 PASS）才合入；设计成「无该功能则 INFO 不误伤」。
 
 ### 脚本化与文档同步（2026-12-03 立规）
