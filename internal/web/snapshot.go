@@ -988,6 +988,11 @@ func sortGroupsForResults(groups []store.Group, sortKey, order string) {
 		less = func(i, j int) bool { return groups[i].Name < groups[j].Name }
 	case "type":
 		less = func(i, j int) bool { return kindOf(groups[i]) < kindOf(groups[j]) }
+	case "path":
+		// v4.6.45：选择助手 UI 提供「路径（同目录凑堆）」选项，但此前落
+		// default 按 Waste 排——用户选了路径排序、列表静默按可节省空间排。
+		// v1.42 修过组级白名单的同款遗漏，这条快照线当时被漏掉。
+		less = func(i, j int) bool { return firstPath(groups[i]) < firstPath(groups[j]) }
 	}
 	sort.SliceStable(groups, func(i, j int) bool {
 		if desc {

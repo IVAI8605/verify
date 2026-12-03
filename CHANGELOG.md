@@ -4,6 +4,26 @@
 >
 > 以下版本均已通过单元测试与真机冒烟验证，逐次验证记录不随仓库分发。
 
+## v4.6.45（2026-12-03）
+
+### 修复
+
+- **隔离区迁移同步执行且其后改写 DB（上轮的假修复）**：上一版把目录迁移放 goroutine、`rewriteMigratedTrashPaths` 却放在更早的位置——切片恒为空，UPDATE 从未执行，CHANGELOG 声称的修复名存实亡（目录 mv 了、行还指旧路径、恢复接口照旧失败）。现在迁移同步执行、改写紧随其后；门禁 G42 升级为验证「可达」（异步调用或调用位置不对都 FAIL）。
+- **LIKE 通配符误匹配**：`WHERE trash_path LIKE ?` 里 `_` 是通配符——卷路径含下划线（`/vol_1`）时会把别的卷的隔离行也改写掉。改用 `substr` 精确前缀判断。
+- **关闭顺序修正**：`WaitWritesIdle` 排在 `httpSrv.Shutdown` 之前——等完「空闲」那一刻 HTTP 还在收新请求，新批量操作可在等待后才起步，Shutdown 5 秒超时后照常关库。改为先 Shutdown 止血、再等写空闲。
+- **结果排序补 path**：选择助手 UI 的「路径（同目录凑堆）」此前落 default 按可节省空间排——用户选了路径排序、列表静默不符。补 `case "path"`。
+- **降级排序口径写明**：搜索降级 SQL 分支写死 `ORDER BY name`，notice 此前只说「仅支持子串」——用户按体积/时间排序时拿到按名称排的还以为排序坏了。notice 补「排序按名称」。
+- **DeleteCleanupPlan 不吞 RowsAffected 错误**：真出错时 n=0 会被 web 层当「计划不存在」回 404，DB 故障伪装成不存在。
+
+### 门禁
+
+- G42 重写：验证迁移同步执行且 rewrite 在其后（反向验证：改回 go 调用 → FAIL）。台账 C51 扩面。
+- G43：结果排序必须覆盖全部 UI 可选键（反向验证：删 path case → FAIL）。台账 C52。
+
+### 低危记录（不修）
+
+keyset 游标不绑定筛选条件（脚本复用旧 cursor 改筛选会错位，UI 不受影响）；verifyctl `io.ReadAll` 无上限（大导出 OOM）；verifyctl events 不吃全局 --timeout；降级库每次搜索多一次全表 COUNT。
+
 ## v4.6.44（2026-12-03）
 
 ### 修复

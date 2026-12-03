@@ -107,7 +107,9 @@ func (s *Server) handleFileSearch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		res = s.searchSQLFallback(r.Context(), qp)
-		notice = "索引超出内存上限，已回退数据库模糊匹配（仅支持子串）"
+		// v4.6.45：写明降级分支的排序口径（写死 ORDER BY name），
+		// 否则用户按体积/时间排序时拿到按名称排的还以为排序坏了。
+		notice = "索引超出内存上限，已回退数据库模糊匹配（排序按名称，仅支持子串）"
 	}
 	// v4.6.10：正则/通配符编译失败时 search.Result.Items 为 nil，直接写进响应会
 	// 变成 "items":null，前端 st.items.length 会抛 TypeError 崩掉搜索页。

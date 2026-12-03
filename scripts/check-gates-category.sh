@@ -880,11 +880,37 @@ else
 	bad "迁移跑在目录创建之前（rename 会 ENOENT，旧数据永久滞留）：MkdirAll=$g41_mk migrate=$g41_mig"
 fi
 
-printf '[类别门禁 G42 隔离区目录迁移必须同步 DB 路径]\n'
+printf '[类别门禁 G42 隔离区目录迁移必须同步 DB 路径（且必须可达）]\n'
 # 类别（第三十六轮审计，中危）：目录 mv 成 .verify-trash 但 quarantine.trash_path
 # 仍指旧路径——恢复接口必失败，条目永久「已丢失」。
-if grep -q 'UPDATE quarantine SET trash_path' main.go 2>/dev/null; then
-	ok "隔离区迁移后同步 DB trash_path"
+# v4.6.45：门禁必须验证「可达」——上一版只 grep SQL 字符串，放行了一条死代码
+# （rewrite 在迁移协程启动前执行，切片恒为空，UPDATE 从未运行）。
+g42_sql=$(grep -n 'UPDATE quarantine SET trash_path' main.go | head -1 | cut -d: -f1)
+g42_call=$(grep -n 'rewriteMigratedTrashPaths(st)' main.go | head -1 | cut -d: -f1)
+g42_mig=$(grep -n '^	migrateLegacyTrashDirs(' main.go | head -1 | cut -d: -f1)
+g42_mig_go=$(grep -n 'go migrateLegacyTrashDirs(' main.go | head -1 | cut -d: -f1)
+if [ -z "$g42_sql" ]; then
+	bad "缺隔离区迁移后的 DB 路径改写"
+elif [ -n "$g42_mig_go" ]; then
+	bad "隔离区迁移是异步 go 调用（rewrite 会在迁移前执行，UPDATE 成死代码）"
+elif [ -z "$g42_call" ] || [ -z "$g42_mig" ] || [ "$g42_call" -lt "$g42_mig" ]; then
+	bad "rewriteMigratedTrashPaths 调用位置不对（必须在同步迁移之后）：call=$g42_call mig=$g42_mig"
 else
-	bad "隔离区迁移未同步 DB trash_path（恢复接口会按旧路径失败）"
+	ok "隔离区迁移同步执行且其后改写 DB 路径"
+fi
+
+printf '[类别门禁 G43 结果排序必须覆盖全部 UI 可选键]\n'
+# 类别（第三十七轮审计，中危）：选择助手 UI 提供「路径（同目录凑堆）」排序，
+# 但 sortGroupsForResults 的 switch 缺 path——落 default 按 Waste 排，
+# 用户选了路径排序、列表静默按可节省空间排（v1.42 修过组级白名单同款遗漏）。
+g43_bad=""
+for key in total_size count name type path; do
+	if ! grep -q "case \"$key\":" internal/web/snapshot.go 2>/dev/null; then
+		g43_bad+="$key "
+	fi
+done
+if [ -z "$g43_bad" ]; then
+	ok "结果排序覆盖全部 UI 可选键"
+else
+	bad "结果排序缺 case（会静默回退 Waste）：$g43_bad"
 fi

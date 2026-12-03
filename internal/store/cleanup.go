@@ -116,7 +116,12 @@ func (s *Store) DeleteCleanupPlan(ctx context.Context, id int64) (int64, error) 
 	if err != nil {
 		return 0, err
 	}
-	n, _ := res.RowsAffected()
+	// v4.6.45：RowsAffected 的错误不能吞——真出错时 n=0 会被 web 层当「计划不存在」
+	// 回 404，把 DB 故障伪装成不存在。
+	n, rerr := res.RowsAffected()
+	if rerr != nil {
+		return 0, rerr
+	}
 	return n, nil
 }
 

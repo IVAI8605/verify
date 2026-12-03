@@ -144,8 +144,10 @@ func migrateLegacyTrashDirs(roots []string) {
 func rewriteMigratedTrashPaths(st *store.Store) {
 	for _, old := range migratedTrashVols {
 		new := strings.Replace(old, ".dupclean-trash", ".verify-trash", 1)
-		if _, err := st.DB().Exec(`UPDATE quarantine SET trash_path = REPLACE(trash_path, ?, ?) WHERE trash_path LIKE ?`,
-			old+"/", new+"/", old+"/"); err != nil {
+		// v4.6.45：用 substr 精确前缀判断，不用 LIKE——LIKE 里 `_` 是通配符，
+		// 卷路径含下划线（/vol_1）时会多匹配无关行、把别人的路径也改写掉。
+		if _, err := st.DB().Exec(`UPDATE quarantine SET trash_path = REPLACE(trash_path, ?, ?) WHERE substr(trash_path, 1, ?) = ?`,
+			old+"/", new+"/", len(old)+1, old+"/"); err != nil {
 			log.Printf("隔离区迁移后路径改写失败（%s）：%v，请手动核对", old, err)
 		}
 	}
@@ -240,9 +242,6 @@ func main() {
 		os.Exit(1)
 	}
 	defer func() { _ = st.Close() }()
-	// v4.6.44：隔离区目录迁移后同步 DB 行——目录已 mv、行还指旧路径时
-	// 恢复接口必失败，条目永久显示「已丢失」。
-	rewriteMigratedTrashPaths(st)
 	if reset, err := st.EnsureHashAlgo(context.Background(), hashx.AlgoVersion); err != nil {
 		applog.Error("检查哈希算法版本失败：%v", err)
 	} else if reset {
@@ -272,8 +271,11 @@ func main() {
 		defer w.Close()
 	}
 
-	// 隔离区一次性迁移（v1.19 已确认决策 .verify-trash）
-	go migrateLegacyTrashDirs(cfgMgr.Get().Volumes)
+	// 隔离区一次性迁移（v1.19 已确认决策 .verify-trash）。
+	// v4.6.45：必须同步执行并在其后立刻改写 DB 行——上一版把迁移放 goroutine、
+	// 却把 rewrite 放在更早的位置，切片恒为空，UPDATE 从未执行（假修复）。
+	migrateLegacyTrashDirs(cfgMgr.Get().Volumes)
+	rewriteMigratedTrashPaths(st)
 
 	go eng.ScheduleFullRescan(context.Background())
 	go eng.StartAutoProbe(context.Background())
@@ -312,11 +314,13 @@ func main() {
 	<-stop
 	applog.Info("收到退出信号，正在关闭服务")
 	eng.StopScan()
-	// v4.6.44：等在飞写操作结束再关 HTTP/库——否则批量操作半途而废。
-	eng.WaitWritesIdle(30 * time.Second)
+	// v4.6.45：顺序必须是「先 Shutdown 止血新请求，再等在飞写」——反过来时
+	// 等完「空闲」那一刻 HTTP 还在收新请求，新批量操作可在等待后才起步，
+	// Shutdown 5 秒超时后照常关库，批量操作照样半途而废。
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(ctx)
+	eng.WaitWritesIdle(30 * time.Second)
 }
 
 // fatalStartup 记录一条启动期致命错误并立即落盘，返回进程退出码。
