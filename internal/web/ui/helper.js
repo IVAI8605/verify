@@ -1017,7 +1017,7 @@ function showLogin(mode){
   const confirm = $('loginConfirm'), hint = $('loginHint'), btn = $('loginBtn');
   if (title) title.textContent = setup ? '首次使用：设置访问密码' : (legacy ? '需要旧版访问令牌' : '需要访问密码');
   if (desc) desc.textContent = setup
-    ? '这台设备还没有访问密码。请设置一个至少 8 位的密码，之后每次打开页面都要输入。'
+    ? '这台设备还没有访问密码。请设置一个至少 8 位的密码，本机直连（CLI/脚本）每次打开都要输入；经飞牛应用中心（统一网关）打开时 NAS 管理员可免密码。'
     : (legacy ? '当前配置里还是旧版访问令牌。输入令牌登录后，请到设置页设置访问密码。' : '请输入此应用设置的访问密码后继续。');
   if (inp) {
     if (reset) inp.value = '';

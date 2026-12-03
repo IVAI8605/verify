@@ -687,7 +687,7 @@ const HELP_SECTIONS = [
     <p><b>运行身份</b>：专用 <code>package</code> 用户，<b>不请求 root</b>；没有 Docker、共享目录、<code>/usr/local</code> 命令链接，也不注册系统服务。</p>
     <p><b>文件访问</b>：只读写你在飞牛「系统设置 → 应用 → 查重助手」里显式授权的目录。未授权目录在选择器里带锁；后端还会对每个路径做软链接解析与卷前缀校验，拒绝 <code>..</code> 越界。授权可随时收回，收回后对应目录立即不可扫描。</p>
     <p><b>图形设备（超出最小权限的唯一一项）</b>：为了 Intel 核显 QSV 硬解抽帧，声明了 <code>render</code> 附加组以访问 <code>/dev/dri/renderD128</code>。没有核显、设备不可用或初始化失败时自动回退 <code>-hwaccel none</code> 软解，查重不受影响。不需要硬解可从安装包 <code>config/privilege</code> 移除该组。</p>
-    <p><b>网络</b>：只监听安装时选定的一个 HTTP 端口（默认 18898），不主动外联、不上传文件、无第三方统计。首次打开页面要设置访问密码（至少 8 位），之后登录页校验；密码只存加盐哈希，Cookie 不存明文。入口默认仅管理员可见（<code>allUsers=false</code>），设置项只读。</p>
+    <p><b>网络</b>：外部访问走飞牛统一网关（/app/verify，复用 NAS 登录态，不对外监听端口）；本机另有一个仅绑 127.0.0.1 的端口供 CLI/脚本直连。不主动外联、不上传文件、无第三方统计。首次打开页面要设置访问密码（至少 8 位）：本机直连每次输入，经应用中心打开时 NAS 管理员免密码；密码只存加盐哈希，Cookie 不存明文。入口默认仅管理员可见（<code>allUsers=false</code>），设置项只读。</p>
     <p><b>数据落点</b>：索引、日志、缓存与隔离区都在应用数据目录，卸载不删除；隔离区在各扫描卷根的 <code>.verify-trash</code>。</p>
     <p>完整说明与核对命令见仓库 <code>docs/权限说明.md</code>；核对硬件解码可看 <code>/api/status</code> 的 <code>hw_mode</code>（<code>qsv</code> 为启用，空为软解）。</p>` },
   { id:'flow', title:'工作方式', body:`

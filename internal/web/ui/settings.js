@@ -756,7 +756,7 @@ function renderSettings(){
         <div class="field"><label>缩略图可用内存（MB）</label><input id="sMemBudget" type="number" min="0" max="65536" step="64" value="${c.mem_budget_mb||0}"><span class="help">0 表示按机器内存自动算（32G 的机器给 4096）。只影响缩略图这类内存缓存，超了自动淘汰最旧的，不会把内存撑爆</span></div>
         <div class="field"><label>缩略图占用磁盘上限（MB）</label><input id="sThumbMax" type="number" min="0" max="4096" step="64" value="${c.thumb_cache_max_mb!=null?c.thumb_cache_max_mb:256}"><span class="help">0 表示不限制。超过上限会删最旧的缩略图，需要时再生成</span></div>
         <div class="field"><label>访问密码</label>
-          <span class="help">当前状态：<b>${S.status && S.status.auth && S.status.auth.mode === 'password' ? '已设置，打开页面要先输入密码' : (S.status && S.status.auth && S.status.auth.mode === 'legacy_token' ? '仍在用旧版访问令牌，建议现在设置密码' : '尚未设置')}</b>。</span>
+          <span class="help">当前状态：<b>${S.status && S.status.auth && S.status.auth.mode === 'password' ? '已设置：经应用中心（网关）打开免密码，本机直连需输入密码' : (S.status && S.status.auth && S.status.auth.mode === 'legacy_token' ? '仍在用旧版访问令牌，建议现在设置密码' : '尚未设置')}</b>。</span>
           ${S.status && S.status.auth && S.status.auth.mode === 'password' ? '<input id="sPwdCurrent" type="password" autocomplete="current-password" placeholder="当前访问密码" style="margin-top:6px">' : ''}
           <input id="sPwdNew" type="password" autocomplete="new-password" placeholder="新访问密码（至少 8 位）" style="margin-top:6px">
           <input id="sPwdConfirm" type="password" autocomplete="new-password" placeholder="再次输入新访问密码" style="margin-top:6px">

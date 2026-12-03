@@ -1091,6 +1091,25 @@ else
 	bad "uninstall_init 未读 wizard_purge_data 或缺 @appdata/verify 路径守护"
 fi
 
+printf '[类别门禁 G58 分层鉴权后 UI 文案不得说过时口径]\n'
+# 类别（2026-12-04）：v4.8.5 改为分层鉴权（网关管理员免密），但概览/设置/登录页
+# 文案仍写「局域网内打开页面需要先输入密码」——语义变了文案没跟，用户看到的是假信息。
+if grep -q "局域网内打开页面需要先输入密码" internal/web/ui/view.js 2>/dev/null; then
+	bad "概览页仍写「局域网内打开页面需要先输入密码」（v4.8.5 起网关管理员免密）"
+else
+	ok "概览页访问密码文案已按分层鉴权更新"
+fi
+if grep -q "只监听安装时选定的一个 HTTP 端口" internal/web/ui/modal.js 2>/dev/null; then
+	bad "权限说明仍写「只监听一个 HTTP 端口」（v4.8.0 起走统一网关）"
+else
+	ok "权限说明网络模型文案已更新"
+fi
+if grep -q "已设置，打开页面要先输入密码" internal/web/ui/settings.js 2>/dev/null; then
+	bad "设置页状态仍写「打开页面要先输入密码」"
+else
+	ok "设置页访问密码状态文案已更新"
+fi
+
 printf '\n按类别门禁：%d 项通过，%d 项失败\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
 exit $fail
