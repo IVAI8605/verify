@@ -317,8 +317,11 @@ func (e *Engine) runHealth(ctx context.Context, kind health.Kind, taskID int64, 
 				if statErr != nil || !fi.Mode().IsRegular() || fi.Size() != r.Size {
 					continue
 				}
-				if mt, ok := mtMap[r.Path]; ok && fi.ModTime().UnixNano() != mt {
-					continue // 同尺寸但 mtime 变了：内容被替换，旧结论不可信
+				// v4.6.51：files 表查不到该路径（新文件尚未索引）时按「未验证」丢弃——
+				// 否则同路径同尺寸原地替换且行不在 files 表里时，旧损坏结论照样回写。
+				mt, hasRow := mtMap[r.Path]
+				if !hasRow || fi.ModTime().UnixNano() != mt {
+					continue // 无行或同尺寸但 mtime 变了：内容可能已被替换，旧结论不可信
 				}
 				fresh = append(fresh, r)
 			}
@@ -490,6 +493,11 @@ func (e *Engine) runHealth(ctx context.Context, kind health.Kind, taskID int64, 
 			if ctx.Err() != nil {
 				return
 			}
+			// v4.6.51：暂停检查点——此前 runHealth 全文没有任何 pause 检查，
+			// userPaused/ioAutoPaused 只在 waitIfPaused 里被认，「巡检期间磁盘忙自动
+			// 让路暂停、恢复空闲续跑」的承诺完全不生效（worker 一直探测到 ctx 取消）。
+			// 放在拿槽位之前：暂停期间不占 heavy/health 互斥位。
+			e.waitIfPaused(ctx)
 			// v3.10.10（第七轮 P1-5）：健康探测也走全局槽位。
 			// 排队时间不计入探测超时，避免 CPU 被视频分析饿住后把文件误判成「疑似损坏」。
 			// v3.12.0：损坏探测会调 ffmpeg，先拿健康侧互斥位（视频/片头/裁剪/转码让路），

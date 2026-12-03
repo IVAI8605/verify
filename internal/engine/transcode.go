@@ -533,6 +533,9 @@ func (e *Engine) TranscodeStartEx(paths []string, quality, maxRes string, opts .
 						break
 					}
 					time.Sleep(10 * time.Second)
+					// v4.6.51：等待期间重查暂停——此前 waitIfPaused 只在循环前调一次，
+					// 用户点暂停后 worker 仍等盘松然后照常转码，暂停被绕过。
+					e.waitIfPaused(taskCtx)
 				}
 				if taskCtx.Err() != nil {
 					e.finishTranscodeTask(t.ID)

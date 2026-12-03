@@ -998,10 +998,6 @@ else
 	bad "配置读-改-写未共用一把锁（并发保存会 lost update）：server.go LockModify 站点数=${g50_sites:-0}"
 fi
 
-
-printf '\n按类别门禁：%d 项通过，%d 项失败\n' "$pass" "$fail"
-[ "$fail" -eq 0 ]
-exit $fail
 printf '[类别门禁 G51 门禁脚本本身必须能阻断]\n'
 # 类别（第四十二轮审计，中危）：汇总 printf 与 [ "$fail" -eq 0 ] 曾埋在文件中部
 # （G13 之后），G14–G50 在其后追加——脚本最后一条命令是 fi（恒退出 0），
@@ -1012,3 +1008,23 @@ if printf '%s\n' "$g51_tail" | grep -q '^exit \$fail'; then
 else
 	bad "门禁脚本没有以 exit \$fail 收尾（FAIL 只打印不阻断）"
 fi
+
+printf '[类别门禁 G52 长任务必须有暂停检查点]\n'
+# 类别（第四十二轮审计，中危）：健康检测 worker 循环此前无任何暂停检查点——
+# userPaused/ioAutoPaused 只在 waitIfPaused 里被认，runHealth 全文未调用，
+# 「巡检期间磁盘忙自动让路」承诺不生效。转码让路等待循环同样要重查暂停。
+# 必须是真的调用行（注释里也提到 waitIfPaused，只 grep 字面会被注释骗过——同 C57）
+if sed -n '/worker := func(jobs <-chan string)/,/^	}/p' internal/engine/health.go 2>/dev/null | grep -qE '^[[:space:]]*e\.waitIfPaused\(ctx\)'; then
+	ok "健康检测 worker 有暂停检查点"
+else
+	bad "健康检测 worker 无暂停检查点（暂停/让路承诺不生效）"
+fi
+if grep -A8 '磁盘让路（设计文档 18.0' internal/engine/transcode.go 2>/dev/null | grep -q 'waitIfPaused(taskCtx)'; then
+	ok "转码让路等待循环内重查暂停"
+else
+	bad "转码让路等待循环不重查暂停（暂停被绕过）"
+fi
+
+printf '\n按类别门禁：%d 项通过，%d 项失败\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]
+exit $fail

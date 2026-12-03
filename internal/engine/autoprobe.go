@@ -152,13 +152,16 @@ func (e *Engine) autoProbeTick(ctx context.Context) {
 		return
 	}
 
-	// 采样磁盘活跃度：先读一次再判断，避免用过期数据做决定
+	// v4.6.51：判定改走 diskBusyNow()（采样+判定原子化，与转码同口径）——
+	// 此前先查 AwakeRecently 再读 diskBusy 标志，标志只在采样瞬间为 true，
+	// tick 之间早已回落；真正压盘的任务每文件前补查能避让，autoprobe 不能。
+	// 先查休眠（AwakeRecently 为假就不必惊动盘），再走让路判定。
 	e.sampleDisk(now)
-	if !e.disk.AwakeRecently(now) {
+	if e.disk == nil || !e.disk.AwakeRecently(now) {
 		e.setAutoStatus(AutoPausedDisk, "磁盘可能已休眠，不主动唤醒")
 		return
 	}
-	if e.diskBusy.Load() {
+	if e.diskBusyNow() {
 		e.setAutoStatus(AutoPausedBusy, "磁盘正被其它任务占用，让路")
 		return
 	}

@@ -4,6 +4,24 @@
 >
 > 以下版本均已通过单元测试与真机冒烟验证，逐次验证记录不随仓库分发。
 
+## v4.6.51（2026-12-03）
+
+### 修复
+
+- **健康检测完全没有暂停检查点**：`runHealth` 的 worker 循环此前未调用 `waitIfPaused`——userPaused/ioAutoPaused 只在 `waitIfPaused` 里被认，「巡检期间磁盘忙自动让路暂停、恢复空闲续跑」的承诺完全不生效（worker 一直探测到 ctx 取消），用户点暂停也拦不住健康扫描。worker 每文件边界加检查点（放在拿槽位之前，暂停期间不占 heavy/health 互斥位）。
+- **转码让路等待不重查暂停**：`waitIfPaused` 只在让路循环前调一次——用户在 30×10 秒的等待期间点暂停，worker 仍等盘松然后照常转码。循环内每次 sleep 后补查。
+- **autoprobe 的「让路」判定不走 diskBusyNow()**：只读 `diskBusyStore` 原子标志——标志只在采样瞬间为 true，60 秒 tick 之间早已回落；真正压盘的任务每文件前补查能避让，autoprobe 不能。判定改走 `diskBusyNow()`（采样+判定原子化，与转码同口径）。
+- **损坏视频续跑的 mtime 校验有漏**：v4.6.48 的修复以 files 表命中为前提——同路径同尺寸原地替换且 files 表无该行（新文件未索引）时，旧损坏结论照样回写、修好的文件仍显示损坏。files 表查不到该路径时按「未验证」丢弃。
+
+### 门禁
+
+- G52：长任务必须有暂停检查点（健康 worker 真正的调用行 + 转码让路循环内重查；反向验证：改名调用 → FAIL，注释骗过第一版——同 C57 的教训）。台账 C61。
+- 台账 C62（autoprobe 走 diskBusyNow）、C63（files 缺行按未验证丢弃）。
+
+### 低危记录（不修）
+
+`AutoProbeState` 的 Probed/Broken 死字段；StartHealth 失败无退避（持续性失败每分钟一次全遍历）；崩溃标记机制形同虚设；闸门冲突 web 层回 200 而非 409（前端分不清「被挡住」）；taskguard 的 Group 为空永不被拒；AutoProbe 收不可取消 ctx。
+
 ## v4.6.50（2026-12-03）
 
 ### 修复
