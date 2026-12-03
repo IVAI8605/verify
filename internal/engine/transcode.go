@@ -536,7 +536,7 @@ func (e *Engine) TranscodeStartEx(paths []string, quality, maxRes string, opts .
 					e.setStatus(t, "failed", "ffmpeg 正被其它任务占用，请稍后再试")
 					continue
 				}
-				acquired = true // acquire（上方）成功后置位，recover 据此释放
+				acquired = true // acquire（上方）成功后置位
 				err := e.transcodeOne(taskCtx, t, quality, maxRes, encoder, func(p float64) {
 					e.tq.mu.Lock()
 					t.Progress = p
@@ -544,6 +544,8 @@ func (e *Engine) TranscodeStartEx(paths []string, quality, maxRes string, opts .
 					e.Bus.Publish(Event{Type: "transcode_progress", Data: map[string]any{"id": t.ID, "progress": p, "path": t.Path}})
 				})
 				e.releaseFFmpegTask()
+				acquired = false // v4.6.38：释放后必须复位——否则本 worker 之后任意 panic，
+				// recover 会 release 一个已经不持有的名额（偷别人的闸门计数）。
 				e.finishTranscodeTask(t.ID)
 				if taskCtx.Err() != nil {
 					// 单任务取消或整批取消都走这里：报「已取消」而不是「失败」。

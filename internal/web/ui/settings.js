@@ -303,7 +303,8 @@ async function importUpload(){
     // v4.7.0 修：/api/import 返回 application/json，api() 已经 await r.json() 直接给对象；
     // 之前这里再调 r.json() 会 `r.json is not a function`，导入 100% 失败但后端已入库，
     // 用户重传就产生重复。直接用返回的对象即可；!ok 时 api() 已抛错，不必再判 r.ok。
-    const j = /** @type {any} */ (await api('/api/import', { method:'POST', body: fd }));
+    // v4.6.38：128MB 指纹包解析+全量匹配在慢盘上可超 120s，单独放宽到 10 分钟。
+    const j = /** @type {any} */ (await api('/api/import', { method:'POST', body: fd, timeoutMs: 600000 }));
     S.importDetail = null;
     await loadImport();
     toast(`导入完成：${(j.total||0).toLocaleString()} 行 / ${(j.groups||0).toLocaleString()} 组，本机匹配 ${(j.matched||0).toLocaleString()}`, 'ok');

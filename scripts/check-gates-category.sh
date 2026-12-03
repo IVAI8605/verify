@@ -721,3 +721,15 @@ if printf '%s\n' "$g33_body" | grep -q 'AbortController' && printf '%s\n' "$g33_
 else
 	bad "api() 无超时兜底（服务端 hang 住时 Promise 永不 settle）"
 fi
+
+printf '[类别门禁 G34 闸门持有标志释放后必须复位]\n'
+# 类别（第三十轮审计，中危）：transcode worker 的 acquired 置位后从不复位——
+# release 之后任意 panic，recover 会释放一个已经不持有的名额（偷别人的闸门计数）。
+g34_body=$(awk '/^func \(e \*Engine\) TranscodeStartEx/,0' internal/engine/transcode.go || true)
+g34_rel=$(printf '%s\n' "$g34_body" | grep -n 'e.releaseFFmpegTask()' | head -1 | cut -d: -f1)
+g34_res=$(printf '%s\n' "$g34_body" | grep -n 'acquired = false' | head -1 | cut -d: -f1)
+if [ -n "$g34_rel" ] && [ -n "$g34_res" ] && [ "$g34_res" -gt "$g34_rel" ]; then
+	ok "releaseFFmpegTask 之后 acquired 复位"
+else
+	bad "releaseFFmpegTask 之后缺 acquired = false（panic 时会偷别人的闸门名额）：release 行=$g34_rel 复位行=$g34_res"
+fi

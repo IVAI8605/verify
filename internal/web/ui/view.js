@@ -946,7 +946,7 @@ function renderTrash(expectedTab){
     // v4.6.37：加载失败与「真的为空」必须区分——失败态显示「是空的」会让用户
     // 以为隔离区被清空，可能据此做永久删除的心智判断。
     if (S.trashLoadFailed) {
-      $('view').innerHTML = `<div class="empty"><strong>隔离区加载失败</strong>${esc(S.trashLoadFailed)}<div class="hint">这不是「隔离区是空的」，请检查服务状态后重试。</div></div>`;
+      $('view').innerHTML = `<div class="empty"><strong>隔离区加载失败</strong>${esc(S.trashLoadFailed)}<div class="hint">这不是「隔离区是空的」，请检查服务状态后重试。</div><div class="pm-actions"><button class="btn" data-act="trash-retry">重试</button></div></div>`;
       return;
     }
     $('view').innerHTML = '<div class="empty"><strong>隔离区是空的</strong>从重复分组移入的文件会出现在这里，可恢复或永久删除。</div>';

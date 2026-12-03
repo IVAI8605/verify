@@ -903,7 +903,9 @@ async function copyText(text, okMsg){
  *
  * @template {any} [T=any] 期望的响应结构；不标注时按 any 处理（保持既有调用点行为不变）
  * @param {string} url
- * @param {RequestInit & {raw?: boolean}} [opts] raw:true 时跳过 content-type 分流，直接返回 Response
+ * @param {RequestInit & {raw?: boolean, timeoutMs?: number}} [opts]
+ * raw:true 时跳过 content-type 分流，直接返回 Response；
+ * timeoutMs 覆盖默认超时（毫秒，v4.6.38）——导入/导出等长请求单独放宽
  * @returns {Promise<T|Response>}
  */
 async function api(url, opts){
@@ -911,19 +913,24 @@ async function api(url, opts){
   // 导出 CSV / HTML 报告 / 操作记录导出 / CSV 导入 / 各类删除都直接调 api() 或裸 fetch，
   // 在「已设令牌 + Cookie 登录」状态下会被后端的 CSRF 校验一路 403。
   // v3.10.8：GET 也带上——敏感读接口（/api/auth/token）要求它，跨站的图片/导航请求设不了头。
-  const o = /** @type {RequestInit & {raw?: boolean}} */ (Object.assign({}, opts));
+  const o = /** @type {RequestInit & {raw?: boolean, timeoutMs?: number}} */ (Object.assign({}, opts));
   // 前端私有选项：raw 不当请求参数发给后端，取出来就删。
   // 默认 false，行为完全不变；raw:true 见 /api/sync/export（返回 application/json
   // 但内容是给用户下载的指纹包，需要拿到原始 Response 去 .blob()，不能先解析成对象）。
   const raw = o.raw === true;
+  const timeoutMs = o.timeoutMs;
   delete o.raw;
+  delete o.timeoutMs;
   const h = new Headers(o.headers || {});
   if (!h.has('X-Requested-With')) h.set('X-Requested-With', 'verify');
   o.headers = h;
   // v4.6.37：请求超时兜底——服务端 hang 住或 TCP stall 时 Promise 永不 settle，
   // 保存按钮永远「保存中…」、modalBusy 锁死弹窗，用户只能刷新页面。
+  // v4.6.38：超时可按调用点放宽——raw:true（导出/报告整包下载）与大导入
+  // 都可能合法超过 120s，一刀切会假失败（导入重复上传还会产生重复数据）。
+  const tmo = timeoutMs || (raw ? 300000 : 120000);
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 120000);
+  const timer = setTimeout(() => ctl.abort(), tmo);
   o.signal = o.signal || ctl.signal;
   try {
     const r = await fetch(url, o);
@@ -939,7 +946,7 @@ async function api(url, opts){
     // 只有 AbortError 才归为超时；调用方自己传的 signal 中止也走这里，
     // 同样提示超时是可接受的（用户主动取消的场景极少且文案不误导）。
     if (e.name === 'AbortError') {
-      const err = new Error('请求超时（120 秒未响应，请检查服务状态）');
+      const err = new Error('请求超时（' + Math.round(tmo / 1000) + ' 秒未响应，请检查服务状态）');
       err.status = 0;
       throw err;
     }

@@ -609,6 +609,11 @@ document.addEventListener('click', async (ev) => {
     if (fn) { try { await fn(); } catch(e) { toast(e.message, 'err'); } }
     return;
   }
+  if (act === 'trash-retry') {
+    // v4.6.38：失败态给重试入口（此前只能切走再切回才能重新拉取）。
+    loadTrash();
+    return;
+  }
   if (act === 'loc-open') {
     markLocHandlerInstalled(true);
     closeModal();
