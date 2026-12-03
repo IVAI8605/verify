@@ -126,7 +126,19 @@ func (e *Engine) RenameGroupTo(ctx context.Context, basePath string, targets []s
 		// v4.6.18：审计必须在索引更新之前写——索引失败时 continue 会跳过审计，
 		// 已完成的磁盘改名就失去撤销记录（v4.6.16 的顺序是对的，被我上轮挪丢了）。
 		if err := e.st.AddAudit(wctx, store.AuditEntry{TaskID: taskID, Operation: "group_rename", OriginalPath: t, NewPath: newPath}); err != nil {
-			applog.Warn("改名已完成，但操作记录写入失败：%s → %s（%v）", t, newPath, err)
+			// v4.6.42：审计是撤销入口——写失败回滚磁盘改名（与 RenameOne 同口径），
+			// 否则该条目「改了名但无撤销记录」。
+			if rerr := renameNoOverwrite(newPath, t); rerr != nil {
+				applog.Error("组改名审计写入失败且回滚失败（%s → %s）：%v / %v，需人工核对", t, newPath, err, rerr)
+				snap.MarkProblem(t, opExpectRenamed, newPath, "审计写入失败且回滚失败，需人工核对")
+				res.Failed = append(res.Failed, t)
+				res.Errors[t] = "改名已回滚失败（操作记录写入失败），需人工核对：" + err.Error()
+			} else {
+				applog.Warn("组改名已回滚（操作记录写入失败：%s → %s）：%v", t, newPath, err)
+				res.Failed = append(res.Failed, t)
+				res.Errors[t] = "改名已回滚：操作记录写入失败（" + err.Error() + "）"
+			}
+			continue
 		}
 		if missing, ierr := e.st.RenameFilePathsBatch(wctx, [][2]string{{t, newPath}}); ierr != nil {
 			// v4.6.17：索引没跟上不能算成功——否则「磁盘已改名、索引还指旧路径」
@@ -252,13 +264,12 @@ func (e *Engine) RenameOne(ctx context.Context, path, newName string, opts ...Op
 	}
 	// v3.10.10（第五轮 P1-3）：磁盘已改名，审计与索引必须写完。
 	if err := e.st.AddAudit(wctx, store.AuditEntry{TaskID: taskID, Operation: "rename", OriginalPath: path, NewPath: newPath}); err != nil {
-		// v4.6.41：审计是撤销入口——写失败必须回滚磁盘改名（与 ExecuteRenamePlan
-		// 同口径），否则该条目「改了名但无撤销记录」，用户只能手工改回。
+		// v4.6.42：回滚失败与成功必须区分——失败时用户按「已回滚」理解会误导善后。
 		if rerr := renameNoOverwrite(newPath, path); rerr != nil {
 			applog.Error("改名审计写入失败且回滚失败（%s → %s）：%v / %v，需人工核对", path, newPath, err, rerr)
-		} else {
-			applog.Warn("改名已回滚（操作记录写入失败：%s → %s）：%v", path, newPath, err)
+			return "", "", fmt.Errorf("改名已回滚失败（操作记录写入失败），需人工核对：%v / %v", err, rerr)
 		}
+		applog.Warn("改名已回滚（操作记录写入失败：%s → %s）：%v", path, newPath, err)
 		return "", "", fmt.Errorf("改名已回滚：操作记录写入失败（%v）", err)
 	}
 	// v3.10.8：改名只动路径字段，不再「删旧行 + 重建新行」。

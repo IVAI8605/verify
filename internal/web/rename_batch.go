@@ -239,7 +239,11 @@ func (s *Server) handleRenameExecute(w http.ResponseWriter, r *http.Request) {
 	ierr := s.st.AddRenameIntents(intentCtx, batchID, 0, intentPairs)
 	cancelIntent()
 	if ierr != nil {
-		applog.Warn("改名批 %d 记录意图失败，崩溃后可能无法撤销：%v", batchID, ierr)
+		// v4.6.42：意图行是崩溃恢复的唯一依据——写失败必须中止（与
+		// ExecuteRenamePlan 的 fail-closed 同口径），不能带病继续改名。
+		_ = s.st.FinishRenameBatchState(intentCtx, batchID, "failed", 0)
+		writeJSON(w, 400, errorResponse{Error: "记录改名意图失败，已中止：" + ierr.Error()})
+		return
 	}
 	for i, f := range req.Files {
 		orig := filepath.Base(f.Path)

@@ -67,7 +67,7 @@ func MirrorDistance(a, b uint64) int {
 }
 
 // MirrorBits 返回水平翻转图的 dHash：逐行反转比特序后**整体取反**。
-// 数学关系：hash(翻转图) = MirrorBits(hash(原图))，即 MirrorBits(MirrorBits(x)) == ^x。
+// 数学关系：hash(翻转图) = MirrorBits(hash(原图))；对合性是 MirrorBits(MirrorBits(x)) == x。
 // v4.6.40：此前漏了取反——「原图 vs 水平翻转图」的汉明距离实测 13–19 而非
 // 恒 0，翻转图判不成相似组（漏报方向，文档明示要覆盖的能力）。
 // 全程在 uint64 上做位运算，不经过 byte 截断，避免整数溢出转换。

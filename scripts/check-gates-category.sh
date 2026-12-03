@@ -761,22 +761,57 @@ else
 fi
 
 printf '[类别门禁 G37 审计写失败必须回滚或标记问题]\n'
-# 类别（第三十一轮审计，中危）：改名/移动等路径审计写失败只 Warn，磁盘照改——
-# 该条目失去唯一撤销入口（审计行就是撤销记录）。
-g37_bad=""
-for f in internal/engine/group_rename.go internal/engine/rename_folder.go internal/engine/move.go internal/engine/relink.go internal/engine/emptydir.go; do
-	[ -f "$f" ] || continue
-	# 每个 AddAudit 之后 6 行内必须出现回滚/标记（renameNoOverwrite 回滚、moveFileAcross 回滚、item.OK=false、res.Failed、applog.Error）
-	while IFS=: read -r ln rest; do
-		seg=$(sed -n "$((ln+1)),$((ln+8))p" "$f")
-		if ! printf '%s\n' "$seg" | grep -qE 'renameNoOverwrite|moveFileAcross|item\.OK = false|res\.Failed = append|applog\.Error'; then
-			g37_bad+="$f:$ln"$'\n'
-
-		fi
-	done < <(grep -n 'e\.st\.AddAudit(' "$f" || true)
-done
+# 类别（第三十四轮审计，中危）：RenameGroupTo 的审计写失败只 Warn 后继续——
+# 索引成功就把该条计入 Done，条目无任何审计行（假成功）。
+# 必须按分支作用域检查：AddAudit 的 if err != nil 块内必须有回滚或问题标记
+# （固定行窗口会扫到同函数别的分支的 res.Failed，门禁假绿）。
+g37_bad=$(python3 - <<'PYEOF'
+import re, glob
+files = ["internal/engine/group_rename.go", "internal/engine/rename_folder.go",
+         "internal/engine/move.go", "internal/engine/relink.go",
+         "internal/engine/emptydir.go"]
+pat = re.compile(r'if [a-z]+ := .*?; [a-z]+ != nil \{')
+mark = re.compile(r'renameNoOverwrite|moveFileAcross|item\.OK = false|res\.Failed = append|res\.Errors\[|snap\.MarkProblem|applog\.Error')
+bad = []
+for f in files:
+    try:
+        src = open(f, encoding='utf-8').read()
+    except OSError:
+        continue
+    for m in re.finditer(r'\.AddAudit(Batch)?\(', src):
+        # 单行形态 if err := e.st.AddAudit(...); err != nil { —— if 在前；
+        # 多行形态 AddAudit(...) 换行 }); err != nil { —— if 在后。双向找，
+        # 并验证抽出的块真的包含本次 AddAudit（否则会抓到同函数的别的 if）。
+        blk = None
+        bm = pat.search(src, max(0, m.start() - 300), m.end())
+        if bm:
+            j, depth = bm.end(), 1
+            while j < len(src) and depth > 0:
+                if src[j] == '{':
+                    depth += 1
+                elif src[j] == '}':
+                    depth -= 1
+                j += 1
+            if '.AddAudit(' in src[bm.start():j]:
+                blk = src[bm.start():j]
+        if blk is None:
+            fm = re.compile(r'err != nil \{').search(src, m.end(), m.end() + 200)
+            if fm:
+                j, depth = fm.end(), 1
+                while j < len(src) and depth > 0:
+                    if src[j] == '{':
+                        depth += 1
+                    elif src[j] == '}':
+                        depth -= 1
+                    j += 1
+                blk = src[fm.start():j]
+        if blk is None or not mark.search(blk):
+            bad.append("%s:%d" % (f, src[:m.start()].count('\n') + 1))
+print('\n'.join(bad))
+PYEOF
+)
 if [ -z "$g37_bad" ]; then
-	ok "审计写失败都有回滚或问题标记"
+	ok "审计写失败都有回滚或问题标记（按分支作用域）"
 else
 	bad "审计写失败只 Warn（条目失去撤销入口）："
 	printf '%s\n' "$g37_bad" | head -5

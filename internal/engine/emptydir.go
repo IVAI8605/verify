@@ -192,8 +192,9 @@ func (e *Engine) EmptyDirClean(ctx context.Context, dirs []string) *EmptyDirResu
 			OriginalPath: d,
 			NewPath:      dst,
 		}); err != nil {
-			// v4.6.41：目录已进隔离区（可由隔离区页恢复），但审计撤销入口缺失——
-			// 记为问题条目，不静默算成功。
+			// v4.6.42：记入快照问题清单——否则 finishOpSnapshot 见原路径已消失
+			// 会判 opStateOK，对账报「一致」，问题条目只藏在 errors 里。
+			snap.MarkProblem(d, opExpectRelocated, dst, "审计写入失败，撤销入口缺失")
 			applog.Error("空目录已移入隔离区，但操作记录写入失败（%s）：%v，需人工核对", d, err)
 			res.Failed = append(res.Failed, d)
 			res.Errors[d] = "目录已移入隔离区，但操作记录写入失败：" + err.Error() + "（可从隔离区恢复）"

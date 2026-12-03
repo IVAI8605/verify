@@ -15,6 +15,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"os"
 	"time"
 
 	"verify/internal/applog"
@@ -106,6 +107,14 @@ func (e *Engine) reconcileRenameBatchIntents(ctx context.Context, batchID int64)
 			newExists := it.NewPath != "" && fileExists(it.NewPath)
 			switch {
 			case newExists && !oldExists:
+				// v4.6.42：新路径上的必须是普通文件——外部进程（SMB/下载器）在
+				// new_path 建了任意文件（哪怕目录）不能算「本批改名成功」，
+				// 否则 repairRenamedIntent 会补写一条实际没发生的改名审计。
+				if fi, serr := os.Lstat(it.NewPath); serr != nil || fi.Mode().IsRegular() == false {
+					ambiguousIDs = append(ambiguousIDs, it.ID)
+					ambiguous++
+					break
+				}
 				if rerr := e.repairRenamedIntent(ctx, it); rerr != nil {
 					// 落库失败不猜结论：保持 pending，下次启动再试。
 					return repaired, failed, ambiguous, rerr
@@ -116,6 +125,19 @@ func (e *Engine) reconcileRenameBatchIntents(ctx context.Context, batchID int64)
 				failedIDs = append(failedIDs, it.ID)
 				failed++
 			default:
+				// v4.6.42：大小写不敏感卷（CIFS/NTFS）上「只改大小写」的成功改名
+				// 会让新旧两个名字命中同一文件——按 SameFile 判为已改名，
+				// 否则会误判 ambiguous、跳过审计与索引补写。
+				if ofi, oerr := os.Lstat(it.OriginalPath); oerr == nil {
+					if nfi, nerr := os.Lstat(it.NewPath); nerr == nil && os.SameFile(ofi, nfi) {
+						if rerr := e.repairRenamedIntent(ctx, it); rerr != nil {
+							return repaired, failed, ambiguous, rerr
+						}
+						doneIDs = append(doneIDs, it.ID)
+						repaired++
+						break
+					}
+				}
 				ambiguousIDs = append(ambiguousIDs, it.ID)
 				ambiguous++
 			}

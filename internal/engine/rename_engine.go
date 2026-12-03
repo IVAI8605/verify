@@ -701,6 +701,7 @@ func (e *Engine) ExecuteRenamePlan(ctx context.Context, plan []RenamePlanItem, m
 			failed++
 		}
 	}
+	var auditIdxs []int // 与 audits平行的 items 下标（v4.6.42：审计失败时逐条标问题）
 	flush := func() {
 		// v3.10.8：改名已经落到磁盘，索引与审计不能因为客户端断开（ctx 被取消）就不写，
 		// 否则列表里还是旧名字、撤销也找不到记录。这里用脱离取消的上下文兜住。
@@ -708,7 +709,16 @@ func (e *Engine) ExecuteRenamePlan(ctx context.Context, plan []RenamePlanItem, m
 		defer cancel()
 		auditErr := e.st.AddAuditBatch(writeCtx, audits)
 		if auditErr != nil {
-			applog.Warn("批量写入改名审计失败（%d 条）：%s", len(audits), auditErr.Error())
+			// v4.6.42：审计是撤销入口——批量写失败必须把本批条目标成问题
+			// （改名成功但无审计记录），不能只 Warn 后照报成功。
+			applog.Error("批量写入改名审计失败（%d 条）：%s，需人工核对", len(audits), auditErr.Error())
+			for _, idx := range auditIdxs {
+				if items[idx].Error == "" {
+					items[idx].Error = "改名已完成，但操作记录写入失败（需人工核对）"
+					failed++
+					snap.MarkProblem(exec[idx].OldPath, opExpectRenamed, exec[idx].NewPath, "审计写入失败，撤销入口缺失")
+				}
+			}
 		}
 		// v3.10.8：同时刷新 name/ext，只改 path 会让按扩展名筛选、同名分组继续拿旧值。
 		missing, err := e.st.RenameFilePathsBatch(writeCtx, pairs)
@@ -736,6 +746,7 @@ func (e *Engine) ExecuteRenamePlan(ctx context.Context, plan []RenamePlanItem, m
 			}
 		}
 		audits = audits[:0]
+		auditIdxs = auditIdxs[:0]
 		pairs = pairs[:0]
 	}
 	collect := make(chan struct{})
@@ -758,6 +769,7 @@ func (e *Engine) ExecuteRenamePlan(ctx context.Context, plan []RenamePlanItem, m
 			}
 			snap.MarkMoved(it.OldPath, it.NewPath, opExpectRenamed)
 			audits = append(audits, store.AuditEntry{TaskID: taskID, Operation: "rename", OriginalPath: it.OldPath, NewPath: it.NewPath})
+			auditIdxs = append(auditIdxs, r.idx)
 			pairs = append(pairs, [2]string{it.OldPath, it.NewPath})
 			if len(audits) >= flushEvery {
 				flush()
