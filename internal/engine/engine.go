@@ -1147,7 +1147,9 @@ func (e *Engine) runScan(ctx context.Context, mode ScanMode) {
 					// 会空指针 panic，而本回调跑在无 recover 的子协程里，会拖垮整进程。
 					if walkErr != nil {
 						atomic.AddInt64(&errCount, 1)
-						e.stats.readErrors.Add(1)
+						// v4.6.33：目录级失败单独计数——一个不可读子树只回调一次 walkErr，
+						// 按事件计数永远绕不过阈值；目录级失败必须一票否决（v3.25.2 原语义）。
+						e.stats.walkErrs.Add(1)
 						return nil
 					}
 					if d.IsDir() {
@@ -1259,11 +1261,13 @@ func (e *Engine) runScan(ctx context.Context, mode ScanMode) {
 		unsafeReason = e.missingDeclaredVolume(vols)
 	}
 	if unsafeReason == "" {
-		// v4.6.32：阈值化——单个文件 d.Info() 抖动（枚举瞬间被删/权限毛刺）
-		// 不该否决整卷清理（此前 >0 即跳过，幽灵索引持续累积）；目录级
-		// walkErr 仍会大量计数，自然越过阈值。
-		if bad := e.stats.readErrors.Load(); bad > readErrorVetoThreshold {
-			unsafeReason = fmt.Sprintf("有 %d 个目录或文件读取失败", bad)
+		// v4.6.33：两类失败分开——目录级 walkErr 一票否决（不可读子树的文件
+		// 「其实还在磁盘上」，删索引即丢恢复线索，v3.25.2 原语义）；文件级抖动
+		// 走阈值制（单个文件枚举瞬间被删不该否决整卷）。
+		if bad := e.stats.walkErrs.Load(); bad > 0 {
+			unsafeReason = fmt.Sprintf("有 %d 个目录读取失败", bad)
+		} else if bad := e.stats.readErrors.Load(); bad > readErrorVetoThreshold {
+			unsafeReason = fmt.Sprintf("有 %d 个文件读取失败", bad)
 		}
 	}
 	var removed int64
@@ -2470,11 +2474,11 @@ func (e *Engine) queueVideo(id int64) {
 	default:
 		// v4.6.32：满队列此前静默丢任务（监控风暴下一批指纹永不计算且无痕），
 		// 与 ReindexSubtree 的「放弃要留痕」同口径，加限流告警与计数。
-		e.droppedVideos.Add(1)
+		n := e.droppedVideos.Add(1)
 		e.videoSetMu.Lock()
 		delete(e.videoQueued, id)
 		e.videoSetMu.Unlock()
-		if n := e.droppedVideos.Load(); n%500 == 1 {
+		if n%500 == 1 {
 			applog.Warn("视频队列已满（2048），%d 个视频指纹任务被丢弃（监控风暴下会丢）", n)
 		}
 	}
@@ -2531,7 +2535,10 @@ func (e *Engine) videoWorker() {
 		case <-e.baseCtx.Done():
 			// v4.6.32：进程关闭时立即退出——否则 Close 的 bgWG.Wait 会 park 满
 			// 30 分钟，退出路径上的写库全堵在 WAL 上。
+			// v4.6.33：必须 return——上一版只打日志继续往下跑分析，等于没修。
 			applog.Info("进程关闭，视频分析条目退出（%d）", id)
+			doneGuard("done")
+			return
 		}
 		func() {
 			defer doneGuard("done")

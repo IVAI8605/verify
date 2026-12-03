@@ -78,7 +78,6 @@ func migrateLegacyDataDir(newDir string) {
 		log.Printf("读取旧数据目录失败：%v", rerr)
 		return
 	}
-	moved := make([]string, 0, len(entries))
 	for _, en := range entries {
 		from := filepath.Join(legacyDir, en.Name())
 		to := filepath.Join(newDir, en.Name())
@@ -92,7 +91,6 @@ func migrateLegacyDataDir(newDir string) {
 				return // 中止：不清理任何东西，旧数据保持原样
 			}
 		}
-		moved = append(moved, en.Name())
 	}
 	_ = os.Remove(legacyDir) // 移空后删壳（非空则保留供排查）
 	oldDB := filepath.Join(newDir, "dupclean.db")

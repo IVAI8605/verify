@@ -129,6 +129,11 @@ func (e *Engine) RunAudioPass(ctx context.Context, cfg *config.Config) {
 			werr := e.st.SetAudioBatch(wctx, batch)
 			wcancel()
 			if werr != nil {
+				// v4.6.33：取消时落库失败不算「扫描失败」——与 photo_pass 同口径，
+				// 界面应显示「已停止」而不是错误。
+				if ctx.Err() != nil {
+					return
+				}
 				e.fail(werr)
 				return
 			}

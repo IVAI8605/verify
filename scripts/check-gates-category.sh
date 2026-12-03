@@ -648,3 +648,22 @@ else
 	bad "后台 select 只有定时器没有关闭分支（关闭时会 park 到定时器到期）："
 	printf '%s\n' "$g28_hits" | head -5
 fi
+
+printf '[类别门禁 G29 关闭分支必须真的退出]\n'
+# 类别（第二十二轮审计，中危）：select 里补了关闭分支但只打日志不 return，
+# 关闭命中后照样往下跑（v4.6.32 的修法等于没修）。
+# 判定：每个 `case <-...Done()/workerStop:` 之后 8 行内必须出现 return。
+g29_hits=""
+for f in internal/engine/*.go internal/watch/*.go; do
+	while IFS=: read -r ln rest; do
+		# 剔除注释行——「必须 return」这类说明文字会误匹配
+		hasret=$(sed -n "$((ln+1)),$((ln+8))p" "$f" | sed 's://.*$::' | grep -c 'return' || true)
+		[ "${hasret:-0}" -eq 0 ] && g29_hits+="$f:$ln\n"
+	done < <(grep -nE 'case <-.*(baseCtx[.]Done[(][)]|workerStop|isClosed[(][)])' "$f" || true)
+done
+if [ -z "$g29_hits" ]; then
+	ok "关闭分支都有 return"
+else
+	bad "关闭分支只打日志不退出（关闭后仍会继续干活）："
+	printf '%s\n' "$g29_hits" | head -5
+fi
