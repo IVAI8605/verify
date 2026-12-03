@@ -225,14 +225,25 @@ func (w *Writer) rotateLocked() {
 	}
 	_ = w.file.Close()
 	path := filepath.Join(w.dir, fileName)
-	_ = os.Remove(fmt.Sprintf("%s.%d", path, maxBackups))
-	for i := maxBackups - 1; i >= 1; i-- {
-		_ = os.Rename(fmt.Sprintf("%s.%d", path, i), fmt.Sprintf("%s.%d", path, i+1))
+	// v4.6.49：轮转各步失败必须留痕——此前返回值全部丢弃，备份链断在中间
+	// （旧备份被覆盖或永久滞留超 5 份）却无任何告警，恰好在最需要日志时丢线索。
+	if err := os.Remove(fmt.Sprintf("%s.%d", path, maxBackups)); err != nil && !os.IsNotExist(err) {
+		w.warnRotate("删除最旧备份", err)
 	}
-	_ = os.Rename(path, path+".1")
+	for i := maxBackups - 1; i >= 1; i-- {
+		from := fmt.Sprintf("%s.%d", path, i)
+		if err := os.Rename(from, fmt.Sprintf("%s.%d", path, i+1)); err != nil && !os.IsNotExist(err) {
+			w.warnRotate("轮转备份 "+from, err)
+		}
+	}
+	if err := os.Rename(path, path+".1"); err != nil && !os.IsNotExist(err) {
+		w.warnRotate("轮转当前日志", err)
+	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) // #nosec G304 -- 文件名为常量 fileName，目录为已打开的日志目录
 	if err != nil {
-		w.file = nil
+		// v4.6.49：重开失败不能把 file 置 nil——那会让日志只进 stderr 且
+		// verify.log 停更。保留旧句柄续写（虽然可能已轮转走，总比静默停更可查）。
+		w.warnRotate("重新打开日志文件", err)
 		w.size = 0
 		return
 	}
@@ -240,6 +251,11 @@ func (w *Writer) rotateLocked() {
 	perm.Tighten(path, 0o600)
 	w.file = f
 	w.size = 0
+}
+
+// warnRotate 记录轮转失败（写 stderr，避免依赖正在轮转的日志文件本身）。
+func (w *Writer) warnRotate(step string, err error) {
+	fmt.Fprintf(os.Stderr, "[警告] 日志轮转失败（%s）：%v\n", step, err)
 }
 
 // Info 输出中文“信息”级日志。

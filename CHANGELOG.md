@@ -4,6 +4,23 @@
 >
 > 以下版本均已通过单元测试与真机冒烟验证，逐次验证记录不随仓库分发。
 
+## v4.6.49（2026-12-03）
+
+### 修复
+
+- **配置读-改-写丢失更新**：`AddBrowseRoot` 的「Get→append→Replace」与设置页保存各用一把锁（`modifyMu` vs `settingsMu`），两把锁互不相干——并发时后写者基于旧快照覆盖先写者，用户刚保存的扫描根/阈值被静默回退，界面却显示成功。统一到 `config.Manager` 的 `modifyMu`（`LockModify`/`UnlockModify`）。
+- **日志轮转失败全部静默**：`rotateLocked` 的各步返回值全丢弃——备份链断在中间（旧备份被覆盖或永久滞留超 5 份）无任何告警；重开失败还把 `w.file` 置 nil，日志只进 stderr、`verify.log` 停更。现在各步失败写 stderr 留痕，重开失败保留旧句柄续写。
+- **技能文档参数名漂移（按文档示例调用必失败）**：`SKILL.md` 写 `--page-size`/`--min-size`/`--max-size`，实际注册表是下划线（`page_size`/`min_size`/`max_size`）且解析器无连字符归一化——照抄示例直接 `flag provided but not defined`。另修正 `verifyctl rename` 示例：裸 `rename` 命令不存在，实际是 `rename preview`/`rename plan`/`rename execute`，且 `rules` 只在 preview/execute 上（plan 用 `selection_token`/`excludes`）。
+- **接口契约表行号漂移**：`AGENTS.md` 里 `GET /api/groups` 的位置指到了 `handlePasswordSetup` 的收尾代码（`server.go:857-863`），实际 `handleGroups` 在 `:1450`、路由在 `:164`；`page_size` 钳制位置修正为 `common.go:125`。
+
+### 门禁
+
+- G50：配置读-改-写必须共用一把锁（反向验证 FAIL）。台账 C58。
+
+### 低危记录（不修）
+
+`PollMinutes`/`BrokenAutoIdleMinutes`/`BrokenAutoBatch` 在 Load 宽松路径无钳制（`/api/status` 原样回显，界面设置是假的）；自动发现用 `/vol*` 通配不限 `/volN`；`DiscoverAuthorizedRoots` 在全局锁内做文件 IO（首请求慢数秒）；`applog.Write` 丢弃时仍返回 `(len(p), nil)`（违约 `io.Writer`）；`EncodeDetails` 单条明细超 64KB 会截断成空；oplog 导出头先行、DB 中途失败留半截 CSV。
+
 ## v4.6.48（2026-12-03）
 
 ### 修复

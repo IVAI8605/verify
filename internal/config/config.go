@@ -312,6 +312,10 @@ type Manager struct {
 	// 并发调用（设置页保存 / 首次设密码 / AddBrowseRoot）同时跑会互相覆盖临时文件。
 	// m.mu 只管内存指针替换，不能拿来顶替写路径的互斥。
 	writeMu sync.Mutex
+	// modifyMu 串行化「读快照 → 合并 → 落盘」全过程（v4.6.49）。
+	// writeMu 只覆盖落盘那一段：两个读-改-写并发时，后写者基于旧快照覆盖先写者
+	// 的整体保存（用户刚保存的扫描根/阈值被静默回退，界面却显示成功）。
+	modifyMu sync.Mutex
 }
 
 func Load(dataDir string) (*Manager, error) {
@@ -434,6 +438,12 @@ func NormalizePaths(in []string) []string {
 	return out
 }
 
+// LockModify / UnlockModify 让上层（设置页保存）与本包内的读-改-写共用一把锁
+// （v4.6.49）。此前 web 层用自己的 settingsMu、AddBrowseRoot 用自己的互斥，
+// 两把锁互不相干，并发时后写者仍会基于旧快照覆盖先写者。
+func (m *Manager) LockModify()   { m.modifyMu.Lock() }
+func (m *Manager) UnlockModify() { m.modifyMu.Unlock() }
+
 // AddBrowseRoot v3.5.3：记住用户手动粘贴且验证通过的授权目录。
 // 只追加、去重，不删除已有项；路径需已由调用方完成 /vol* 与 trimacl 校验。
 func (m *Manager) AddBrowseRoot(p string) error {
@@ -441,6 +451,10 @@ func (m *Manager) AddBrowseRoot(p string) error {
 	if p == "" || p == "." {
 		return nil
 	}
+	// v4.6.49：Get→append→Replace 必须整体串行——否则与设置页保存并发时，
+	// 后写者基于旧快照覆盖先写者（用户刚保存的设置静默回退）。
+	m.modifyMu.Lock()
+	defer m.modifyMu.Unlock()
 	cur := m.Get()
 	for _, x := range cur.BrowseRoots {
 		if x == p {

@@ -67,12 +67,12 @@ verifyctl trash empty --yes --confirm-token <上一步拿到的令牌>
 | 服务状态/版本 | `verifyctl status` |
 | 触发全量扫描 | `verifyctl scan --yes`（`--mode`、`--quick` 可选） |
 | 停止扫描/任务 | `verifyctl scan stop --yes`、`verifyctl tasks pause --yes` / `tasks resume --yes` |
-| 重复分组列表 | `verifyctl groups`（`--mode` 过滤、`--page-size`/`--page` 分页） |
-| 搜文件 | `verifyctl search --q <关键字>`（`--ext`、`--min-size`、`--max-size`、`--sort`/`--order`） |
+| 重复分组列表 | `verifyctl groups`（`--mode` 过滤、`--page_size`/`--page` 分页——参数名以下划线为准） |
+| 搜文件 | `verifyctl search --q <关键字>`（`--ext`、`--min_size`、`--max_size`、`--sort`/`--order`） |
 | 单个分组详情 | `verifyctl groups video --q ...` / `groups photo --threshold ...` / `groups audio` / `groups folder` / `groups semantic` |
 | 大文件榜 | `verifyctl big --limit 20` |
 | 移动文件 | `verifyctl move --target <目录> --paths '["路径1","路径2"]'`（先 `move preview` 预览） |
-| 重命名 | `verifyctl rename --files '["..."]' --rules '["..."]' --methods '["..."]'`（destructive，先 `rename preview`/`rename plan`） |
+| 重命名 | `verifyctl rename preview --files '["..."]' --rules '["..."]' --methods '["..."]'`（none）；`rename plan`（write，只收 `files`/`methods`/`selection_token`/`excludes`，**无 rules**）；执行用 `verifyctl rename execute`（destructive，先 preview/plan） |
 | 转码 | `verifyctl transcode --paths '["..."]' --quality balanced` |
 | 回收站 | `verifyctl trash list` / `trash restore --ids '[...]'` / `trash delete --ids '[...]' --yes --confirm-token ...` |
 | 清理计划 | `verifyctl cleanup plans --id 1 --name ... --schedule ...` / `cleanup run --id 1 --yes` |

@@ -45,7 +45,7 @@ import (
 //go:embed ui
 var uiFS embed.FS
 
-const Version = "4.6.48"
+const Version = "4.6.49"
 
 type Server struct {
 	e       *engine.Engine
@@ -1977,8 +1977,10 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// v4.6.12：整段「读-合并-校验-落盘」必须串行，否则并发保存会 lost update。
-	s.settingsMu.Lock()
-	defer s.settingsMu.Unlock()
+	// v4.6.49：改用 config.Manager 的 modifyMu——此前这里用 settingsMu、
+	// AddBrowseRoot 用另一把锁，两把锁互不相干，并发时仍会互相覆盖。
+	s.cfg.LockModify()
+	defer s.cfg.UnlockModify()
 	old := s.cfg.Get() // v3.7.0：保存前的完整快照，用于生成设置变更 diff
 	cur := s.cfg.Get()
 	oldIntroN := cur.IntroSeconds

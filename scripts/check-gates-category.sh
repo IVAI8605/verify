@@ -985,3 +985,14 @@ if sed -n '/^status() {/,/^}/p' packaging/fpk/cmd/main 2>/dev/null | grep -qE 'c
 else
 	bad "status 只判进程存活，不校验身份（PID 复用时假「运行中」）"
 fi
+
+printf '[类别门禁 G50 配置读-改-写必须共用一把锁]\n'
+# 类别（第四十一轮审计，中危）：AddBrowseRoot 的 Get→append→Replace 与设置页
+# 保存各用一把锁，并发时后写者基于旧快照覆盖先写者（用户刚保存的设置静默回退）。
+if grep -q 'func (m \*Manager) LockModify' internal/config/config.go 2>/dev/null \
+   && grep -q 's.cfg.LockModify()' internal/web/server.go 2>/dev/null \
+   && grep -A12 'func (m \*Manager) AddBrowseRoot' internal/config/config.go | grep -q 'modifyMu.Lock'; then
+	ok "配置读-改-写共用 modifyMu"
+else
+	bad "配置读-改-写未共用一把锁（并发保存会 lost update）"
+fi

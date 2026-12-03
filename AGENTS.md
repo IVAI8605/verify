@@ -235,12 +235,12 @@ bash scripts/build-fpk.sh
 | `POST /api/folder_rename` | `prefix_a` | **bool** | 传 `""` → 400「字段 'prefix_a' 类型不对，期望 布尔值（true/false）」 | `internal/web/folder_rename.go:15` |
 | `POST /api/transcode` | `max_res` | **string**（`""` 或 `"1080"`） | 传 `0` → 400「字段 'max_res' 类型不对，期望 字符串」 | `internal/web/transcode.go:26` |
 | `GET /api/trash`、`GET /api/trash/list` | `limit` + `cursor`（均可选） | `limit` 取 1–500；**两个都不传 = 一次返回全部（老行为）**；两者均为纯读（v4.0.1 起 `/api/trash` 不再写库），响应 `items` 语义不变，只追加 `total`/`returned`/`has_more`/`next_cursor` | `limit=abc` → 400「分页参数 limit 必须是 1–500 的整数」；游标非法 → 400「分页游标无效，请刷新隔离区」 | `internal/web/server.go` handleTrash / handleTrashList |
-| `GET /api/groups`、`GET /api/groups/video` | `page_size` | 1–**1000**（v3.26.0 F2 从 200 放宽），默认 20；超上界自动钳到 1000 | 非法值按默认 20 处理 | `internal/web/common.go:127`、`internal/web/server.go` handleVideoGroups |
+| `GET /api/groups`、`GET /api/groups/video` | `page_size` | 1–**1000**（v3.26.0 F2 从 200 放宽），默认 20；超上界自动钳到 1000 | 非法值按默认 20 处理 | `internal/web/common.go:125`（groupQuery）、`internal/web/server.go:164`（路由）/ `:1450`（handleGroups） |
 | `GET /api/metrics` | 无参数 | 只读返回 `pid`/`uptime_seconds`/`cpu_seconds_total`/`rss_bytes`/`io_read_bytes`/`io_write_bytes`/`goroutines`/`version`；与 `POST /api/metric`（前端埋点）不是同一接口 | 非 GET → 405 | `internal/web/metrics.go` handleMetrics |
 | `GET /api/events` | `?token=` | **仅该路由接受查询参数令牌**（SEC-6 有意收紧）；`/api/raw`、`/api/thumb` 带 `?token=` → 401，需 Cookie 或 Bearer | — | `internal/web/server.go:581` |
 | `GET /api/trash/export` | `ids` 或 `all=true` | 必须显式指定 | 不传 → 400「未指定导出条目」 | `internal/web/trash_export.go:38` |
 | `GET /api/import/groups` | `session_id`（不是 `session`） | 正整数 | 传 `session=2` → 400「无效的会话 ID」 | `internal/web/import.go:132` |
-| `GET /api/groups` | 同名分组是 `?mode=name` | 无 `/api/groups/name` 路由 | 调 `/api/groups/name` → 404 | `internal/web/server.go:857-863` |
+| `GET /api/groups` | 同名分组是 `?mode=name` | 无 `/api/groups/name` 路由 | 调 `/api/groups/name` → 404 | `internal/web/server.go:1450`（handleGroups）、`:164`（路由） |
 | `POST /api/cleanup/plans` | `schedule` | `daily HH:MM` / `weekly fri HH:MM` / `interval 秒数` | 缺格式 → 「时间格式应为…」 | `internal/engine/cleanup.go:45` |
 | 同上 | `retain_strategy` | 仅 `modify_newest` / `largest_size` / `best_codec` | 传 `newest` → 「保留策略只能是…」 | `internal/web/cleanup.go:169` |
 | `POST /api/trim` | `jobs[].offset` + `jobs[].group_key` + `jobs[].replace` | offset 是裁剪点秒数（**不是** intro_seconds），group_key 从分组接口取，replace 布尔（true=隔离原文件） | 传 `intro_seconds` 字段 → 后端读不到 offset → 「裁剪点必须大于 0」 | `internal/engine/trim.go:30` |

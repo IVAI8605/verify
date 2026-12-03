@@ -1,5 +1,5 @@
 appname=verify
-version=4.6.48
+version=4.6.49
 display_name=查重助手
 desc=飞牛 NAS 重复文件清理与实时查重助手：按文件内容精确查重、同名文件分组、视频相似检测、相同片头检测（1–300 秒可调），支持隔离区恢复与 Duplicate Cleaner 兼容 CSV 导出。视频分析复用系统 FFmpeg，可选用 Intel 核显 QSV 硬解加速。仅以专用 package 用户运行，不请求 root；只访问用户在飞牛「系统设置 → 应用」里显式授权的目录；硬件解码需 render 组，失败自动回退软解；Web 端首次启动设置访问密码，密码只存加盐哈希。完整说明见仓库 docs/权限说明.md 与应用内「操作手册 → 权限与隐私」。
 platform=x86
@@ -12,6 +12,6 @@ service_port=18898
 checkport=true
 ctl_stop=true
 disable_authorization_path=false
-changelog=v4.6.48 修复：暂停超时把整个视频 worker 协程杀掉（上一版引入，视频分析整体停摆到重启，改 continue 保留 worker）；CSV 导出截断对用户不可见（超 3000 组仍提示成功）；监控补偿扫描绕过静默时段与用户暂停；损坏视频续跑只回验大小不验 mtime（同尺寸替换后旧结论沿用）；transcode 的 ffprobe 缺失文案、build-fpk 的 tar 失败文案、status 的进程匹配锚定。v4.6.8 起安装端口固定 18898，不再依赖 ${wizard_port} 向导变量（兼容 fnOS 1.2.1000 老系统）。
+changelog=v4.6.49 修复：配置读-改-写丢失更新（AddBrowseRoot 与设置页各用一把锁，并发时后写者覆盖先写者，刚保存的设置静默回退）；日志轮转失败全部静默（备份链断在中间无告警、重开失败日志停更）；技能文档参数名漂移（--page-size 应为 --page_size，rename 命令示例修正）；接口契约表行号漂移。新增门禁 G50。v4.6.8 起安装端口固定 18898，不再依赖 ${wizard_port} 向导变量（兼容 fnOS 1.2.1000 老系统）。
 desktop_uidir=ui
 desktop_applaunchname=verify.Application
