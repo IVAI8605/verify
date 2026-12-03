@@ -127,6 +127,9 @@ type Engine struct {
 	ioAutoPaused atomic.Bool
 	// tagsRecomputeMu 节流 recomputeGroupTagsAsync（v4.6.18）。
 	tagsRecomputeMu sync.Mutex
+	// bgWG 跟踪 New() 起的后台协程，Close 等它们退出（v4.6.22）。
+	bgWG      sync.WaitGroup
+	closeOnce sync.Once
 	// tagsDirty 表示节流期间又来了重算请求（v4.6.19）。
 	tagsDirty atomic.Bool
 	pauseWake chan struct{}
@@ -202,16 +205,33 @@ func New(st *store.Store, cfg *config.Manager, bus *Bus, appDest string) *Engine
 	e.LoadRetainProfile(e.baseCtx)
 	// v4.5.4：恢复上次扫描落盘的文件类型分布，避免升级/重启后概览饼图消失。
 	e.loadCachedTypeStats()
-	go e.videoWorker()
+	// v4.6.22：New 起的后台协程登记到 bgWG，Close 等它们退出——否则测试/关机时
+	// 它们还在写库（含 WAL），临时目录清理会撞上「directory not empty」，
+	// 关闭后也可能留下半截写入。
+	e.bgWG.Add(1)
+	go func() {
+		defer e.bgWG.Done()
+		e.videoWorker()
+	}()
 	// v3.10.10（第五轮 P1-1）：快照以前只写不读，崩溃留下的未完成 run 没人识别。
 	// v3.10.12（P1-03）：先按 pending 意图行校正崩溃残留的改名，再统一报告其他未完成项。
-	go e.startupRecover()
+	e.bgWG.Add(1)
+	go func() {
+		defer e.bgWG.Done()
+		e.startupRecover()
+	}()
 	return e
 }
 
 func (e *Engine) Close() {
-	e.baseCancel()
-	close(e.workerStop)
+	// v4.6.22：幂等——测试里 engine 与 server 可能各注册一次 cleanup，
+	// 重复 close(workerStop) 会 panic。
+	e.closeOnce.Do(func() {
+		e.baseCancel()
+		close(e.workerStop)
+		// 等 New() 起的后台协程真正退出（它们可能正在写库/写文件）。
+		e.bgWG.Wait()
+	})
 }
 
 // lockWrites 获取全进程写锁，返回释放函数（v3.10.10，第五轮 P1-5）。

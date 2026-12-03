@@ -258,15 +258,25 @@ func (e *Engine) RenameOne(ctx context.Context, path, newName string, opts ...Op
 	// 重建会丢掉视频/音频/缩略图指纹与打标记录（都挂在 files.id 上），
 	// 还要为一次改名重算预哈希、甚至重新排队分析。
 	// 这里同步 path/name/ext 三列并删掉旧路径的健康结果（AGENTS.md 的改名四步模板）。
+	// v4.6.21：索引没跟上不能报成功——磁盘已改名、files.path 仍指旧路径时，
+	// 文件会从结果页/搜索里消失到下次扫描，而接口返回 200。
 	if missing, err := e.st.RenameFilePathsBatch(wctx, [][2]string{{path, newPath}}); err != nil {
 		applog.Warn("改名已完成，但索引更新失败：%s（%v）", newPath, err)
+		if herr := e.st.DropHealthByPath(wctx, path); herr != nil {
+			applog.Warn("改名已完成，但旧路径健康记录删除失败：%s（%v）", path, herr)
+		}
+		e.bumpVersion()
+		e.Bus.Publish(Event{Type: "update"})
+		return newPath, fmt.Sprintf("%d", taskID), fmt.Errorf("文件已改名为 %s，但索引更新失败：%v（请重新扫描）", filepath.Base(newPath), err)
 	} else if len(missing) > 0 {
 		applog.Info("改名后的文件不在索引中（零字节或尚未扫描）：%s", newPath)
 	}
 	if err := e.st.DropHealthByPath(wctx, path); err != nil {
 		applog.Warn("改名已完成，但旧路径健康记录删除失败：%s（%v）", path, err)
 	}
-	e.UpdatePath(dir)
+	// v4.6.21：原实现传的是父目录，UpdatePath 只处理普通文件，这一步等于空转；
+	// 真正要同步的是改名后的文件本身（索引已由 RenameFilePathsBatch 更新，这里兜底补录）。
+	e.UpdatePath(newPath)
 	e.bumpVersion()
 	e.Bus.Publish(Event{Type: "update"})
 	return newPath, fmt.Sprintf("%d", taskID), nil

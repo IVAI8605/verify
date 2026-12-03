@@ -251,7 +251,11 @@ func (e *Engine) FolderRename(ctx context.Context, dir string, opt FolderRenameO
 		// v3.10.8：同步 path/name/ext 并删旧路径的健康结果；
 		// 只调 UpdatePath(newPath) 会留下旧路径的脏行，直到下次全量扫描才消失。
 		if _, rerr := e.st.RenameFilePathsBatch(wctx, [][2]string{{it.Path, newPath}}); rerr != nil {
+			// v4.6.21：索引失败不能算这一项成功（磁盘已改名、索引仍指旧路径）。
 			applog.Warn("重命名已完成，但索引更新失败：%s（%v）", newPath, rerr)
+			it.Err = "已改名为 " + it.New + "，但索引更新失败：" + rerr.Error()
+			it.Path = newPath
+			continue
 		}
 		// v4.6.17：探测缓存也要跟着改路径，否则下次健康检测对这些文件重跑 ffmpeg，
 		// 缓存形同虚设（与 move.go 的 syncMovedIndex 同口径）。

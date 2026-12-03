@@ -27,7 +27,11 @@ func newHealthTestEngine(t *testing.T) (*Engine, *store.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return New(st, cfg, NewBus(), dir), st
+	e := New(st, cfg, NewBus(), dir)
+	// v4.6.22：必须关引擎——后台 videoWorker/startupRecover 结束后仍可能写库，
+	// WAL/SHM 被重建会让 t.TempDir 清理报「directory not empty」（偶发 flake）。
+	t.Cleanup(e.Close)
+	return e, st
 }
 
 // waitHealth 轮询等待检测结束，避免每个用例都写一遍超时逻辑。

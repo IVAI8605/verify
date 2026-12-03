@@ -45,7 +45,7 @@ import (
 //go:embed ui
 var uiFS embed.FS
 
-const Version = "4.6.20"
+const Version = "4.6.21"
 
 type Server struct {
 	e       *engine.Engine
@@ -1886,7 +1886,17 @@ func (s *Server) handleEmptyTrash(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "清空隔离区不可恢复，需显式确认（confirm=true）"})
 		return
 	}
-	n, errs := s.e.EmptyTrash(r.Context())
+	n, errs, err := s.e.EmptyTrashErr(r.Context())
+	if err != nil {
+		// v4.6.21：闸门冲突要与恢复/删除同口径回 409，而不是 200 + 错误文本。
+		var ce *taskguard.ConflictError
+		if errors.As(err, &ce) {
+			writeJSON(w, http.StatusConflict, errorResponse{Error: err.Error()})
+			return
+		}
+		writeJSON(w, 500, errorResponse{Error: err.Error()})
+		return
+	}
 	writeJSON(w, 200, trashRemovedResponse{Removed: n, Errors: errs})
 }
 
@@ -2526,6 +2536,24 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := fmt.Sprintf("verify-%s-%s-%s.csv", body.Format, body.Mode, time.Now().Format("20060102-150405"))
+	// v4.6.21：先写暂存文件、写完再发。流式直写时响应头（200）已发出，中途磁盘满/
+	// 写失败只能留日志，oplog 与用户都按成功记账，而下载到的是一份截断 CSV。
+	// 缓存目录可能还不存在（首启/测试环境），先建再落暂存。
+	if merr := os.MkdirAll(s.cacheDir(), 0o750); merr != nil {
+		writeJSON(w, 500, errorResponse{Error: "创建导出缓存目录失败：" + merr.Error()})
+		return
+	}
+	tmp, terr := os.CreateTemp(s.cacheDir(), "export-*.csv")
+	if terr != nil {
+		writeJSON(w, 500, errorResponse{Error: "创建导出暂存失败：" + terr.Error()})
+		return
+	}
+	tmpName := tmp.Name()
+	cleanupTmp := func() {
+		if rerr := os.Remove(tmpName); rerr != nil && !os.IsNotExist(rerr) {
+			applog.Warn("清理导出暂存失败（%s）：%v", tmpName, rerr)
+		}
+	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	if truncated {
@@ -2544,16 +2572,26 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 	}
 	s.applyPathMapping(&opt, body.Format)
 	if body.Format == "dc5" {
-		err = export.WriteDC5CSV(w, groups, opt)
+		err = export.WriteDC5CSV(tmp, groups, opt)
 	} else {
-		err = export.WriteReadableCSV(w, groups, opt)
+		err = export.WriteReadableCSV(tmp, groups, opt)
 	}
 	if err != nil {
-		// 响应头（200 + Content-Disposition）早已写出，状态码改不了；但必须留痕：
-		// 磁盘满或客户端中途断开时用户拿到的是一份截断 CSV，而审计仍记「导出成功」。
-		applog.Warn("导出 CSV 写入失败（模式 %s，格式 %s）：%v", body.Mode, body.Format, err)
+		if cerr := tmp.Close(); cerr != nil {
+			applog.Warn("关闭导出暂存失败（%s）：%v", tmpName, cerr)
+		}
+		cleanupTmp()
+		writeJSON(w, 500, errorResponse{Error: "导出失败：" + err.Error()})
 		return
 	}
+	if err := tmp.Close(); err != nil {
+		cleanupTmp()
+		writeJSON(w, 500, errorResponse{Error: "导出收尾失败：" + err.Error()})
+		return
+	}
+	http.ServeFile(w, r, tmpName)
+	// ServeFile 已把文件读完，删除暂存。
+	cleanupTmp()
 }
 
 // rawInlineTypes 是 /api/raw 允许浏览器内联打开的扩展名白名单（v3.10.6 SEC-2）。

@@ -853,6 +853,13 @@ func (e *Engine) restoreNoLock(ctx context.Context, ids []int64) *RestoreResult 
 			continue
 		}
 		target = filepath.Join(parent, filepath.Base(target))
+		// v4.6.21：预览会拒绝受保护目录，恢复执行必须与预览同口径——
+		// 否则「先隔离、再把原目录设为受保护」就能把文件写回保护区，保护形同虚设。
+		if reason := e.protectedReasonResolved(target); reason != "" {
+			res.Failed = append(res.Failed, t.OrigPath)
+			res.Errors = append(res.Errors, reason)
+			continue
+		}
 		if _, err := os.Lstat(target); err == nil {
 			alt, altErr := alternateName(target)
 			if altErr != nil {
@@ -1079,10 +1086,20 @@ func (e *Engine) DeletePermanent(ctx context.Context, ids []int64, opts ...OpOpt
 
 // EmptyTrash 清空全部隔离区。同样先写审计再删文件（fail-closed），一次操作只写一行汇总。
 func (e *Engine) EmptyTrash(ctx context.Context) (int64, []string) {
+	n, errs, err := e.EmptyTrashErr(ctx)
+	if err != nil {
+		return 0, []string{err.Error()}
+	}
+	return n, errs
+}
+
+// EmptyTrashErr 与 EmptyTrash 同逻辑，但把闸门冲突单独作为 error 返回，
+// 让 HTTP 层能映射 409（与恢复/删除同口径），而不是回 200 只带错误文本。
+func (e *Engine) EmptyTrashErr(ctx context.Context) (int64, []string, error) {
 	// v3.25.2（P3-5）：清空隔离区同样是磁盘写，必须在闸门里做。
 	done, gerr := e.acquireTask(taskguard.KindTrash, "清空隔离区", taskguard.GroupIO, taskguard.ResDiskIO)
 	if gerr != nil {
-		return 0, []string{gerr.Error()}
+		return 0, nil, gerr
 	}
 	defer done("done")
 	start := time.Now()
@@ -1093,7 +1110,7 @@ func (e *Engine) EmptyTrash(ctx context.Context) (int64, []string) {
 	defer cancel()
 	rows, err := e.st.ListTrash(ctx)
 	if err != nil {
-		return 0, []string{err.Error()}
+		return 0, nil, err
 	}
 	// v3.7.1：逐条复核记录路径仍在受管卷隔离区内，路径异常的条目跳过不动（审查报告 §6）
 	// 避免「清空」顺带删除卷外文件
@@ -1121,7 +1138,7 @@ func (e *Engine) EmptyTrash(ctx context.Context) (int64, []string) {
 	rows = safe
 	// v3.10.8（P2-9）：没有可删条目时不写「共 0 个条目」的审计行，直接返回跳过的明细
 	if len(rows) == 0 {
-		return 0, skipped
+		return 0, skipped, nil
 	}
 	details := make([]oplog.Detail, 0, len(rows))
 	for _, t := range rows {
@@ -1135,7 +1152,7 @@ func (e *Engine) EmptyTrash(ctx context.Context) (int64, []string) {
 	entry.Details = details
 	entry.DurationMS = time.Since(start).Milliseconds()
 	if err := e.recordOp(ctx, entry); err != nil {
-		return 0, []string{err.Error()}
+		return 0, nil, err
 	}
 	var ids []int64
 	var errs []string
@@ -1182,7 +1199,7 @@ func (e *Engine) EmptyTrash(ctx context.Context) (int64, []string) {
 	e.bumpVersion()
 	e.Bus.Publish(Event{Type: "update"})
 	_ = e.finishOpSnapshot(snap)
-	return int64(len(ids)), errs
+	return int64(len(ids)), errs, nil
 }
 
 // HealTrashRows 清理幽灵隔离行（v3.10.10，第五轮 P2-1）。

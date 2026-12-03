@@ -35,6 +35,9 @@ func newTrashAPIServer(t *testing.T) (*Server, *store.Store, string) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	e := engine.New(st, m, engine.NewBus(), root)
+	// v4.6.22：必须关引擎——它起的 videoWorker/startupRecover 在测试结束后仍写库，
+	// WAL/SHM 被重建，t.TempDir 清理报「directory not empty」（本组测试的偶发 flake）。
+	t.Cleanup(e.Close)
 	return &Server{e: e, cfg: m, st: st, searchIndex: search.New(0), searchSel: newSelectionStore(), renameCancel: newRenameCancelStore()}, st, root
 }
 
