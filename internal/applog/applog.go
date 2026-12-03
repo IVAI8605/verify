@@ -196,13 +196,19 @@ func (w *Writer) flushLocked() {
 			n, err := w.file.WriteString(line)
 			if err != nil {
 				// v4.6.16：写失败（磁盘满/目录被删/权限收紧）此前静默吞掉，
-				// 排障时恰在最需要日志的时候丢日志，还让 size 记账漂移。走标准库
-				// stderr 兜底（不回调 applog，避免递归），并轮转重开文件。
+				// 排障时恰在最需要日志的时候丢日志，还让 size 记账漂移。
+				// v4.6.28：轮转后重试一次，仍失败才丢——最需要日志的时刻不该丢。
 				log.Printf("[applog] 日志写入失败，尝试轮转重开：%v", err)
 				w.rotateLocked()
-				continue
+				if n2, err2 := w.file.WriteString(line); err2 == nil {
+					w.size += int64(n2)
+					continue
+				} else {
+					log.Printf("[applog] 日志重试仍失败，丢弃该行：%v", err2)
+				}
+			} else {
+				w.size += int64(n)
 			}
-			w.size += int64(n)
 		}
 		if w.stdout != nil {
 			_, _ = w.stdout.WriteString(line)

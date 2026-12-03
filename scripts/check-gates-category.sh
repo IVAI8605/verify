@@ -540,3 +540,20 @@ else
 	bad "finally 有渲染守卫但缺 loading 复位（切类别后按钮卡死）："
 	printf '%s\n' "$g23_hits" | head -5
 fi
+
+printf '[类别门禁 G24 监控协程必须被 Close 等待]\n'
+# 类别（第十九轮审计，中危）：watch.New 起的 4 个协程不受 Engine.Close 管理，
+# Close 只关 inotify 句柄不等协程——关闭后 debounceLoop/periodicLoop 仍写库。
+g24_bad=""
+if ! grep -q 'wg sync.WaitGroup' internal/watch/watch.go; then
+	g24_bad="Watcher 缺 wg"
+elif ! awk '/func \(w \*Watcher\) Close\(\)/,/^}/' internal/watch/watch.go | grep -q 'wg.Wait'; then
+	g24_bad="Close 不等 wg"
+elif ! grep -q 'w.wg.Add' internal/watch/watch.go; then
+	g24_bad="协程没登记 wg"
+fi
+if [ -z "$g24_bad" ]; then
+	ok "监控协程登记进 wg 且 Close 等待"
+else
+	bad "监控协程未被 Close 等待：$g24_bad"
+fi

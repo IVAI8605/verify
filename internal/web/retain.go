@@ -54,6 +54,14 @@ func (s *Server) handleRetainScore(w http.ResponseWriter, r *http.Request) {
 	for _, g := range body.Groups {
 		files := make([]engine.RetainFile, 0, len(g.Files))
 		for _, f := range g.Files {
+			// v4.6.28：打分输入必须校验路径在索引内——此前完全信任客户端，
+			// 伪造的路径（卷外/不存在）会拿到「建议保留」结论并污染前端勾选。
+			if !s.e.ValidPath(f.Path) {
+				continue
+			}
+			if _, err := s.st.GetFileByPath(r.Context(), f.Path); err != nil {
+				continue
+			}
 			f.Broken = broken[f.Path]
 			files = append(files, f)
 		}

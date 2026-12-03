@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"verify/internal/applog"
@@ -45,6 +46,11 @@ type Runner struct {
 	HWMode string
 	// RenderNode 为探测到的 /dev/dri/renderD128 等渲染节点。
 	RenderNode string
+
+	// probeMu 保护 HWMode/RenderNode 的读写（v4.6.28）：
+	// DetectHW 在 RunnerReload 重建期间写旧对象，worker 同时读——atomic.Pointer
+	// 只管指针本身，不管旧对象内部字段，不加锁就是 data race。
+	probeMu sync.Mutex
 
 	// run 执行一次 ffmpeg 命令（name 固定为 r.FFmpeg），返回 stdout/stderr 与错误。
 	// 抽成注入点，测试可模拟 ffmpeg 被杀、输出损坏等场景；为 nil 时走 os/exec。
@@ -90,6 +96,8 @@ func (r *Runner) Resolve(appDest string) {
 // 整个探测最多 5 秒：ffmpeg 卡死时不能把调用方（扫描 goroutine、设置页保存）
 // 永久阻塞，否则 taskguard 长任务槽一直被占，之后所有长任务被拒（I5）。
 func (r *Runner) DetectHW() {
+	r.probeMu.Lock()
+	defer r.probeMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	r.detectHW(ctx)
@@ -484,7 +492,10 @@ func (r *Runner) ThumbnailFromEnd(ctx context.Context, path string, back float64
 // runFrameWith 按给定的定位参数（-ss 或 -sseof）抽一帧。
 func (r *Runner) runFrameWith(ctx context.Context, path, seekFlag, seekVal, vf, format string, softOnly bool) ([]byte, error) {
 	var attempts []frameAttempt
-	if !softOnly && r.UseHW && r.HWMode == "qsv" {
+	r.probeMu.Lock()
+	hwMode := r.HWMode
+	r.probeMu.Unlock()
+	if !softOnly && r.UseHW && hwMode == "qsv" {
 		attempts = append(attempts, frameAttempt{true, true})
 	}
 	attempts = append(attempts, frameAttempt{false, true}, frameAttempt{false, false})

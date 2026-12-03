@@ -352,7 +352,11 @@ func Load(dataDir string) (*Manager, error) {
 	}
 	// v3.0.0：字段范围校验与规范化统一走 validateConfig（Load 用宽松模式，
 	// 存量配置里的坏映射条目直接丢弃，不因此拒载）。
-	_ = validateConfig(cfg, false)
+	// v4.6.28：宽松分支的返回值此前被整条丢弃——分支里哪天加一条「回退不报错」
+	// 之外的 return err，Load 就会静默放行坏配置。至少留痕。
+	if err := validateConfig(cfg, false); err != nil {
+		applog.Warn("配置宽松校验未通过（已按宽松模式回退）：%v", err)
+	}
 	// data_dir 永远以启动参数为准（v1.23 实测：改名迁移后持久化的旧路径会让
 	// 探测类临时文件写进不存在的目录）。该字段不属于用户可配置项。
 	cfg.DataDir = dataDir

@@ -33,7 +33,11 @@ type Watcher struct {
 	roots    map[string]bool
 	pending  map[string]time.Time
 	pollOnly bool
-	closed   bool
+	// pollWarned 降级告警只发一次（v4.6.28）。
+	pollWarned bool
+	closed     bool
+	// wg 跟踪 New 起的后台协程，Close 等它们退出（v4.6.28）。
+	wg sync.WaitGroup
 	// lastAddWarn 按 root 限制「目录添加失败」日志的频率，避免权限问题刷屏。
 	lastAddWarn map[string]time.Time
 	// dirtyAll 表示有事件被丢弃（待处理表溢出或 inotify 队列溢出），
@@ -63,10 +67,13 @@ func New(e *engine.Engine, cfg *config.Manager) (*Watcher, error) {
 	w.add = fw.Add
 	// 初始递归挂载可能耗时数分钟甚至更久（大容量卷目录数量巨大），
 	// 必须放到后台，否则会阻塞 Web UI 启动。
-	go w.watchInitialRoots()
-	go w.loop()
-	go w.debounceLoop()
-	go w.periodicLoop()
+	// v4.6.28：四个协程登记进 wg，Close 等它们退出——否则 Close 之后
+	// debounceLoop/periodicLoop 仍可能 StartScan/UpdatePath 写库（关闭期竞态）。
+	w.wg.Add(4)
+	go func() { defer w.wg.Done(); w.watchInitialRoots() }()
+	go func() { defer w.wg.Done(); w.loop() }()
+	go func() { defer w.wg.Done(); w.debounceLoop() }()
+	go func() { defer w.wg.Done(); w.periodicLoop() }()
 	return w, nil
 }
 
@@ -93,12 +100,16 @@ func (w *Watcher) Close() {
 	w.mu.Lock()
 	if w.closed {
 		w.mu.Unlock()
+		// 已关闭也要等协程退出（可能别的调用方先 Close 但还没退完）。
+		w.wg.Wait()
 		return
 	}
 	w.closed = true
 	w.mu.Unlock()
 	// inotify 句柄关闭失败无可补救动作，只影响退出时的资源释放。
 	_ = w.fw.Close()
+	// v4.6.28：等后台协程真正退出，避免关闭后仍写库。
+	w.wg.Wait()
 }
 
 func (w *Watcher) isExcluded(path string) bool {
@@ -159,6 +170,8 @@ func (w *Watcher) setPollOnly() {
 	w.pollOnly = true
 	w.mu.Unlock()
 }
+
+// setPollOnly 切换到兜底轮询模式（目录过多或 inotify 配额耗尽）。
 
 // warnAddFail 按 root 限流（30 秒一次）地记录「目录添加失败」。
 func (w *Watcher) warnAddFail(root, path string, err error) {
@@ -414,6 +427,16 @@ func (w *Watcher) periodicLoop() {
 		case <-pollTicker.C:
 			if w.isClosed() {
 				return
+			}
+			// v4.6.28：pollOnly 之前成了死代码（setPollOnly 写了没人读）——
+			// inotify 失效后兜底轮询是唯一覆盖，静默时段内不扫是用户显式选择，
+			// 但必须留下降级痕迹，否则「监控丢了」无人知晓。
+			w.mu.Lock()
+			pollOnly := w.pollOnly
+			w.mu.Unlock()
+			if pollOnly && !w.pollWarned {
+				w.pollWarned = true
+				applog.Warn("inotify 监控已失效（目录过多或配额耗尽），退化为 10 分钟兜底轮询")
 			}
 			// v4.6.13：恢复静默时段/休眠友好门禁，避免半夜被补偿扫描唤醒磁盘
 			// （与上面 volTicker 分支同口径）。
