@@ -77,6 +77,18 @@ func validateConfig(c *Config, strict bool) error {
 	if c.HashWorkers < 1 || c.HashWorkers > 32 {
 		c.HashWorkers = 4
 	}
+	// v4.7.0：轮询/自动巡检间隔与批量在宽松 Load 路径也钳制——此前只在 web 保存时钳，
+	// 手改 config.json 写 -5 / 999999 时 /api/status 原样回显，界面显示的是假设置
+	// （watch/autoprobe 内部会回落默认，但界面与实际不一致）。
+	if c.PollMinutes < 1 || c.PollMinutes > 1440 {
+		c.PollMinutes = 10
+	}
+	if c.BrokenAutoIdleMinutes < 1 || c.BrokenAutoIdleMinutes > 1440 {
+		c.BrokenAutoIdleMinutes = 10
+	}
+	if c.BrokenAutoBatch < 1 || c.BrokenAutoBatch > 5000 {
+		c.BrokenAutoBatch = 200
+	}
 	// v3.7.0：操作记录配置范围。旧 config.json 缺这些字段时保留 Default 里的值。
 	if c.OpLogRetentionDays < 0 || c.OpLogRetentionDays > 3650 {
 		c.OpLogRetentionDays = 180

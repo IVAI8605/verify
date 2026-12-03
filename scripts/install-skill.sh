@@ -16,7 +16,8 @@ for src in "$ROOT"/skills/*/SKILL.md; do
   mkdir -p "$DEST/$name"
   # 先备份目标再覆盖（规范：改动前备份）
   if [ -f "$DEST/$name/SKILL.md" ] && ! cmp -s "$src" "$DEST/$name/SKILL.md"; then
-    cp -a "$DEST/$name/SKILL.md" "$DEST/$name/SKILL.md.bak-$(date +%Y%m%d-%H%M%S)"
+    # v4.7.0：-L 跟随软链——SKILL.md 是符号链接时 cp -a 会把 .bak 复制成悬空链接（备份失效）。
+    cp -aL "$DEST/$name/SKILL.md" "$DEST/$name/SKILL.md.bak-$(date +%Y%m%d-%H%M%S)"
     echo "  备份旧版 $name"
   fi
   cp -a "$src" "$DEST/$name/SKILL.md"

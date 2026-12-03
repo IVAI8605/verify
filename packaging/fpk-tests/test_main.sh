@@ -14,6 +14,19 @@ pass=0
 ok()  { printf '  PASS  %s\n' "$1"; pass=$((pass + 1)); }
 bad() { printf '  FAIL  %s\n' "$1"; fail=$((fail + 1)); }
 
+# v4.7.0：退出兜底——测试里起的假 verify 若中途异常没被 stop 杀掉，会以
+# `bash .../verify --addr :18898` 常驻，反复跑门禁会累积泄漏进程。
+cleanup_procs() {
+    if [ -n "${pkg:-}" ] && [ -f "$pkg/app.pid" ]; then
+        _p=$(head -n 1 "$pkg/app.pid" 2>/dev/null | tr -d '[:space:]')
+        if [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null; then
+            kill -TERM "$_p" 2>/dev/null
+        fi
+    fi
+    if [ -n "${base:-}" ]; then rm -rf "$base" 2>/dev/null; fi
+}
+trap cleanup_procs EXIT
+
 # 建一套假的安装目录：$base/{pkg,app/bin}，verify 由调用方写入。
 setup_env() {
     base=$(mktemp -d)

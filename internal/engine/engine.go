@@ -442,7 +442,8 @@ func (e *Engine) Volumes() []string {
 	if env != "" {
 		return cleanVolumes(strings.Split(env, string(os.PathListSeparator)))
 	}
-	matches, _ := filepath.Glob("/vol*")
+	// v4.7.0：只匹配 /vol<数字>，避免把 /volumes、/volbackup 这类同前缀目录当受管卷。
+	matches, _ := filepath.Glob("/vol[0-9]*")
 	return cleanVolumes(matches)
 }
 
@@ -2398,6 +2399,10 @@ var errPaused = errors.New("用户已暂停")
 // IsPaused 报告用户是否手动暂停（v4.6.13）：监控据此决定是否把目录事件
 // 标记为「待补偿」，避免暂停期间静默丢索引更新。
 func (e *Engine) IsPaused() bool { return e.userPaused.Load() }
+
+// BaseContext 返回引擎根上下文，随 Close 取消（v4.7.0：后台协程用它而非
+// context.Background()，进程关闭时能干净退出，不靠进程退出兜底）。
+func (e *Engine) BaseContext() context.Context { return e.baseCtx }
 
 // DeleteIndexUnderPrefix 删除某路径（含子目录）下的索引行与健康结论。
 // 目录被移走/删除/改名时，inotify 只报目录事件、不逐个子文件报；

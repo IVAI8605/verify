@@ -138,7 +138,9 @@ func EncodeDetails(items []Detail, limit int) string {
 	if err != nil { // Detail 全是可序列化标量，理论上不会走到
 		return ""
 	}
-	for len(b) > MaxDetailBytes && len(kept) > 0 {
+	// v4.7.0：折半保底 1 条（此前会折到 0 条，明细全空只剩 total，排查看不到任何路径）；
+	// 单条仍超限时按 rune 截断该条的长文本字段，而不是整条丢弃。
+	for len(b) > MaxDetailBytes && len(kept) > 1 {
 		kept = kept[:len(kept)/2]
 		payload.Items = kept
 		payload.Truncated = true
@@ -146,7 +148,35 @@ func EncodeDetails(items []Detail, limit int) string {
 			return ""
 		}
 	}
+	if b, err = json.Marshal(payload); err != nil {
+		return ""
+	}
+	if len(b) > MaxDetailBytes && len(kept) == 1 {
+		d := kept[0]
+		d.Path = truncRunes(d.Path, 512)
+		d.NewPath = truncRunes(d.NewPath, 512)
+		d.Reason = truncRunes(d.Reason, 256)
+		d.Old = truncRunes(d.Old, 256)
+		d.New = truncRunes(d.New, 256)
+		payload.Items = []Detail{d}
+		payload.Truncated = true
+		if b, err = json.Marshal(payload); err != nil {
+			return ""
+		}
+	}
 	return string(b)
+}
+
+// truncRunes 按 rune 截断，避免切在多字节字符中间产生乱码。
+func truncRunes(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max])
 }
 
 type ctxKey int

@@ -286,6 +286,9 @@ func hardLinks(n int64) int64 {
 	return n
 }
 
+// esc 只转义内部引号——WriteReadableCSV 的格式串已给每个字段加了一层引号，
+// 这里再加引号会变成双引号（v4.7.0 曾误改，真机导出实测暴露后回滚）。
+// 引号内的换行是 RFC 4180 允许的，带换行的文件名不需要额外处理。
 func esc(s string) string {
 	return strings.ReplaceAll(csvSafe(s), `"`, `""`)
 }

@@ -261,3 +261,21 @@ if [ -d "$RELEASE_ARCHIVE_ROOT" ]; then
 else
 	echo "INFO: 未检测到归档根，已跳过归档：$RELEASE_ARCHIVE_ROOT（dist 内产物已生成；可用 RELEASE_ARCHIVE_ROOT 覆盖）"
 fi
+
+# v4.7.0：dist/ 只留最近 3 个版本包（AGENTS「dist 只留最近 2–3 个」）——此前只清无版本号的
+# verify.fpk，dist 会无限堆积历史版本。按 mtime 保留最新 3 个 verify-*.fpk，删对应旧 .sha256；
+# 刚构建的这一版永远保留（即使它是被点名的第 3 个之外）。失败不阻断构建。
+{
+	keep="dist/verify-$VERSION.fpk"
+	n=0
+	for f in $(ls -1t dist/verify-*.fpk 2>/dev/null); do
+		n=$((n + 1))
+		if [ "$f" = "$keep" ]; then
+			continue
+		fi
+		if [ "$n" -gt 3 ]; then
+			rm -f "$f" "$f.sha256"
+			echo "INFO: dist 清理旧产物 $f"
+		fi
+	done
+} || true

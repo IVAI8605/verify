@@ -291,7 +291,7 @@ func main() {
 	rewriteMigratedTrashPaths(st)
 
 	go eng.ScheduleFullRescan(context.Background())
-	go eng.StartAutoProbe(context.Background())
+	go eng.StartAutoProbe(eng.BaseContext())
 	go eng.StartFreshnessLoop(context.Background())
 	// v3.2.0：预设清理计划调度器，与保鲜循环共享同一套暂停/让路语义。
 	go eng.StartCleanupLoop(context.Background())

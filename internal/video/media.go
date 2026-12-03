@@ -64,7 +64,9 @@ func (r *Runner) ProbeInfo(ctx context.Context, path string) (MediaInfo, error) 
 		return MediaInfo{}, fmt.Errorf("解析 ffprobe 输出失败: %w", err)
 	}
 	info := MediaInfo{}
-	if v, e := strconv.ParseFloat(strings.TrimSpace(pr.Format.Duration), 64); e == nil && v > 0 {
+	// v4.7.0：加 11.5 天（1e6 秒）上界——损坏容器的 ffprobe 可能报 1e300 之类异常值，
+	// 进 MediaInfo 后抽帧时间荒谬必失败、白进 7 天冷却。
+	if v, e := strconv.ParseFloat(strings.TrimSpace(pr.Format.Duration), 64); e == nil && v > 0 && v <= 1e6 {
 		info.Duration = v
 	}
 	if v, e := strconv.ParseInt(strings.TrimSpace(pr.Format.BitRate), 10, 64); e == nil && v > 0 {

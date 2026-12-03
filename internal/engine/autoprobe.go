@@ -42,10 +42,11 @@ type AutoProbeState struct {
 
 // autoProbeState 是内部运行态。
 type autoProbeState struct {
-	mu        sync.Mutex
-	status    string
-	message   string
-	lastRunAt int64
+	mu         sync.Mutex
+	status     string
+	message    string
+	lastRunAt  int64
+	lastFailAt int64 // v4.7.0：上次启动失败时刻，用于退避冷却
 }
 
 // probeMark 写到磁盘上的"正在巡检"标记。
@@ -143,6 +144,15 @@ func (e *Engine) autoProbeTick(ctx context.Context) {
 		return
 	}
 	now := time.Now()
+	// v4.7.0：启动失败退避 10 分钟——此前 StartHealth 持续失败（如 ffmpeg 缺失）时
+	// 每 60 秒 tick 都完整遍历目录并刷日志。冷却期内跳过。
+	e.ap.mu.Lock()
+	lastFail := e.ap.lastFailAt
+	e.ap.mu.Unlock()
+	if lastFail > 0 && now.Unix()-lastFail < 600 {
+		e.setAutoStatus(AutoWaiting, "上次启动失败，冷却中（10 分钟内不重试）")
+		return
+	}
 	if cfg.InQuietHours(now) {
 		e.setAutoStatus(AutoPausedQuiet, "处于静默时段，暂停自动巡检")
 		return
@@ -187,8 +197,14 @@ func (e *Engine) autoProbeTick(ctx context.Context) {
 
 	// 复用健康检测：缓存命中时不会真的调 ffmpeg，交给它统一处理进度与落库
 	if err := e.StartHealth(health.KindBroken, HealthOptions{Limit: batch, Auto: true}); err != nil {
+		e.ap.mu.Lock()
+		e.ap.lastFailAt = now.Unix()
+		e.ap.mu.Unlock()
 		e.setAutoStatus(AutoWaiting, "启动失败："+err.Error())
 	} else {
+		e.ap.mu.Lock()
+		e.ap.lastFailAt = 0
+		e.ap.mu.Unlock()
 		// v1.32：巡检期间磁盘出现持续读写时自动让路暂停、恢复空闲自动续跑
 		go e.IOLetWayMonitor(ctx)
 	}

@@ -1025,6 +1025,17 @@ else
 	bad "转码让路等待循环不重查暂停（暂停被绕过）"
 fi
 
+printf '[类别门禁 G53 配置数值必须钳制（含宽松 Load 路径）]\n'
+# 类别（第四十三轮，低危批量加固，中危边界）：poll_minutes/broken_auto_batch 等
+# 数值配置此前只在 web 保存时钳制，手改 config.json 的越界值会原样进 Load 与
+# /api/status，界面显示假设置。钳制必须落在 validateConfig 里（Load 与保存共用）。
+if grep -q 'c.PollMinutes < 1 || c.PollMinutes > 1440' internal/config/validate.go 2>/dev/null && \
+   grep -q 'c.BrokenAutoBatch < 1 || c.BrokenAutoBatch > 5000' internal/config/validate.go 2>/dev/null; then
+	ok "配置数值钳制落在 validateConfig（Load 与保存共用）"
+else
+	bad "配置数值钳制不在 validateConfig（宽松 Load 路径会放过越界值）"
+fi
+
 printf '\n按类别门禁：%d 项通过，%d 项失败\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
 exit $fail

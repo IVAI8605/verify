@@ -199,9 +199,15 @@ func (c *Client) Do(ctx context.Context, cmd Command, params map[string]string) 
 	}
 	defer resp.Body.Close()
 
-	raw, err := io.ReadAll(resp.Body)
+	// v4.7.0：给读响应加上限——导出/报告类大响应此前无上限整体进内存，NAS 小内存机型
+	// CLI 会 OOM。超 256MB 报错而不是吃满内存。
+	const maxRespBytes = 256 << 20
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxRespBytes+1))
 	if err != nil {
 		return nil, resp.StatusCode, fmt.Errorf("读取 %s 响应失败（%v）", cmd.Path, err)
+	}
+	if len(raw) > maxRespBytes {
+		return nil, resp.StatusCode, fmt.Errorf("%s 响应超过 256MB 上限，拒绝整体读入（加大导出请用 --out 流式或分页）", cmd.Path)
 	}
 	return raw, resp.StatusCode, nil
 }

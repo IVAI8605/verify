@@ -71,3 +71,6 @@ __pycache__/
 
 # 前端类型声明的临时生成物（正式文件在 webtypes/，是入库的）
 webtypes/*.tmp
+
+# Go 测试二进制
+*.test

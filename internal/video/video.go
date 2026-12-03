@@ -149,8 +149,12 @@ func (r *Runner) detectHW(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	if strings.Contains(string(out), "qsv") {
-		r.HWMode = "qsv"
+	// v4.7.0：按整行精确匹配 qsv——substring 会误命中含 qsv 字样的其它输出行。
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.TrimSpace(line) == "qsv" {
+			r.HWMode = "qsv"
+			break
+		}
 	}
 }
 
