@@ -9,7 +9,7 @@
 set -uo pipefail
 
 cd "$(dirname "$0")" || exit 1
-CB=./install_callback
+CB=../fpk/cmd/install_callback
 fail=0
 pass=0
 ok()  { printf '  PASS  %s\n' "$1"; pass=$((pass + 1)); }

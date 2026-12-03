@@ -8,7 +8,7 @@
 set -uo pipefail
 
 cd "$(dirname "$0")" || exit 1
-MAIN=./main
+MAIN=../fpk/cmd/main
 fail=0
 pass=0
 ok()  { printf '  PASS  %s\n' "$1"; pass=$((pass + 1)); }
