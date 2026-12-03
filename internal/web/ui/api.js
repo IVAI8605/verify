@@ -1713,8 +1713,13 @@ async function loadMoreTrash(){
   const tab = S.tab;
   if (!S.trashCursor || S.trashMoreLoading) return;
   S.trashMoreLoading = true;
+  // v4.6.46：发起时快照游标——「加载更多」在飞时若被 loadTrash 重置（后台事件/
+  // 恢复/删除完成），旧响应会把旧页追加进新列表、还用旧 cursor 覆盖新游标，
+  // 造成跨页重复与游标回退。回来时游标已变就整页丢弃。
+  const reqCursor = S.trashCursor;
   try {
-    const r = /** @type {TrashListResp} */ (await api('/api/trash?limit=200&cursor=' + encodeURIComponent(S.trashCursor)));
+    const r = /** @type {TrashListResp} */ (await api('/api/trash?limit=200&cursor=' + encodeURIComponent(reqCursor)));
+    if (S.trashCursor !== reqCursor) { toast('隔离区已刷新，忽略过期翻页结果', 'warn'); return; }
     const seen = new Set((S.trash || []).map(t => t.id));
     const add = r.items.filter(t => !seen.has(t.id));
     S.trash = (S.trash || []).concat(add);

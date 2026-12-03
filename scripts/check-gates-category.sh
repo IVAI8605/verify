@@ -914,3 +914,55 @@ if [ -z "$g43_bad" ]; then
 else
 	bad "结果排序缺 case（会静默回退 Waste）：$g43_bad"
 fi
+
+printf '[类别门禁 G44 SQL 字符串长度必须由 SQLite 计算]\n'
+# 类别（第三十七轮审计，中危）：substr(trash_path,1,?) 传 Go 的 len(old)+1——
+# Go len() 是字节数、SQLite substr 按字符数截取，中文卷名（/vol1/媒体）截错、
+# 前缀比较必失败，DB 改写静默不生效。
+if grep -q 'substr(trash_path, 1, length(?)' main.go 2>/dev/null; then
+	ok "substr 长度由 SQLite length() 计算（中文路径安全）"
+elif grep -q 'substr(trash_path, 1, ?)' main.go 2>/dev/null; then
+	bad "substr 长度用 Go 的 len()（字节数）——中文卷名会截错，DB 改写静默失效"
+else
+	bad "找不到隔离区路径改写的 substr 判断"
+fi
+
+printf '[类别门禁 G45 结果排序方向必须与 UI 标签一致]\n'
+# 类别（第三十八轮审计，低危修复）：数值键的 less 写成降序形（>）、字符串键写成
+# 升序形（<），desc 透传 less(i,j)——path/name/type 的「降序」实际给升序。
+# 全部 less 必须是升序形（<），desc 时由外层翻转。
+g45_bad=""
+in_sort=$(sed -n '/^func sortGroupsForResults/,/^}/p' internal/web/snapshot.go 2>/dev/null)
+if printf '%s\n' "$in_sort" | grep -qE 'less = func\(i, j int\) bool \{ return [^}]* > '; then
+	g45_bad="数值键仍用降序形（>）"
+fi
+if [ -n "$g45_bad" ]; then
+	bad "排序方向口径混用（desc 会与 UI 标签相反）：$g45_bad"
+else
+	ok "结果排序全部 less 为升序形（desc 由外层翻转）"
+fi
+
+printf '[类别门禁 G46 后台刷新必须按 tab 分发]\n'
+# 类别（第三十八轮审计，中危）：refreshView 的兜底分支落 loadGroups(S.tab)——
+# 媒体页（photo/audio/folder/fuzzy/semantic）被 SSE update 刷新时 S.groups 被
+# 精确组占据，renderGroups 对非 results tab 返回 undefined，整页渲染成空行。
+g46_bad=""
+for tab in results photo audio folder fuzzy semantic; do
+	if ! grep -q "S.tab === '$tab'" internal/web/ui/app.js 2>/dev/null; then
+		g46_bad+="$tab "
+	fi
+done
+if [ -z "$g46_bad" ]; then
+	ok "后台刷新按 tab 分发（媒体页不会被清空）"
+else
+	bad "refreshView 缺 tab 分支（会落 loadGroups 清空媒体页）：$g46_bad"
+fi
+
+printf '[类别门禁 G47 异步请求必须防旧响应覆盖]\n'
+# 类别（第三十八轮审计，中危）：目录选择器 loadDir 无请求序号——快速连点两个
+# 文件夹时旧响应晚到，d.path/d.listing 被覆盖成旧目录，确认与预检都基于旧数据。
+if grep -q 'd.seq !== seq' internal/web/ui/modal.js 2>/dev/null; then
+	ok "目录选择器有请求序号防旧响应"
+else
+	bad "loadDir 无请求序号（旧响应会覆盖当前目录）"
+fi

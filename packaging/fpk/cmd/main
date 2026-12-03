@@ -72,11 +72,14 @@ stop_process() {
         log_msg "send TERM signal to PID:${pid}..."
         kill -TERM "${pid}" >> "${LOG_FILE}" 2>&1
 
+        # v4.6.46：优雅关闭要完整窗口——应用先 Shutdown HTTP（5s）再等在飞写
+        # （30s），旧的 10s 上限会在 WaitWritesIdle 跑完前 SIGKILL，在飞写照样
+        # 被硬杀（半途而废正是想修的）。延长到 40s。
         local count=0
-        while check_process "${pid}" && [ $count -lt 10 ]; do
+        while check_process "${pid}" && [ $count -lt 40 ]; do
             sleep 1
             count=$((count + 1))
-            log_msg "waiting process terminal... (${count}s/10s)"
+            log_msg "waiting process terminal... (${count}s/40s)"
         done
 
         if check_process "${pid}"; then

@@ -613,7 +613,9 @@ function renderVirtual(force){
   const list = $('groupList');
   // v4.6.17：虚拟列表按筛选后的列表渲染，与空态判定/勾选/批量操作同口径。
   const shown = visibleGroups();
-  const sig = JSON.stringify([S.listFilter, S.scopeUnmarkedOnly]);
+  // v4.6.46：scopeSelOnly 也要进签名——勾「仅作用于当前选中的行所在组」只改
+  // 标志不重绘，签名不含它时重建条件不命中，列表仍显示全部组而操作按收窄口径走。
+  const sig = JSON.stringify([S.listFilter, S.scopeUnmarkedOnly, S.scopeSelOnly]);
   if (!S.vlist || S.vlistSig !== sig || S.vlist.length !== shown.length) {
     resetVirtualList(shown);
     S.vlistSig = sig;
@@ -1804,8 +1806,9 @@ function renderSearchPage(){
 function updateSearchInfo(){
   const st = searchState(); const el = $('sInfo'); if (!el) return;
   if (st.loading) { el.textContent = '搜索中…'; return; }
-  // 降级态由后端回退 SQL，只支持子串且忽略排序与目录，必须明说否则用户以为筛选失效
-  if (st.notice) { el.textContent = st.notice + (st.ready ? '' : '；降级模式下排序与目录筛选不生效'); return; }
+  // v4.6.46：降级 notice 自带「排序按名称」口径；目录筛选早已生效（I2-b 修复），
+  // 「目录筛选不生效」是过期文案，删掉避免与新 notice 同屏自相矛盾。
+  if (st.notice) { el.textContent = st.notice; return; }
   if (!st.q) { el.textContent = st.ready ? '索引已就绪' : '索引构建中…'; return; }
   el.textContent = '命中 ' + st.total.toLocaleString() + ' 个 · 用时 ' + st.took + ' ms' + (st.ready ? '' : ' · 索引未就绪（降级）');
 }
@@ -1878,7 +1881,10 @@ function renderSearchResults(){
   const st = searchState();
   // 2026-11-08 unslop：原文案与顶部状态条「索引已就绪，输入关键词开始搜索」重复，改为说明能搜什么
   if (!st.q) { box.innerHTML = '<div class="empty" style="margin:20px 0"><strong>输入关键词开始搜索</strong>匹配文件名与完整路径；* 和 ? 作通配符，切到「正则」后按正则表达式匹配</div>'; return; }
-  if (!st.total && !st.items.length) { box.innerHTML = '<div class="empty" style="margin:20px 0">没有找到匹配的文件</div>'; return; }
+  // v4.6.46：搜索失败时 total=0 且 notice 有值——此前命中空态分支把失败
+  // 显示成「没有找到匹配的文件」，用户误判库里没这个文件。notice 优先。
+  if (!st.total && !st.items.length && !st.notice) { box.innerHTML = '<div class="empty" style="margin:20px 0">没有找到匹配的文件</div>'; return; }
+  if (!st.total && !st.items.length) { box.innerHTML = '<div class="empty" style="margin:20px 0"><strong>搜索失败</strong>' + esc(st.notice || '') + '</div>'; return; }
   const cols = searchResultColumns();
   const colHtml = '<colgroup>' + cols.map(c => { const w = colWidthFor(c.id, cols); return `<col data-col="${c.id}"${w ? ` style="width:${w}px"` : ''}>`; }).join('') + '</colgroup>';
   const headHtml = '<thead><tr>' + thCells(cols) + '</tr></thead>';

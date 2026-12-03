@@ -1237,8 +1237,14 @@ function closeDirPicker(){ $('dirModal').classList.remove('show'); S.dir = null;
 
 async function loadDir(path){
   const d = S.dir; if (!d) return;
+  // v4.6.46：请求序号防旧响应——快速连点两个文件夹时旧响应晚到会把
+  // d.path/d.listing 覆盖成旧目录，用户确认/预检都基于这份旧数据。
+  // 与搜索页 st.reqId 同口径。
+  d.seq = (d.seq || 0) + 1;
+  const seq = d.seq;
   try {
     const r = /** @type {FsListResp} */ (await api('/api/fs/list?path=' + encodeURIComponent(path || '')));
+    if (d.seq !== seq) return; // 期间又点了别的目录，丢弃过期响应
     d.path = r.path || '';
     d.listing = r;
     renderDirPicker();

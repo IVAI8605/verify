@@ -978,12 +978,15 @@ func matchKindType(g store.Group, typeFilter string) bool {
 
 func sortGroupsForResults(groups []store.Group, sortKey, order string) {
 	desc := order != "asc"
-	less := func(i, j int) bool { return groups[i].Waste > groups[j].Waste }
+	// v4.6.46：所有 less 一律写成升序形，desc 时取 less(j,i)——此前数值键写成
+	// 降序形、字符串键写成升序形，desc 直接透传 less(i,j)，导致 path/name/type
+	// 的「降序」实际给升序，与 UI 标签相反。
+	less := func(i, j int) bool { return groups[i].Waste < groups[j].Waste }
 	switch sortKey {
 	case "total_size":
-		less = func(i, j int) bool { return groups[i].TotalSize > groups[j].TotalSize }
+		less = func(i, j int) bool { return groups[i].TotalSize < groups[j].TotalSize }
 	case "count":
-		less = func(i, j int) bool { return groups[i].Count > groups[j].Count }
+		less = func(i, j int) bool { return groups[i].Count < groups[j].Count }
 	case "name":
 		less = func(i, j int) bool { return groups[i].Name < groups[j].Name }
 	case "type":
@@ -996,8 +999,8 @@ func sortGroupsForResults(groups []store.Group, sortKey, order string) {
 	}
 	sort.SliceStable(groups, func(i, j int) bool {
 		if desc {
-			return less(i, j)
+			return less(j, i)
 		}
-		return less(j, i)
+		return less(i, j)
 	})
 }

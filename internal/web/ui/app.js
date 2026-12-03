@@ -261,16 +261,26 @@ async function refreshView(){
   else if (S.tab === 'help') renderHelp();
   // v3.10.0 UI-01：合并结果页补进刷新入口，否则 SSE 全页签刷新会误走 loadGroups('results')
   else if (S.tab === 'results') await loadRuleResults(true);
-  else if (S.tab === 'trash') await loadTrash();
+  // v4.6.46：后台事件刷新隔离区要保留勾选——否则用户刚勾好的条目被静默清空，
+  // 依据「已选 N 条」准备下一步时可能重复勾选或直接点了恢复得到「请先选择」。
+  else if (S.tab === 'trash') await loadTrash(true);
   else if (S.tab === 'import') await loadImport();
   else if (S.tab === 'search') renderSearchPage();
   else if (S.tab === 'rename') { loadRenamePresets(); renderRenamePage(); }
   else if (S.tab === 'settings') { await refreshStatus(); renderSettings(); }
   else if (S.tab === 'health') await loadHealth();
-  // v3.17.0：旧类型标签已由 switchTab 统一映射为 results，S.tab 不会再取这些值。
+  // v4.6.46：兜底必须按 tab 分发——photo/audio/folder/fuzzy/semantic 此前落
+  // loadGroups(S.tab)，后端 mode≠name 一律走 ExactGroups，S.groups 被精确组占据，
+  // renderGroups 对非 results tab 返回 undefined，虚拟列表渲染出空行（整页被清空）。
   else if (S.tab === 'big') await loadBig();
   else if (S.tab === 'transcode') await loadTranscode();
   else if (S.tab === 'oplog') await loadOpLog();
+  else if (S.tab === 'results') await loadRuleResults(true);
+  else if (S.tab === 'photo') await loadPhoto();
+  else if (S.tab === 'audio') await loadAudio();
+  else if (S.tab === 'folder') await loadFolder();
+  else if (S.tab === 'fuzzy') await loadFuzzy();
+  else if (S.tab === 'semantic') await loadSemantic();
   else await loadGroups(S.tab);
 }
 
@@ -342,8 +352,10 @@ document.addEventListener('change', async (ev) => {
     else if (S.tab === 'photo') await loadPhoto();
     return;
   }
-  if (t.id === 'aScopeSel') S.scopeSelOnly = t.checked;
-  else if (t.id === 'aScopeUnmarked') S.scopeUnmarkedOnly = t.checked;
+  // v4.6.46：scope 变更必须重绘列表——否则列表仍显示全部组而选择助手/
+  // 批量操作按收窄口径走（v4.6.17 修过的「列表与操作口径不一致」在 scope 维度复发）。
+  if (t.id === 'aScopeSel') { S.scopeSelOnly = t.checked; renderGroups(); }
+  else if (t.id === 'aScopeUnmarked') { S.scopeUnmarkedOnly = t.checked; renderGroups(); }
   else if (t.id === 'aKeepCrit') S.keepCriterion = t.value;
   else if (t.id === 'aTextRegex') S.textRegex = t.checked;
   else if (t.id === 'aTextCase') S.textCase = t.checked;

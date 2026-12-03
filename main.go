@@ -109,10 +109,21 @@ func migrateLegacyDataDir(newDir string) {
 // 恢复接口按旧路径取文件必失败，条目永久显示「已丢失」。
 var migratedTrashVols []string
 
+// trashMigrateBudget 同步迁移的总时间预算（v4.6.46）。
+// 迁移必须是同步的（否则 DB 改写会跑在迁移之前，v4.6.45 的假修复），
+// 但网络挂载（NFS/CIFS）断连时 Stat/Rename 会卡几十秒，不能让它无限拖住启动：
+// 超预算就跳过剩余卷，留日志让用户手动 mv。
+const trashMigrateBudget = 20 * time.Second
+
 // migrateLegacyTrashDirs 用户卷隔离区一次性迁移：.dupclean-trash → .verify-trash
 // （已确认决策）。只迁移当前已配置扫描根所在卷；未引用卷由文档提示手动 mv。
 func migrateLegacyTrashDirs(roots []string) {
+	deadline := time.Now().Add(trashMigrateBudget)
 	for _, root := range roots {
+		if time.Now().After(deadline) {
+			log.Printf("隔离区迁移超出 %s 预算，剩余卷跳过（可手动 mv）：%v", trashMigrateBudget, roots)
+			return
+		}
 		vol := filepath.VolumeName(root)
 		if vol == "" {
 			// Linux 绝对路径：取根前缀段
@@ -144,10 +155,12 @@ func migrateLegacyTrashDirs(roots []string) {
 func rewriteMigratedTrashPaths(st *store.Store) {
 	for _, old := range migratedTrashVols {
 		new := strings.Replace(old, ".dupclean-trash", ".verify-trash", 1)
-		// v4.6.45：用 substr 精确前缀判断，不用 LIKE——LIKE 里 `_` 是通配符，
+		// v4.6.46：用 substr 精确前缀判断，不用 LIKE——LIKE 里 `_` 是通配符，
 		// 卷路径含下划线（/vol_1）时会多匹配无关行、把别人的路径也改写掉。
-		if _, err := st.DB().Exec(`UPDATE quarantine SET trash_path = REPLACE(trash_path, ?, ?) WHERE substr(trash_path, 1, ?) = ?`,
-			old+"/", new+"/", len(old)+1, old+"/"); err != nil {
+		// 长度必须让 SQLite 自己算（length(?)）：Go 的 len() 是字节数，
+		// SQLite substr 按字符数截取——中文卷名（/vol1/媒体）会截错、比较必失败。
+		if _, err := st.DB().Exec(`UPDATE quarantine SET trash_path = REPLACE(trash_path, ?, ?) WHERE substr(trash_path, 1, length(?)) = ?`,
+			old+"/", new+"/", old+"/", old+"/"); err != nil {
 			log.Printf("隔离区迁移后路径改写失败（%s）：%v，请手动核对", old, err)
 		}
 	}

@@ -45,7 +45,7 @@ import (
 //go:embed ui
 var uiFS embed.FS
 
-const Version = "4.6.45"
+const Version = "4.6.46"
 
 type Server struct {
 	e       *engine.Engine

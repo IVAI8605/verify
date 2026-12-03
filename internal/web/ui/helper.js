@@ -348,6 +348,12 @@ function snapshotSel(label){
   if (S.undo.length > 20) S.undo.shift();
 }
 
+// hasAnySelection 当前是否有任何勾选（v4.6.46：筛选器变更前判断是否值得压栈提示）。
+function hasAnySelection(){
+  if (S.rowSel && S.rowSel.size) return true;
+  return Object.values(S.sel || {}).some(s => s && s.size);
+}
+
 function markedPaths(){
   const out = [];
   Object.values(S.sel).forEach(s => s.forEach(p => out.push(p)));
@@ -1645,6 +1651,10 @@ function listFilters(){
 // 现在由 input/change 事件调用，文本输入 400ms 防抖，下拉选择立即生效。
 function applyLfInput(el){
   S.listFilter[el.dataset.k] = el.value;
+  // v4.6.46：筛选器一输入，已勾选会被 initSelections 收敛到新视图——
+  // 被筛掉的组勾选被永久删除且无提示。这里先压撤销栈并提示，用户可用
+  // 「撤销选择」逐级找回（此前筛选删勾选是静默的）。
+  if (hasAnySelection()) snapshotSel('筛选器变更前的勾选');
   clearTimeout(window.__lfT);
   window.__lfT = setTimeout(() => refreshView(), el.tagName === 'SELECT' ? 0 : 400);
 }
@@ -1772,8 +1782,11 @@ async function silentRefreshFirstChunk(mode){
 }
 
 async function reloadTab(){
-  // v3.17.0：旧类型标签已由 switchTab 统一映射为 results，S.tab 只剩非结果页取值。
+  // v4.6.46：results 页必须重载规则搜索快照——此前落 loadGroups('results')，
+  // 后端等同 exact，用户在「全部/视频/同名」类型视图里操作完，列表突然整体
+  // 换成精确重复首页（loadedPage 重置、多页数据与滚动位置全丢）。
   if (S.tab === 'trash') return loadTrash();
+  if (S.tab === 'results') return loadRuleResults(true);
   return loadGroups(S.tab);
 }
 
