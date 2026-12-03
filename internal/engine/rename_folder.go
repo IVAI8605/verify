@@ -186,6 +186,13 @@ func (e *Engine) FolderRenamePreviewAPI(dir string, opt FolderRenameOptions) (*F
 // FolderRename 执行按文件夹名重命名：逐项校验（ValidPath/保护/存在）、
 // 冲突追加、audit 可撤销、UpdatePath 同步索引。
 func (e *Engine) FolderRename(ctx context.Context, dir string, opt FolderRenameOptions) (*FolderRenamePreview, error) {
+	renamed := 0
+	// v4.6.19：先注册重算 defer，保证它在 rel("done") 之后执行（LIFO）。
+	defer func() {
+		if renamed > 0 {
+			e.recomputeGroupTagsAsync()
+		}
+	}()
 	rel, gerr := e.acquireTask(taskguard.KindRename, "文件夹批量改名", taskguard.GroupIO, taskguard.ResDiskIO)
 	if gerr != nil {
 		return nil, gerr
@@ -200,13 +207,7 @@ func (e *Engine) FolderRename(ctx context.Context, dir string, opt FolderRenameO
 	}
 	unlock := e.lockWrites()
 	done := 0
-	defer func() {
-		unlock()
-		// v4.6.18：标签重算移到写锁释放之后。
-		if done > 0 {
-			e.recomputeGroupTagsAsync()
-		}
-	}()
+	defer unlock()
 	// v3.10.10（第五轮 P1-3）：磁盘改名成功后，审计与索引写入不再依赖请求 ctx。
 	wctx, cancel := detachCtx(ctx)
 	defer cancel()
@@ -263,12 +264,20 @@ func (e *Engine) FolderRename(ctx context.Context, dir string, opt FolderRenameO
 		done++
 	}
 	if done > 0 {
+		// v4.6.19：批量探测缓存改写必须真的提交——上一版只攒了 probePairs
+		// 没有调用，等于把 v4.6.17 的修复整段删掉了（改名后探测缓存全失）。
+		if len(probePairs) > 0 {
+			if perr := e.st.UpdateProbePathsBatch(wctx, probePairs); perr != nil {
+				applog.Warn("重命名已完成，但探测缓存路径批量更新失败：%v", perr)
+			}
+		}
 		preview.TaskID = taskID
 		e.bumpVersion()
 		e.Bus.Publish(Event{Type: "update"})
 		applog.Info("按文件夹名重命名：%s 完成 %d 项（任务 %d）", dir, done, taskID)
 	}
 	preview.RenameCount = done
+	renamed = done
 	return preview, nil
 }
 

@@ -135,6 +135,10 @@ func (e *Engine) RenameGroupTo(ctx context.Context, basePath string, targets []s
 			snap.MarkProblem(t, opExpectRenamed, newPath, "索引更新失败，数据库可能仍认为文件在原处："+ierr.Error())
 			res.Failed = append(res.Failed, t)
 			res.Errors[t] = "改名已完成，但索引更新失败：" + ierr.Error()
+			// 旧路径健康行仍要清掉，否则健康页指向一个已经不存在的路径。
+			if herr := e.st.DropHealthByPath(wctx, t); herr != nil {
+				applog.Warn("改名已完成，但旧路径健康记录删除失败：%s（%v）", t, herr)
+			}
 			continue
 		} else if len(missing) > 0 {
 			applog.Info("改名后的文件不在索引中（零字节或尚未扫描）：%s", newPath)

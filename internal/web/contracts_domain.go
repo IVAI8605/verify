@@ -38,6 +38,9 @@ type statusResponse struct {
 	// 扫描/任务状态
 	State  any  `json:"state"`
 	Paused bool `json:"paused"`
+	// AutoPaused 表示任务被「磁盘让路」自动冻结（v4.6.19）。
+	// 与 paused（用户暂停）分开：前端按钮语义是用户意图，不能混。
+	AutoPaused bool `json:"auto_paused"`
 	// ExclusiveTask 描述当前占用独占槽的长任务（扫描/转码/健康检测等），无则为空。
 	//
 	// 不加 omitempty：原 map 里这个键总是存在，无任务时值为 null。

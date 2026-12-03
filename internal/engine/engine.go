@@ -127,7 +127,9 @@ type Engine struct {
 	ioAutoPaused atomic.Bool
 	// tagsRecomputeMu 节流 recomputeGroupTagsAsync（v4.6.18）。
 	tagsRecomputeMu sync.Mutex
-	pauseWake       chan struct{}
+	// tagsDirty 表示节流期间又来了重算请求（v4.6.19）。
+	tagsDirty atomic.Bool
+	pauseWake chan struct{}
 	// pauseMu 保护 pauseWake 的关闭与重建（v3.10.3 改成广播唤醒）。
 	pauseMu  sync.Mutex
 	diskBusy atomic.Bool
@@ -282,9 +284,6 @@ func (e *Engine) RunnerReload() {
 	}
 	e.runnerSigMu.Lock()
 	same := e.runnerSig == sig && e.runner.Load() != nil
-	if !same {
-		e.runnerSig = sig
-	}
 	e.runnerSigMu.Unlock()
 	if same {
 		return
@@ -292,7 +291,16 @@ func (e *Engine) RunnerReload() {
 	next := video.NewRunner(c.FFmpeg, c.FFprobe)
 	next.UseHW = c.HardwareDecode
 	next.Resolve(e.AppDest)
+	// v4.6.19：构建期间可能有另一次 Reload 先发布了更新的签名+快照；
+	// 签名与快照必须原子发布，否则旧快照会覆盖新快照并被永久当成最新。
+	e.runnerSigMu.Lock()
+	if e.runnerSig != "" && e.runnerSig != sig && e.runner.Load() != nil {
+		e.runnerSigMu.Unlock()
+		return
+	}
+	e.runnerSig = sig
 	e.runner.Store(next)
+	e.runnerSigMu.Unlock()
 }
 
 // RunnerSnapshot 返回当前视频运行器快照，可安全并发读取。
@@ -750,10 +758,12 @@ func (e *Engine) ResumeTasks() {
 }
 
 // Paused 返回暂停状态（/api/status 用）。
-func (e *Engine) Paused() bool {
-	// v4.6.18：让路暂停期间任务实际冻结在检查点，/api/status 也要如实报暂停。
-	return e.userPaused.Load() || e.ioAutoPaused.Load()
-}
+// Paused 只表示「用户暂停」——前端按钮语义是用户意图，混入磁盘让路态会让
+// 用户从没暂停却被显示成「已暂停」，点一下还会取消自动让路保护（v4.6.19 回滚）。
+func (e *Engine) Paused() bool { return e.userPaused.Load() }
+
+// AutoPaused 表示当前是否由磁盘让路自动暂停（给状态视图展示用）。
+func (e *Engine) AutoPaused() bool { return e.ioAutoPaused.Load() }
 
 // DuringScan 返回引擎是否正在扫描/分析（v2.5.0）。
 // 用于让 autoprobe 和实时监控在扫描期间临时解除"休眠友好"限制。
@@ -920,10 +930,19 @@ func (e *Engine) resetScanAfterPanic(seq uint64) bool {
 // 必须在 unlock() 之后调用——异步 goroutine 会与测试的临时目录清理竞态。
 func (e *Engine) recomputeGroupTagsAsync() {
 	if !e.tagsRecomputeMu.TryLock() {
-		return // 已有一次在跑或刚跑过
+		// v4.6.19：失败不能直接丢——连续两次移动时第二次被跳过会让标签永久陈旧。
+		// 置脏标记，正在跑的那次收尾时再跑一轮。
+		e.tagsDirty.Store(true)
+		return
 	}
 	defer e.tagsRecomputeMu.Unlock()
-	e.recomputeGroupTags()
+	for {
+		e.tagsDirty.Store(false)
+		e.recomputeGroupTags()
+		if !e.tagsDirty.Load() {
+			return
+		}
+	}
 }
 
 func (e *Engine) recomputeGroupTags() {

@@ -906,10 +906,11 @@ interface SnapshotSavedResp {
   id: string;
 }
 
-/** 后端 statusResponse（14 个字段）。 */
+/** 后端 statusResponse（15 个字段）。 */
 interface StatusResp {
   state: any;
   paused: boolean;
+  auto_paused: boolean;
   exclusive_task: any;
   health_running: boolean;
   ffmpeg_running: boolean;

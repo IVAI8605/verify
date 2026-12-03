@@ -129,6 +129,13 @@ func (e *Engine) MoveDirPreview(ctx context.Context, srcDir, dstDir string) *Mov
 func (e *Engine) MoveDir(ctx context.Context, srcDir, dstDir string, opts ...OpOption) *MoveDirResult {
 	srcDir, dstDir = filepath.Clean(srcDir), filepath.Clean(dstDir)
 	res := &MoveDirResult{From: srcDir, To: dstDir}
+	// v4.6.19：defer 是 LIFO——重算必须在释放独占槽之后跑（否则大库重算期间
+	// 新扫描/健康检测一直被「被占用」拒绝）。这里先注册，晚于 done("done") 执行。
+	defer func() {
+		if res.Files > 0 {
+			e.recomputeGroupTagsAsync()
+		}
+	}()
 	o := e.opOptions(opts)
 	// v3.25.0（P1-1）：目录移动是 io-exclusive 的长任务，此前只拿写锁没登记闸门，
 	// 扫描或隔离在跑时仍可启动。这里补上，冲突时直接拒绝并说明占用者。
@@ -175,13 +182,7 @@ func (e *Engine) MoveDir(ctx context.Context, srcDir, dstDir string, opts ...OpO
 		}
 	}
 	unlock := e.lockWrites()
-	defer func() {
-		unlock()
-		// v4.6.18：标签重算移到写锁释放之后。
-		if res.Files > 0 {
-			e.recomputeGroupTagsAsync()
-		}
-	}()
+	defer unlock()
 	wctx, cancel := detachCtx(ctx)
 	defer cancel()
 

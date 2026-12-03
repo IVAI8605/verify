@@ -177,8 +177,17 @@ if [ ${#pkgs[@]} -eq 0 ]; then
 else
 	for p in "${pkgs[@]}"; do
 		# Windows 下依赖 syscall.Stat_t 的包无法编译测试，静默跳过并交给 CI
-		if ! go test -run '^$' "$p" >/dev/null 2>&1; then
-			printf '  SKIP  %s（本机无法编译，交给 CI linux）\n' "$p"
+		compile_out=""
+		if ! compile_out=$(go test -run '^$' "$p" 2>&1); then
+			# v4.6.19：只有非 linux 主机 + 已知平台原因才 SKIP；其余（包名笔误、
+			# GOCACHE 不可写、init panic）一律失败，不能再「一个测试没跑却全绿」。
+			host_goos=$(go env GOOS 2>/dev/null || echo unknown)
+			if [ "$host_goos" != "linux" ] && printf '%s' "$compile_out" | grep -qE 'Stat_t|watch|syscall'; then
+				printf '  SKIP  %s（本机无法编译，交给 CI linux）\n' "$p"
+				continue
+			fi
+			bad "$p 无法构建（末尾 20 行）"
+			printf '%s\n' "$compile_out" | tail -20
 			continue
 		fi
 		if out=$(go test -count=1 "$p" 2>&1); then
@@ -208,18 +217,29 @@ fi
 echo "[打包脚本回归]"
 # packaging/fpk/cmd 下的 shell 钩子（install_callback 改 GRUB、main 启停）不经过 Go 测试，
 # 只能在 shell 层回归：用临时目录 + 假 update-grub/假 verify 跑真实脚本。
+# v4.6.19：回归脚本缺失要报失败——此前 continue 掉，两个脚本都没了也显示「通过」。
 pk_fail=""
+pk_missing=""
+pk_ran=0
 for t in packaging/fpk/cmd/test_install_callback.sh packaging/fpk/cmd/test_main.sh; do
-	[ -f "$t" ] || continue
+	if [ ! -f "$t" ]; then
+		pk_missing="$pk_missing $t"
+		continue
+	fi
+	pk_ran=$((pk_ran + 1))
 	if ! bash "$t" >/dev/null 2>&1; then
 		pk_fail="$pk_fail $t"
 	fi
 done
-if [ -z "$pk_fail" ]; then
-	ok "packaging/fpk/cmd 钩子回归通过（install_callback / main）"
-else
+if [ -n "$pk_missing" ]; then
+	bad "缺少打包回归脚本：$pk_missing"
+elif [ -n "$pk_fail" ]; then
 	bad "packaging/fpk/cmd 钩子回归失败：$pk_fail"
 	for t in $pk_fail; do bash "$t" 2>&1 | grep -E 'FAIL|回归：' | head -5; done
+elif [ "$pk_ran" -eq 0 ]; then
+	bad "打包回归脚本一个都没执行"
+else
+	ok "packaging/fpk/cmd 钩子回归通过（install_callback / main）"
 fi
 
 echo "[文档断言]"

@@ -152,17 +152,25 @@ func (e *Engine) freshnessWatch(ctx context.Context, r config.QuietRange, today 
 	// v4.6.17：StartHealth 是异步启动，立即返回 nil 不代表巡检跑完——此前
 	// 这里直接写「保鲜完成」是假成功；同时让路监控此前根本没启动（巡检期间
 	// 磁盘忙不会触发自动让路，与文件头承诺相反）。
-	ioCtx, ioCancel := context.WithCancel(context.Background())
+	// v4.6.19：ctx 来自 StartFreshnessLoop(context.Background())，永远不会取消；
+	// 押 ctx.Done 与上一版的 ioCtx 一样是死分支。改押进程级 baseCtx，并加总时长上限：
+	// 健康巡检真的卡住时也要收敛，否则 fw.running 与「健康巡检进行中」永久为真。
+	ioCtx, ioCancel := context.WithCancel(e.baseCtx)
 	go e.IOLetWayMonitor(ioCtx)
 	defer ioCancel()
 	done := time.NewTicker(30 * time.Second)
 	defer done.Stop()
+	deadline := time.NewTimer(2 * time.Hour)
+	defer deadline.Stop()
 	for e.HealthRunning() {
 		select {
-		case <-ctx.Done():
-			// v4.6.18：此前 select 只押 ioCtx（Background 派生，永不触发），
-			// 巡检协程卡住时 goroutine 与状态永久泄漏。
+		case <-e.baseCtx.Done():
 			e.CancelHealth()
+			e.setFreshState(today, time.Now().Unix(), "保鲜中断：服务正在关闭", false)
+			return
+		case <-deadline.C:
+			e.CancelHealth()
+			e.setFreshState(today, time.Now().Unix(), "保鲜超时：健康巡检超过 2 小时未结束，已中止", false)
 			return
 		case <-done.C:
 		}

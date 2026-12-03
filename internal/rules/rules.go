@@ -61,15 +61,14 @@ func Build(ctx context.Context, files []store.FileRow, rules *config.SearchRules
 		kinds = []string{config.RuleBaseContent, config.RuleBaseName}
 	}
 
+	// v4.6.19：兜底必须在成组之前——上一版写在 buildKind 之后，是死代码，
+	// 「只勾相似文件名」仍然 0 组。
+	if attrs[config.RuleAttrNameSimilar] && len(attrs) == 1 {
+		attrs[config.RuleAttrName] = true
+	}
 	groups := make([]store.Group, 0, len(files)/2)
 	for _, kind := range kinds {
 		groups = append(groups, buildKind(ctx, kind, files, rules, attrs, roots)...)
-	}
-	// v4.6.18：只勾「相似文件名」没有其它属性时，组键为空、组被整体过滤光
-	// （splitBySimilarName 里无字母主名的组直接消失），用户拿到 0 组且无提示。
-	// 此时按文件名成组，让相似度切分有东西可切。
-	if attrs[config.RuleAttrNameSimilar] && len(attrs) == 1 {
-		attrs[config.RuleAttrName] = true
 	}
 	// “相似文件名”不是精确键，不能在 GROUP BY 里表达：先按其它条件成组，再按相似度切分。
 	if attrs[config.RuleAttrNameSimilar] {

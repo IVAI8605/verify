@@ -939,8 +939,17 @@ async function saveVideoTag(){
     toast('标签「' + name + '」已保存', 'ok');
     await loadVideoTags();
   } catch (e) {
+    const msg = (e && e.message) || String(e || '');
+    // v4.6.19：标签已落库、只是重算失败时，后端回 500 但文案以「标签已保存」开头。
+    // 别再拼「保存失败」制造矛盾，并刷新列表让用户看到已保存的标签。
+    if (msg.indexOf('标签已保存') >= 0) {
+      if (hint) hint.textContent = '已保存（重算未完成）';
+      toast(msg, 'warn', 6000);
+      await loadVideoTags();
+      return;
+    }
     if (hint) hint.textContent = '';
-    toast('保存失败：' + (e && e.message || e), 'err');
+    toast('保存失败：' + msg, 'err');
   }
 }
 

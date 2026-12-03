@@ -219,8 +219,10 @@ scan_files() {
 		path_rules "$f"
 		case "$f" in
 		scripts/check-public-safety.sh | .public-safety-allow) continue ;; # 自查脚本自身含合成样本
-		*.go | *.js | *.md | *.html | *.css | *.sh | *.ps1 | *.yml | *.yaml | *.mod | *.sum | *.txt | *.json | *.svg | *.gitignore | *.gitattributes | .gitignore) ;;
-		*) continue ;;
+		# v4.6.19：清单改「排除二进制」而不是扩展名白名单——manifest、cmd/main、
+		# wizard/*、app/ui/config 等 16 个无扩展名文件此前永久漏扫，而它们正是
+		# 最可能夹带真实部署信息的地方。
+		*) grep -Iq . "$f" 2>/dev/null || continue ;;
 		esac
 		candidates+=("$f")
 	done
@@ -354,10 +356,14 @@ run_history() {
 			hit=$(git grep -nE -e "${RRE[$i]}" "$c" 2>/dev/null | head -3)
 			[ -n "$hit" ] || continue
 			while IFS= read -r line; do
+				# v4.6.19：git grep <commit> 的输出是 commit:path:line:text，
+				# 此前把 commit 当路径、路径当行号；且规则 id 加了「:历史」后缀，
+				# 放行清单的精确匹配 100% 失效（历史扫描永远红）。
+				line=${line#*:}
 				p=${line%%:*}
 				rest=${line#*:}
 				n=${rest%%:*}
-				report_hit "$p" "$n" "${RID[$i]}:历史" "${rest#*:}"
+				report_hit "$p" "$n" "${RID[$i]}" "历史 ${rest#*:}"
 			done <<<"$hit"
 		done
 	done < <(git rev-list --all 2>/dev/null | head -50)
@@ -368,6 +374,7 @@ selftest() {
 	echo "[自测] 构造样本，逐类确认能拦住"
 	local d
 	d=$(mktemp -d) || exit 2
+	trap 'rm -rf "$d"' EXIT
 
 	local A=192 B=168 C=10 D=0
 	printf 'server = %s.%s.1.20\nlan = %s.%s.0.7\n' "$A" "$B" "$C" "$D" >"$d/ip.txt"

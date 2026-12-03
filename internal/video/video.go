@@ -216,7 +216,7 @@ func (r *Runner) ExtractAudio(ctx context.Context, path string, start float64, s
 			return nil, fmt.Errorf("提取音频已取消：%w", ctx.Err())
 		}
 		if errors.Is(cctx.Err(), context.DeadlineExceeded) {
-			return nil, fmt.Errorf("提取音频超时（120 秒），已放弃残缺数据")
+			return nil, fmt.Errorf("提取音频超时（%d 秒），已放弃残缺数据", int(timeout/time.Second))
 		}
 		// 其它失败：把原始 stderr 落日志，并把中文摘要带进错误，别再静默吞掉。
 		logFFmpegStderr("提取音频", path, string(stderr))

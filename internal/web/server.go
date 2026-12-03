@@ -45,7 +45,7 @@ import (
 //go:embed ui
 var uiFS embed.FS
 
-const Version = "4.6.18"
+const Version = "4.6.19"
 
 type Server struct {
 	e       *engine.Engine
@@ -993,8 +993,9 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		vols = append(vols, vi)
 	}
 	writeJSON(w, 200, statusResponse{
-		State:  s.e.State(),
-		Paused: s.e.Paused(),
+		State:      s.e.State(),
+		Paused:     s.e.Paused(),
+		AutoPaused: s.e.AutoPaused(),
 		// v3.10.8（P2-3）：健康检测是否在跑由状态接口一并下发。
 		// 以前前端只在自己访问过健康页后才知道，其它页面扫描期间仍能点写操作。
 		HealthRunning: s.e.HealthRunning(),

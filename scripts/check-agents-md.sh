@@ -140,8 +140,7 @@ fi
 
 # v4.6.14：Windows Git bash（core.autocrlf=true）克隆后工作树文件是 CRLF，
 # sed 的 $ 锚定正则会把整行匹配失败、解析成空 → 端口/版本断言天天假红。
-# 读文件统一先剥 
-。
+# 读文件统一先剥 CR。
 norm() { tr -d '\r' < "$1"; }
 
 section "端口固定 18898 一致性"

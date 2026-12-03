@@ -116,7 +116,11 @@ func WriteDC5CSV(w io.Writer, groups []store.Group, opt Options) error {
 		}
 		// bufio 的错误是粘性的，这里提前失败可以避免把残缺的 CSV 当作成功导出。
 		line := strings.Join([]string{
-			dc5Field(f.Name),
+			// v4.6.19：DC5 是导出菜单第一项也是 format 缺省值，filename 完全绕开
+			// 公式注入防护——首字符 = + - @ 制表符/回车会让 Excel/WPS 当公式执行
+			// （CWE-1236）。只对 filename 加前置单引号；这类名字在 DC 侧本来也
+			// 匹配不上，兼容性损失可忽略。
+			dc5Field(csvSafe(f.Name)),
 			dc5Field(strconv.Itoa(gi + 1)),
 			dc5Field(strconv.FormatInt(f.Size, 10)),
 			dc5Field(datec),

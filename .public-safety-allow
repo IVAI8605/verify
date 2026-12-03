@@ -8,3 +8,4 @@ internal/export/import.go	path-abs-win	注释举例 C:\Users 说明分隔符折�
 internal/export/import_test.go	path-abs-win	CSV 夹具用 C:\Users\x 占位用户名
 internal/web/auth_test.go	token-assign	测试夹具 s3cret-token，非真实令牌
 internal/webauth/webauth_test.go	token-assign	同上
+tools/runtime-audit/probes.py	token-assign	运行时审计探针构造令牌字符串做未鉴权断言，非真实令牌
