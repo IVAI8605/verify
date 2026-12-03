@@ -9,9 +9,14 @@ PID_FILE="${TRIM_PKGVAR}/app.pid"
 # 18898」的错位。故 manifest/ui 写死 18898，这里以 TRIM_SERVICE_PORT（=18898）为准，
 # 非法/越界时回落到 18898，保证任何 fnOS 版本都能正常打开。
 PORT="${TRIM_SERVICE_PORT:-18898}"
+# v4.6.47：超长数字（如 99999999999999999999）能过数字过滤，-gt 整数溢出报错
+# 被 2>/dev/null 吞掉，绕过 65535 上限保留非法端口。位数也拦一道。
 case "${PORT}" in
     ''|*[!0-9]*) PORT=18898 ;;
 esac
+if [ "${#PORT}" -gt 5 ]; then
+    PORT=18898
+fi
 if [ "${PORT}" -lt 1024 ] || [ "${PORT}" -gt 65535 ] 2>/dev/null; then
     PORT=18898
 fi
@@ -22,6 +27,10 @@ mkdir -p "${TRIM_PKGVAR}/data/logs" "${TRIM_PKGVAR}/data/cache"
 CMD="mkdir -p \"${TRIM_PKGVAR}/data\" && exec \"${TRIM_APPDEST}/bin/verify\" --data \"${TRIM_PKGVAR}/data\" --app-dest \"${TRIM_APPDEST}\" --addr \":${PORT}\""
 
 log_msg() {
+    # v4.6.47：fnOS 每 30s 探测一次都追加一行，实测 2.4MB/天无轮转——超 2MB 截断。
+    if [ -f "${LOG_FILE}" ] && [ "$(stat -c%s "${LOG_FILE}" 2>/dev/null || echo 0)" -gt 2097152 ]; then
+        tail -n 200 "${LOG_FILE}" > "${LOG_FILE}.tmp" 2>/dev/null && mv -f "${LOG_FILE}.tmp" "${LOG_FILE}"
+    fi
     echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "${LOG_FILE}"
 }
 
@@ -50,8 +59,14 @@ start_process() {
 stop_process() {
     log_msg "Stopping process ..."
 
-    if [ -r "${PID_FILE}" ]; then
-        pid=$(head -n 1 "${PID_FILE}" | tr -d '[:space:]')
+    # v4.6.47：-r 判可读——pidfile 存在但不可读时整个 stop 静默跳过并返回 0
+    # （应用实际没停，界面报「已停止」）。改 -f 判存在，读不到按失败处理。
+    if [ -f "${PID_FILE}" ]; then
+        pid=$(head -n 1 "${PID_FILE}" 2>/dev/null | tr -d '[:space:]')
+        if [ -z "${pid}" ]; then
+            log_msg "pid file 存在但不可读，无法停止进程（需人工核对）：${PID_FILE}"
+            return 1
+        fi
         
         log_msg "pid=${pid}"
         if ! check_process "${pid}"; then
@@ -109,14 +124,16 @@ check_process() {
 status() {
     if [ -f "${PID_FILE}" ]; then
         pid=$(head -n 1 "${PID_FILE}" | tr -d '[:space:]')
-        if check_process "${pid}"; then
+        # v4.6.47：kill -0 只判进程活着，不判它是 verify——pidfile 残留且 PID
+        # 被无关进程复用时，start/status 都报「运行中」而 18898 无人监听。
+        # 与 stop_process 同口径：cmdline 必须含 verify。
+        if check_process "${pid}" && grep -aq "verify" "/proc/${pid}/cmdline" 2>/dev/null; then
             return 0
         else
-            # Process is not running but pidfile exists - clean it up
+            # Process is not running (or not verify) but pidfile exists - clean it up
             rm -f "${PID_FILE}"
-        fi    
+        fi
     fi
-
     return 1
 }
 

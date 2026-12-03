@@ -1689,7 +1689,10 @@ type IntroResult struct {
 // v3.10.10（P2-11）：与批量版本一致，加 size+mtime 乐观条件——分析期间文件被
 // 替换时，结果不能落到已经变了的那一行上（否则下一轮会拿旧指纹当有效结果跳过）。
 func (s *Store) SetIntro(ctx context.Context, id, size, mtime, ctime int64, audio []byte, thumbs string, duration float64, seconds int, meta MediaMeta) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE files SET intro_audio=?, intro_thumbs=?, intro_seconds=?, intro_at=?, intro_error=NULL,
+	// v4.6.47：乐观条件未命中（分析期间文件被同路径替换）时必须重置 intro_at——
+	// 否则旧内容的指纹永久挂在新行上，IntroCandidates 永不重选，相同片头分组
+	// 基于旧内容（批量路径已修，单文件路径漏了）。
+	res, err := s.db.ExecContext(ctx, `UPDATE files SET intro_audio=?, intro_thumbs=?, intro_seconds=?, intro_at=?, intro_error=NULL,
 		duration=COALESCE(duration, ?),
 		width=CASE WHEN ?>0 THEN ? ELSE width END,
 		height=CASE WHEN ?>0 THEN ? ELSE height END,
@@ -1700,7 +1703,17 @@ func (s *Store) SetIntro(ctx context.Context, id, size, mtime, ctime int64, audi
 		audio, thumbs, seconds, time.Now().Unix(), duration,
 		meta.Width, meta.Width, meta.Height, meta.Height, meta.Codec, meta.Codec,
 		meta.BitRate, meta.BitRate, meta.SampleRate, meta.SampleRate, id, size, mtime, ctime, ctime)
-	return err
+	if err != nil {
+		return err
+	}
+	if n, rerr := res.RowsAffected(); rerr != nil {
+		return rerr
+	} else if n == 0 {
+		if _, rerr := s.db.ExecContext(ctx, `UPDATE files SET intro_at=0, intro_error=NULL WHERE id=?`, id); rerr != nil {
+			return rerr
+		}
+	}
+	return nil
 }
 
 // SetIntroBatch 在一个事务内批量写入片头分析结果。

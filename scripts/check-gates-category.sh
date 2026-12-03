@@ -966,3 +966,22 @@ if grep -q 'd.seq !== seq' internal/web/ui/modal.js 2>/dev/null; then
 else
 	bad "loadDir 无请求序号（旧响应会覆盖当前目录）"
 fi
+
+printf '[类别门禁 G48 管道 grep -q 不得在 pipefail 下判存在性]\n'
+# 类别（第三十九轮审计，中危）：`tar tzf x | grep -qx y` 在 set -o pipefail 下
+# 是 SIGPIPE 假阴性——grep 命中即退出，tar 收 141，管道非零，误判「未签名」。
+if grep -qE 'tar tzf [^|]*\| *grep -q' scripts/build-fpk.sh 2>/dev/null; then
+	bad "build-fpk.sh 用 tar|grep -q 判存在性（pipefail 下 SIGPIPE 假阴性）"
+else
+	ok "build-fpk.sh 不用 tar|grep -q 判存在性"
+fi
+
+printf '[类别门禁 G49 服务状态必须校验进程身份]\n'
+# 类别（第三十九轮审计，中危）：status() 只 kill -0 判活——pidfile 残留且 PID
+# 被无关进程复用时，start/status 都报「运行中」而端口无人监听。
+# 必须是真正的 grep 命令（注释里也出现 cmdline 字样，只 grep 字面会被注释骗过）
+if sed -n '/^status() {/,/^}/p' packaging/fpk/cmd/main 2>/dev/null | grep -qE 'grep -[a-z]*q[a-z]* .*cmdline'; then
+	ok "status 校验进程身份（cmdline 含 verify）"
+else
+	bad "status 只判进程存活，不校验身份（PID 复用时假「运行中」）"
+fi

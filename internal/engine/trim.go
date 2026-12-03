@@ -87,7 +87,18 @@ func trimArgs(mode string, offset float64, in, out string) []string {
 
 // validateTrim 两层验证（设计文档 16.5.7）：L1 ffprobe 结构校验（必做）；
 // L2 首尾各 2 秒解码抽检（必做）。返回 (通过, 明细)。
-func (e *Engine) validateTrim(ctx context.Context, out string, expectDuration float64) (bool, string) {
+// v4.6.47：expectDuration<=0（前端未传 duration）时现取源时长——否则时长偏差
+// 校验被整段跳过，输出时长任意（几乎没剪掉）也能通过，假成功。
+func (e *Engine) validateTrim(ctx context.Context, out, src string, expectDuration, offset float64) (bool, string) {
+	if expectDuration <= 0 && src != "" && offset > 0 && e.RunnerSnapshot().FFprobe != "" {
+		// 现取源总时长，减去裁剪点得到预期输出时长。
+		if b, err := exec.CommandContext(ctx, e.RunnerSnapshot().FFprobe, "-v", "error",
+			"-show_entries", "format=duration", "-of", "default=nw=1:nk=1", src).Output(); err == nil {
+			if d, perr := strconv.ParseFloat(strings.TrimSpace(string(b)), 64); perr == nil && d > 0 {
+				expectDuration = d - offset
+			}
+		}
+	}
 	// L1：ffprobe 时长与视频流存在性
 	if e.RunnerSnapshot().FFprobe == "" {
 		return false, "未找到 ffprobe"
@@ -283,7 +294,7 @@ func (e *Engine) runTrimAttempt(ctx context.Context, mode string, j TrimJob, tmp
 	if err != nil || fi.Size() == 0 {
 		return false, "empty_output", "输出为空"
 	}
-	ok, detail := e.validateTrim(ctx, tmp, j.Duration-j.Offset)
+	ok, detail := e.validateTrim(ctx, tmp, j.Path, j.Duration-j.Offset, j.Offset)
 	if !ok {
 		return false, "validation_failed", "验证未通过：" + detail
 	}

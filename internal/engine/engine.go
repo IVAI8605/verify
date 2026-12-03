@@ -2566,7 +2566,11 @@ func (e *Engine) videoWorker() {
 		select {
 		case <-pauseDone:
 		case <-time.After(30 * time.Minute):
+			// v4.6.47：必须 return——只打日志会落到后面的分析闭包，用户明确暂停
+			// 30 分钟 worker 仍起 ffmpeg（语义被打破，且「放弃」日志与实际相反）。
 			applog.Warn("视频分析暂停超过 30 分钟，放弃当前条目（%d）", id)
+			doneGuard("done")
+			return
 		case <-e.baseCtx.Done():
 			// v4.6.32：进程关闭时立即退出——否则 Close 的 bgWG.Wait 会 park 满
 			// 30 分钟，退出路径上的写库全堵在 WAL 上。

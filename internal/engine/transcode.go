@@ -304,6 +304,12 @@ func (e *Engine) transcodeOne(ctx context.Context, t *TranscodeTask, quality, ma
 	_ = fi
 	// 验证：编码与时长（设计文档 17.7：ffprobe 确认编码 h265/hevc、时长偏差 <1 秒）
 	got := probeCodecAndDuration(ctx, e.RunnerSnapshot().FFprobe, tmp)
+	// v4.6.47：ffprobe 对输出解析失败（codec 与 duration 同时为 0，常见于 moov
+	// 损坏/截断的 faststart 输出）时，编码与时长两项校验会双双静默跳过——
+	// 非 H.265 或大幅截断的产物可能通过全部校验进入替换流程。直接判失败。
+	if got.codec == "" && got.duration <= 0 {
+		return fmt.Errorf("输出无法解析（ffprobe 未取到编码与时长），已放弃替换")
+	}
 	if got.codec != "" && !strings.Contains(strings.ToLower(got.codec), "265") && !strings.Contains(strings.ToLower(got.codec), "hevc") {
 		return fmt.Errorf("输出编码为 %s，不是 H.265", got.codec)
 	}
