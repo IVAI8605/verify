@@ -1,5 +1,5 @@
 appname=verify
-version=4.6.24
+version=4.6.25
 display_name=查重助手
 desc=飞牛 NAS 重复文件清理与实时查重助手：按文件内容精确查重、同名文件分组、视频相似检测、相同片头检测（1–300 秒可调），支持隔离区恢复与 Duplicate Cleaner 兼容 CSV 导出。视频分析复用系统 FFmpeg，可选用 Intel 核显 QSV 硬解加速。仅以专用 package 用户运行，不请求 root；只访问用户在飞牛「系统设置 → 应用」里显式授权的目录；硬件解码需 render 组，失败自动回退软解；Web 端首次启动设置访问密码，密码只存加盐哈希。完整说明见仓库 docs/权限说明.md 与应用内「操作手册 → 权限与隐私」。
 platform=x86
@@ -12,6 +12,6 @@ service_port=18898
 checkport=true
 ctl_stop=true
 disable_authorization_path=false
-changelog=v4.6.24 修复转码替换段 defer 写在任务循环里导致第二个任务自锁写锁、全应用写操作假死（高危回归）。新增五条按类别门禁：写锁 defer 不得在循环体内、后台任务不得用请求 ctx、测试 helper 必须 Close 引擎、前端 finally 不得传实时 S.tab、数值配置回显禁用 || 兜底。v4.6.8 起安装端口固定 18898，不再依赖 ${wizard_port} 向导变量（兼容 fnOS 1.2.1000 老系统）。
+changelog=v4.6.25 新增三条按类别门禁：隔离区删除入口必须同过保护目录与硬链接判定、隔离区删除路径必须判卷可信、引擎 Close 必须幂等且等待后台协程（台账 C27–C29）。v4.6.8 起安装端口固定 18898，不再依赖 ${wizard_port} 向导变量（兼容 fnOS 1.2.1000 老系统）。
 desktop_uidir=ui
 desktop_applaunchname=verify.Application

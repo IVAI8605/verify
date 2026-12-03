@@ -445,3 +445,56 @@ else
 	bad "用 || 兜底数值配置（0/空会被回显成默认值）："
 	printf '%s\n' "$g18" | head -5
 fi
+
+printf '[类别门禁 G19 隔离区删除入口必须同过保护目录与硬链接判定]\n'
+# 类别（第十一轮审计，中危）：清空隔离区曾完全绕过保护目录与硬链接策略——
+# 同一批条目走 /api/trash/delete 会被拒/跳过，走 /empty 却直接删掉（v4.6.20 引入，v4.6.23 修）。
+# 三个删除/恢复入口的函数体必须同时含 protectedReasonResolved 与 hardlinkBlocked。
+g19_bad=""
+for fn in DeletePermanent EmptyTrashErr restoreNoLock; do
+	body=$(awk -v fn="$fn" '
+		$0 ~ ("func \\(e \\*Engine\\) " fn "\\(") { ininfn=1 }
+		ininfn && /^\\}/ { ininfn=0 }
+		ininfn { print }
+	' internal/engine/trash.go)
+	echo "$body" | grep -q 'protectedReasonResolved' || g19_bad+="$fn 缺保护目录判定 "
+	echo "$body" | grep -q 'hardlinkBlocked' || g19_bad+="$fn 缺硬链接判定 "
+done
+if [ -z "$g19_bad" ]; then
+	ok "隔离区删除/恢复入口均同时过保护目录与硬链接判定"
+else
+	bad "隔离区删除入口缺判定（同一策略在不同入口必须一致）：$g19_bad"
+fi
+
+printf '[类别门禁 G20 隔离区删除路径必须判卷可信]\n'
+# 类别（第十一轮审计，中危）：卷卸载后挂载点残留空目录，隔离文件全部 ENOENT，
+# 旧实现直接把 ENOENT 当成功删掉 quarantine 行，卷回来后文件还在却无恢复线索。
+# 判定：DeletePermanent/EmptyTrashErr 两个函数体内，每处 os.Remove(t.TrashPath)
+# 之前必须出现 trashVolumeUnsafe 或 trashvol. 判定。
+g20_bad=""
+for fn in DeletePermanent EmptyTrashErr; do
+	awk -v fn="$fn" '
+		index($0, "func (e *Engine) " fn "(") { ininfn=1; guarded=0 }
+		ininfn && /trashVolumeUnsafe|trashvol\./ { guarded=1 }
+		ininfn && /^}/ { ininfn=0 }
+		ininfn && /os\.Remove\(t\.TrashPath\)/ && guarded==0 { print fn ":" NR ":" $0 }
+	' internal/engine/trash.go || true
+done > /tmp/g20.out
+g20_bad=$(cat /tmp/g20.out 2>/dev/null || true)
+g20_bad=$(cat /tmp/g20.out 2>/dev/null || true)
+if [ -z "$g20_bad" ]; then
+	ok "隔离区删除路径在 os.Remove 前判卷可信"
+else
+	bad "隔离区删除路径存在未判卷可信的 os.Remove（卷卸载时会误删恢复线索）："
+	printf '%s\n' "$g20_bad" | head -5
+fi
+
+printf '[类别门禁 G21 引擎 Close 必须幂等且等待后台协程]\n'
+# 类别（第十二轮审计，低危→flake 源）：Close 不等 New() 起的协程，重复调用 panic。
+g21_hits=$(grep -nE 'close\\(e\\.workerStop\\)' internal/engine/engine.go || true)
+if [ -z "$g21_hits" ]; then
+	ok "引擎 Close 幂等且等待后台协程"
+else
+	bad "Close 直接 close(workerStop)（应 closeOnce + bgWG.Wait，否则重复调用 panic、协程仍在写库）："
+	printf '%s\n' "$g21_hits" | head -5
+fi
