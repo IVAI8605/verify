@@ -11,6 +11,6 @@ os_min_version=1.2.1000
 checkport=false
 ctl_stop=true
 disable_authorization_path=false
-changelog=v4.8.5 新增分层鉴权：经统一网关打开时 NAS 管理员可免应用密码（应用中心入口零口令）；本机 CLI 密码鉴权不变，TCP 伪造管理员头一律拒绝。
+changelog=v4.8.5 分层鉴权：经飞牛统一网关打开时 NAS 管理员可免应用密码直接使用（应用中心入口零口令）；非管理员仍需应用密码；本机 CLI/脚本的密码鉴权完全不变，伪造管理员头一律拒绝。包含 v4.8.4 全部更新：统一网关接入（/app/verify 复用 NAS 登录态、不对外监听端口）、卸载可选删除应用数据（默认保留）、结果页操作平铺常驻。
 desktop_uidir=ui
 desktop_applaunchname=verify.Application
