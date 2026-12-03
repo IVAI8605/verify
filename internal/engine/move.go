@@ -102,13 +102,19 @@ func (e *Engine) MovePreview(ctx context.Context, targetDir string, paths []stri
 // 冲突追加 _1/_2 绝不覆盖（复用 UniquePath）；audit_log 按 task 可撤销（逆序 rename 回原位）；
 // 落库同步走 syncMovedIndex（只改 path/name/ext，不删行——删行会丢掉用户打标与媒体指纹）。
 func (e *Engine) MoveFiles(ctx context.Context, targetDir string, paths []string, opts ...OpOption) *MoveResult {
+	res := &MoveResult{Errors: map[string]string{}}
 	unlock := e.lockWrites()
-	defer unlock()
+	defer func() {
+		unlock()
+		// v4.6.18：标签重算移到写锁释放之后——持锁做全库重算会阻塞全部写接口。
+		if len(res.Done) > 0 {
+			e.recomputeGroupTagsAsync()
+		}
+	}()
 	o := e.opOptions(opts)
 	// v3.10.10（第五轮 P1-3）：同批移动共用一份脱离请求取消的上下文。
 	wctx, cancel := detachCtx(ctx)
 	defer cancel()
-	res := &MoveResult{Errors: map[string]string{}}
 	pairs := make([][2]string, 0, len(paths))
 	rel, gerr := e.acquireTask(taskguard.KindRename, "批量移动", taskguard.GroupIO, taskguard.ResDiskIO)
 	if gerr != nil {
@@ -185,8 +191,6 @@ func (e *Engine) MoveFiles(ctx context.Context, targetDir string, paths []string
 		e.syncMovedIndex(wctx, pairs)
 	}
 	if len(res.Done) > 0 {
-		// v4.6.17：移动后目录名来源的标签值过时，标签分组会按旧值聚出假组。
-		e.recomputeGroupTags()
 		res.TaskID = taskID
 		e.bumpVersion()
 		e.Bus.Publish(Event{Type: "update"})

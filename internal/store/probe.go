@@ -110,14 +110,13 @@ func (s *Store) MigrateProbeAlgo(ctx context.Context, version int) (int64, error
 	if err != nil {
 		return 0, err
 	}
+	defer tx.Rollback() //nolint:errcheck // 提交成功后回滚是空操作
 	res, err := tx.ExecContext(ctx, `DELETE FROM probe_cache WHERE status<>?`, ProbeOK)
 	if err != nil {
-		_ = tx.Rollback()
 		return 0, err
 	}
 	n, _ := res.RowsAffected()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES('probe_algo',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, fmt.Sprint(version)); err != nil {
-		_ = tx.Rollback()
 		return 0, err
 	}
 	return n, tx.Commit()

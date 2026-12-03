@@ -159,7 +159,10 @@ func (e *Engine) freshnessWatch(ctx context.Context, r config.QuietRange, today 
 	defer done.Stop()
 	for e.HealthRunning() {
 		select {
-		case <-ioCtx.Done():
+		case <-ctx.Done():
+			// v4.6.18：此前 select 只押 ioCtx（Background 派生，永不触发），
+			// 巡检协程卡住时 goroutine 与状态永久泄漏。
+			e.CancelHealth()
 			return
 		case <-done.C:
 		}

@@ -45,7 +45,7 @@ import (
 //go:embed ui
 var uiFS embed.FS
 
-const Version = "4.6.17"
+const Version = "4.6.18"
 
 type Server struct {
 	e       *engine.Engine
@@ -959,7 +959,10 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	counts, err := s.st.Counts(r.Context(), cfg.MinSize)
 	if err != nil {
-		counts = store.Counts{}
+		// v4.6.18：统计失败不能伪装成空库（与 health 统计同口径）——
+		// 用户看到全零概览会据此触发无意义的全量重扫。
+		writeJSON(w, 500, errorResponse{Error: "读取概览统计失败：" + err.Error()})
+		return
 	}
 	// v1.41.7：概览磁盘只显示授权/配置目录所在卷（trimacl 探测 + 软件内配置）。
 	allowedVols := map[string]bool{}

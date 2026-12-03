@@ -63,6 +63,11 @@ func (r *Runner) runFFmpeg(ctx context.Context, args ...string) ([]byte, []byte,
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err := cmd.Run()
+	// v4.6.18：ffmpeg 被信号杀死（超时/取消）时 stderr 可能为空，
+	// 上层只能报「解码失败」无线索；这里补一条明确原因，日志能看出是被终止的。
+	if err != nil && stderr.Len() == 0 && ctx.Err() != nil {
+		stderr.WriteString("ffmpeg 被终止（" + ctx.Err().Error() + "），无输出")
+	}
 	return stdout.Bytes(), stderr.Bytes(), err
 }
 
@@ -181,12 +186,20 @@ func (r *Runner) ExtractAudio(ctx context.Context, path string, start float64, s
 	if r.FFmpeg == "" {
 		return nil, fmt.Errorf("未找到 ffmpeg")
 	}
-	cctx, cancel := context.WithTimeout(ctx, 120*time.Second)
-	defer cancel()
+	// v4.6.18：超时按窗口缩放——全片窗口钳到 1800s 而超时固定 120s，
+	// 机械盘/高负载 NAS 上解 30 分钟音轨成批超时，重复音频页大面积空结果。
 	if seconds <= 0 {
-		// seconds=0 表示全片（v2.3.0）：不能传 -t 0，但也不能真的读完整片。
 		seconds = maxFullAudioSeconds
 	}
+	timeout := time.Duration(seconds)*time.Second + 60*time.Second
+	if timeout > 300*time.Second {
+		timeout = 300 * time.Second
+	}
+	if timeout < 120*time.Second {
+		timeout = 120 * time.Second
+	}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	args := []string{"-v", "error", "-nostdin"}
 	if start > 0 {
 		// 输入侧 seek 可跳过共享片头，避免只比较开头音频

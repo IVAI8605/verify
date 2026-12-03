@@ -34,7 +34,8 @@ func (s *Server) handleFuzzyGroups(w http.ResponseWriter, r *http.Request) {
 	}
 	groups = sortGroupsQ(groups, r)
 	page := int(intParam(r, "page", 1, 1, 100000))
-	pageSize := int(intParam(r, "page_size", 20, 1, 200))
+	// v4.6.18：与 /api/groups 等统一放宽到 1000（v3.26.0 F2），否则前端按统一契约传 1000 只拿 200 条。
+	pageSize := int(intParam(r, "page_size", 20, 1, 1000))
 	start := (page - 1) * pageSize
 	end := start + pageSize
 	if start > len(groups) {

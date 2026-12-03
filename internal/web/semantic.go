@@ -32,7 +32,8 @@ func (s *Server) handleSemanticGroups(w http.ResponseWriter, r *http.Request) {
 		groups = []store.Group{}
 	}
 	page := int(intParam(r, "page", 1, 1, 100000))
-	pageSize := int(intParam(r, "page_size", 20, 1, 200))
+	// v4.6.18：与 /api/groups 等统一放宽到 1000（v3.26.0 F2）。
+	pageSize := int(intParam(r, "page_size", 20, 1, 1000))
 	start := (page - 1) * pageSize
 	end := start + pageSize
 	if start > len(groups) {

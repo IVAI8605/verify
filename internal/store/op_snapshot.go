@@ -59,15 +59,22 @@ func (s *Store) CreateOpSnapshot(ctx context.Context, kind string) (int64, error
 
 // pruneOpSnapshots 删除 before 之前的快照（先条目后运行记录，避免留下孤儿行）。
 func (s *Store) pruneOpSnapshots(ctx context.Context, before int64) error {
-	// v4.6.17：先删条目再删运行记录的两步此前非原子，中途崩溃会留下孤儿条目行
-	// 随每次崩溃累积；合成单语句，SQLite 保证原子。
-	if _, err := s.db.ExecContext(ctx,
+	// v4.6.18：两条 DELETE 包进一个事务——v4.6.17 只改了注释没包事务，
+	// 中途崩溃仍会留下孤儿条目行。
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck // 提交成功后回滚是空操作
+	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM op_snapshot_item WHERE run_id IN
 			(SELECT id FROM op_snapshot_run WHERE started_at < ?)`, before); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM op_snapshot_run WHERE started_at < ?`, before)
-	return err
+	if _, err := tx.ExecContext(ctx, `DELETE FROM op_snapshot_run WHERE started_at < ?`, before); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // AddOpSnapshotItems 批量写入快照条目。

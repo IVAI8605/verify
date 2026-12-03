@@ -123,6 +123,11 @@ func (e *Engine) RenameGroupTo(ctx context.Context, basePath string, targets []s
 		// 没变的文件被重新排队分析。与 RenameOne 同一口径（AGENTS.md 改名四步模板）。
 		// snap.MarkMoved 仍要在前，索引更新失败时对账才不会误判磁盘移动成功。
 		snap.MarkMoved(t, newPath, opExpectRenamed)
+		// v4.6.18：审计必须在索引更新之前写——索引失败时 continue 会跳过审计，
+		// 已完成的磁盘改名就失去撤销记录（v4.6.16 的顺序是对的，被我上轮挪丢了）。
+		if err := e.st.AddAudit(wctx, store.AuditEntry{TaskID: taskID, Operation: "group_rename", OriginalPath: t, NewPath: newPath}); err != nil {
+			applog.Warn("改名已完成，但操作记录写入失败：%s → %s（%v）", t, newPath, err)
+		}
 		if missing, ierr := e.st.RenameFilePathsBatch(wctx, [][2]string{{t, newPath}}); ierr != nil {
 			// v4.6.17：索引没跟上不能算成功——否则「磁盘已改名、索引还指旧路径」
 			// 被报成完全成功，文件从结果页消失到下次扫描。
@@ -133,9 +138,6 @@ func (e *Engine) RenameGroupTo(ctx context.Context, basePath string, targets []s
 			continue
 		} else if len(missing) > 0 {
 			applog.Info("改名后的文件不在索引中（零字节或尚未扫描）：%s", newPath)
-		}
-		if err := e.st.AddAudit(wctx, store.AuditEntry{TaskID: taskID, Operation: "group_rename", OriginalPath: t, NewPath: newPath}); err != nil {
-			applog.Warn("改名已完成，但操作记录写入失败：%s → %s（%v）", t, newPath, err)
 		}
 		if err := e.st.DropHealthByPath(wctx, t); err != nil {
 			applog.Warn("改名已完成，但旧路径健康记录删除失败：%s（%v）", t, err)

@@ -72,7 +72,9 @@ func (s *Server) handleVideoTagsPost(w http.ResponseWriter, r *http.Request) {
 	// 保存后立即按新规则重算，用户不用额外点一次"重算"才能看到效果
 	count, cerr := s.st.ComputeFileTags(r.Context(), id)
 	if cerr != nil {
-		writeJSON(w, 200, tagSavedWarningResponse{ID: id, OK: true, Warning: "标签已保存，但重算失败：" + cerr.Error()})
+		// v4.6.18：重算失败仍回 200 + ok:true，前端按 ok 判断会以为成功、
+		// 实际界面标签值是旧的。改成 500，让调用方必须处理。
+		writeJSON(w, 500, errorResponse{Error: "标签已保存，但重算失败：" + cerr.Error()})
 		return
 	}
 	writeJSON(w, 200, tagSavedResponse{ID: id, OK: true, Count: count})

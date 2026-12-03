@@ -126,13 +126,6 @@ type tagSavedResponse struct {
 	Count int   `json:"count"`
 }
 
-// tagSavedWarningResponse 是「标签已保存但重算失败」的响应。
-type tagSavedWarningResponse struct {
-	ID      int64  `json:"id"`
-	OK      bool   `json:"ok"`
-	Warning string `json:"warning"`
-}
-
 // tagSavedCountResponse 是「重算完成、只回计数」的响应。
 type tagSavedCountResponse struct {
 	OK    bool `json:"ok"`

@@ -116,12 +116,18 @@ type Engine struct {
 	// manualPause 区分"用户手动暂停"与"闲时任务磁盘让路自动暂停"（v1.32）：
 	// 让路自动恢复不得覆盖用户的手动暂停意图。
 	manualPause atomic.Bool
+	// runnerSigMu/runnerSig 记录当前运行器对应的配置签名（v4.6.18），
+	// 避免每次 RunnerReload 都重跑 ffmpeg 硬件探测。
+	runnerSigMu sync.Mutex
+	runnerSig   string
 	// ioAuto 当前暂停是否由磁盘让路触发（v1.32）。
 	ioAuto atomic.Bool
 	// ioAutoPaused 是让路暂停的独立标志（v4.6.17）：此前让路借用 userPaused，
 	// 用户手动暂停会被静默吞掉（manualPause 没机会置位），恢复后又自己活过来。
 	ioAutoPaused atomic.Bool
-	pauseWake    chan struct{}
+	// tagsRecomputeMu 节流 recomputeGroupTagsAsync（v4.6.18）。
+	tagsRecomputeMu sync.Mutex
+	pauseWake       chan struct{}
 	// pauseMu 保护 pauseWake 的关闭与重建（v3.10.3 改成广播唤醒）。
 	pauseMu  sync.Mutex
 	diskBusy atomic.Bool
@@ -267,6 +273,22 @@ func (e *Engine) migrateFailed(name string, err error) {
 // 会触发 data race；整体换快照后，正在跑的旧任务继续用旧值，新任务拿新值。
 func (e *Engine) RunnerReload() {
 	c := e.cfg.Get()
+	// v4.6.18：重建会重跑 DetectHW（起一个 ffmpeg 进程 + 临时文件，最长 5 秒）。
+	// 视频 worker 每处理一个文件都调本函数，等于每个文件白跑一次探测。
+	// 配置没变就沿用现有快照。
+	sig := c.FFmpeg + "\x00" + c.FFprobe + "\x00" + e.AppDest + "\x00"
+	if c.HardwareDecode {
+		sig += "hw"
+	}
+	e.runnerSigMu.Lock()
+	same := e.runnerSig == sig && e.runner.Load() != nil
+	if !same {
+		e.runnerSig = sig
+	}
+	e.runnerSigMu.Unlock()
+	if same {
+		return
+	}
 	next := video.NewRunner(c.FFmpeg, c.FFprobe)
 	next.UseHW = c.HardwareDecode
 	next.Resolve(e.AppDest)
@@ -712,12 +734,12 @@ func (e *Engine) PauseTasks() {
 
 // ResumeTasks 恢复：从断点继续（扫描/哈希按 size+mtime 失效机制跳过已完成项）。
 func (e *Engine) ResumeTasks() {
+	// v4.6.18：先读有效态再清标志——旧写法清完再判，条件恒真（死代码）。
+	paused := e.userPaused.Load() || e.ioAutoPaused.Load()
 	e.userPaused.Store(false)
 	e.ioAutoPaused.Store(false)
 	e.manualPause.Store(false)
-	// v4.6.17：闸门暂停态跟随「用户暂停 ∪ 让路暂停」的有效态，
-	// 不能无条件 SetPaused(false)——手动暂停还在时会把闸门提前放开。
-	if !e.userPaused.Load() && !e.ioAutoPaused.Load() {
+	if paused {
 		e.guard.SetPaused(false)
 	}
 	// v3.10.3：恢复时广播唤醒所有等待者。旧实现只发一个信号，
@@ -728,7 +750,10 @@ func (e *Engine) ResumeTasks() {
 }
 
 // Paused 返回暂停状态（/api/status 用）。
-func (e *Engine) Paused() bool { return e.userPaused.Load() }
+func (e *Engine) Paused() bool {
+	// v4.6.18：让路暂停期间任务实际冻结在检查点，/api/status 也要如实报暂停。
+	return e.userPaused.Load() || e.ioAutoPaused.Load()
+}
 
 // DuringScan 返回引擎是否正在扫描/分析（v2.5.0）。
 // 用于让 autoprobe 和实时监控在扫描期间临时解除"休眠友好"限制。
@@ -889,6 +914,18 @@ func (e *Engine) resetScanAfterPanic(seq uint64) bool {
 
 // recomputeGroupTags 重算所有参与分组的标签值（v2.7.0）。
 // 单个标签失败只记日志：标签是辅助功能，不能因为它出错让整次扫描看起来失败。
+// recomputeGroupTagsAsync 在释放写锁之后节流重算标签（v4.6.18）。
+// 移动/改名路径在持全局写锁期间同步重算会把所有写接口阻塞到分钟级；
+// 标签值只是展示口径，30 秒节流足够（扫描收尾仍走同步口径）。
+// 必须在 unlock() 之后调用——异步 goroutine 会与测试的临时目录清理竞态。
+func (e *Engine) recomputeGroupTagsAsync() {
+	if !e.tagsRecomputeMu.TryLock() {
+		return // 已有一次在跑或刚跑过
+	}
+	defer e.tagsRecomputeMu.Unlock()
+	e.recomputeGroupTags()
+}
+
 func (e *Engine) recomputeGroupTags() {
 	tags, err := e.st.GetVideoTags(e.baseCtx)
 	if err != nil {

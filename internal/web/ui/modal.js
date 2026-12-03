@@ -286,7 +286,8 @@ function showResultModal(title, items, skipped){
 }
 
 function scrollToGroup(key){
-  const idx = S.groups.findIndex(g => g.key === key);
+  // v4.6.18：虚拟列表按筛选结果建，定位必须用同一口径，否则筛选激活时滚错组。
+  const idx = visibleGroups().findIndex(g => g.key === key);
   const list = $('groupList');
   const v = S.vlist;
   if (idx < 0 || !list || !v) return false;

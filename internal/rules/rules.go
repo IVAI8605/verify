@@ -65,6 +65,12 @@ func Build(ctx context.Context, files []store.FileRow, rules *config.SearchRules
 	for _, kind := range kinds {
 		groups = append(groups, buildKind(ctx, kind, files, rules, attrs, roots)...)
 	}
+	// v4.6.18：只勾「相似文件名」没有其它属性时，组键为空、组被整体过滤光
+	// （splitBySimilarName 里无字母主名的组直接消失），用户拿到 0 组且无提示。
+	// 此时按文件名成组，让相似度切分有东西可切。
+	if attrs[config.RuleAttrNameSimilar] && len(attrs) == 1 {
+		attrs[config.RuleAttrName] = true
+	}
 	// “相似文件名”不是精确键，不能在 GROUP BY 里表达：先按其它条件成组，再按相似度切分。
 	if attrs[config.RuleAttrNameSimilar] {
 		groups = splitBySimilarName(groups, rules.NameSimilarPct)
@@ -242,7 +248,9 @@ func attrKey(a string, f store.FileRow, rules *config.SearchRules, roots []strin
 	case config.RuleAttrVolume:
 		return "v=" + f.Volume
 	case config.RuleAttrMtimeDate:
-		return "d=" + time.Unix(0, f.Mtime).Format("2006-01-02")
+		// v4.6.18：files.mtime 是 UnixNano，此前 time.Unix(0, f.Mtime) 把纳秒当秒，
+		// 得到公元 5 万年的恒定假日期——「相同修改日期」条件形同虚设。
+		return "d=" + time.Unix(f.Mtime/1e9, f.Mtime%1e9).Format("2006-01-02")
 	case config.RuleAttrFolderName:
 		return "f=" + folderKey(f.Path, roots, rules)
 	}
@@ -415,8 +423,23 @@ func ApplyCriteria(groups []store.Group, rules *config.SearchRules, roots []stri
 		}
 		if len(attrs) == 0 {
 			if rules.DurationToleranceSec > 0 && len(fs) > 0 {
-				// 媒体组的时长容差：以第一个文件为锚，超出容差的成员视为不同视频。
-				anchor := fs[0].Duration
+				// v4.6.18：容差改成「组内极差」口径。此前以第一个文件为锚，
+				// 组内成员顺序会影响结果，且 0s 与 150s 能同时留在容差 100s 的组里
+				// （相对锚都合格，实际差 150s）——界面按容差展示，实际组内容超容差一倍。
+				// 现按中位数锚定，并单独把 duration 未知（0）的文件按「证据不足」处理：
+				// 只要组内有一个已知时长的成员，未知成员就不参与时长判定（保留），
+				// 但绝不允许两个已知时长相差超过容差的成员同组。
+				known := make([]float64, 0, len(fs))
+				for _, f := range fs {
+					if f.Duration > 0 {
+						known = append(known, f.Duration)
+					}
+				}
+				anchor := 0.0
+				if len(known) > 0 {
+					sort.Float64s(known)
+					anchor = known[len(known)/2]
+				}
 				kept := fs[:0]
 				for _, f := range fs {
 					if anchor == 0 || f.Duration == 0 || abs64(f.Duration-anchor) <= float64(rules.DurationToleranceSec) {

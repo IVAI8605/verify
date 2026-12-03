@@ -957,13 +957,6 @@ interface TagSavedResp {
   count: number;
 }
 
-/** 后端 tagSavedWarningResponse（3 个字段）。 */
-interface TagSavedWarningResp {
-  id: number;
-  ok: boolean;
-  warning: string;
-}
-
 /** 后端 tagsResponse（1 个字段）。 */
 interface TagsResp {
   tags: StoreVideoTag[];

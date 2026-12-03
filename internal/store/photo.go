@@ -59,9 +59,27 @@ func (s *Store) EnsureImgAlgo(ctx context.Context, version int) (bool, error) {
 // 只看 img_at 有无值的话，同名替换后的文件永远拿旧哈希比对）。
 // 处理失败且文件未变化的行不重试，避免坏文件反复消耗 IO。
 func (s *Store) ImgCandidates(ctx context.Context, limit int) ([]FileRow, error) {
+	// v4.6.18：部分索引 idx_files_img_cand 只对 img_at=0 分支有效——
+	// OR 三项推不出 img_at=0，planner 会弃用索引（EXPLAIN 实测全表扫描）。
+	// 拆两条：未处理批走索引，失配批单独查。
+	out, err := s.imgCandidatesWhere(ctx, `img_at=0`, limit)
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(out)) >= int64(limit) {
+		return out, nil
+	}
+	rest, err := s.imgCandidatesWhere(ctx, `img_at<>0 AND (img_size!=size OR img_mtime!=mtime)`, limit-len(out))
+	if err != nil {
+		return nil, err
+	}
+	return append(out, rest...), nil
+}
+
+func (s *Store) imgCandidatesWhere(ctx context.Context, cond string, limit int) ([]FileRow, error) {
 	rows, err := s.db.QueryContext(ctx, fileCols+` FROM files
 		WHERE status='active' AND ext IN (`+imageExtSQL()+`)
-		AND (img_at=0 OR img_size!=size OR img_mtime!=mtime)
+		AND `+cond+`
 		ORDER BY path LIMIT ?`, limit)
 	if err != nil {
 		return nil, err

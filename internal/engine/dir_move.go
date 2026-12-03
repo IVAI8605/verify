@@ -175,7 +175,13 @@ func (e *Engine) MoveDir(ctx context.Context, srcDir, dstDir string, opts ...OpO
 		}
 	}
 	unlock := e.lockWrites()
-	defer unlock()
+	defer func() {
+		unlock()
+		// v4.6.18：标签重算移到写锁释放之后。
+		if res.Files > 0 {
+			e.recomputeGroupTagsAsync()
+		}
+	}()
 	wctx, cancel := detachCtx(ctx)
 	defer cancel()
 
@@ -234,10 +240,6 @@ func (e *Engine) MoveDir(ctx context.Context, srcDir, dstDir string, opts ...OpO
 		res.Error = "目录已移动、索引已改写，但健康结论前缀改写失败（请重新做一次健康检测或撤销移动）：" + herr.Error()
 	}
 
-	// v4.6.17：整目录移动后目录名来源的标签值过时，标签分组会按旧值聚出假组。
-	if res.Files > 0 {
-		e.recomputeGroupTags()
-	}
 	_ = e.finishOpSnapshot(snap)
 	e.bumpVersion()
 	e.Bus.Publish(Event{Type: "update"})
