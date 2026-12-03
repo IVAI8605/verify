@@ -8,7 +8,7 @@
 | `build-fpk.sh` | 构建 + 打包 + 签名 + 自检 + sha256 + 归档，一条命令 | 构建前核对 6 处版本号，不一致即停；Windows 上 fnpack 1.3.x 硬拦（失败仍返回 0）；归档只在根目录存在时动手，不 mkdir |
 | `build-cli.sh` | 单独构建 verifyctl CLI | 与 build-fpk.sh 同参数口径，别混用 |
 | `quick-check.sh` | 本地门禁：gofmt + vet + 改动包测试 + 文档断言 | Windows 无法编译的包标 SKIP 以 CI 为准；`--all` 跑全部可编译包 |
-| `check-gates-category.sh` | 按类别门禁（G1–G13，缺陷类别固化） | G5 需 Linux 测试二进制，非 Linux 标 SKIP 交 CI |
+| `check-gates-category.sh` | 按类别门禁（G1–G52，缺陷类别固化；末尾 `exit $fail` 必须保留，否则 FAIL 不阻断——G51 自检） | G5 需 Linux 测试二进制，非 Linux 标 SKIP 交 CI；新增门禁务必插在汇总+exit **之前** |
 | `check-agents-md.sh` | 文档断言（版本一致、端口 18898、类型位置等） | 已挂进 quick-check 与 CI |
 | `check-public-safety.sh` | 公开前把关：内网地址/绝对路径/凭据扫描 | 误报写 `.public-safety-allow`；本机真实值放 `.public-safety.local`（不进仓库） |
 | `release-sheet.ps1` | 起草发版验证单（改动文件 + CHANGELOG 条目） | 已存在默认拒绝覆盖，`-Force` 才覆盖 |
