@@ -29,6 +29,14 @@ type GatewayUser struct {
 	Username string
 }
 
+// IsGatewayAdmin 判断请求是否来自统一网关且携带 NAS 管理员身份（v4.8.5 分层鉴权）。
+// 只有网关 Socket 连接（ConnContext 标记）才采信 X-Trim-Isadmin——TCP 直连
+// 即使伪造该头也永远拿不到管理员身份（防端口直连绕过应用密码）。
+func IsGatewayAdmin(r *http.Request) bool {
+	u, ok := GatewayUserFrom(r)
+	return ok && u.IsAdmin
+}
+
 // GatewayUserFrom 仅当请求来自网关 Socket 连接时返回网关转发的用户头，第二返回值为 false
 // 表示「不是网关连接、头不可信」。当前应用保留自身密码鉴权，本函数作为读取点备用，
 // 默认不参与鉴权判定（单用户 NAS 工具，令牌即管理凭据，不引入多用户 Header 鉴权）。

@@ -45,7 +45,7 @@ import (
 //go:embed ui
 var uiFS embed.FS
 
-const Version = "4.8.4"
+const Version = "4.8.5"
 
 type Server struct {
 	e       *engine.Engine
@@ -531,6 +531,12 @@ func (s *Server) csrfGuard(next http.Handler) http.Handler {
 const cookieName = "verify_token"
 
 func (s *Server) authed(r *http.Request) bool {
+	// v4.8.5 分层鉴权（dirvault 同口径）：网关 Socket 连接 + NAS 管理员身份
+	// → 免应用密码（浏览器经 NAS 登录态零口令打开）。TCP 连接没有网关标记，
+	// 即使伪造 X-Trim-Isadmin 头也永远走下面的密码/令牌路径——CLI 无人值守场景不受影响。
+	if IsGatewayAdmin(r) {
+		return true
+	}
 	cfg := s.cfg.Get()
 	if cfg.PasswordHash != "" {
 		if c, err := r.Cookie(cookieName); err == nil && webauth.TokenEqual(c.Value, webauth.PasswordCookieValue(cfg.PasswordHash)) {
