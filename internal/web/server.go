@@ -45,7 +45,7 @@ import (
 //go:embed ui
 var uiFS embed.FS
 
-const Version = "4.6.49"
+const Version = "4.6.50"
 
 type Server struct {
 	e       *engine.Engine
@@ -72,10 +72,6 @@ type Server struct {
 
 	// passwdMu 串行化首次设置/修改访问密码，避免两个并发请求都通过「尚未设置」检查。
 	passwdMu sync.Mutex
-
-	// settingsMu 串行化设置保存的「读旧配置 → 合并字段 → 校验落盘」全过程（v4.6.12）。
-	// 两个标签页并发保存时，后保存者会基于过期快照把对方刚改的字段静默回退。
-	settingsMu sync.Mutex
 
 	// searchIndex 是内存文件名索引（v2.10.0），启动后后台构建，扫描后按需自动重建。
 	searchIndex *search.Index
@@ -838,6 +834,10 @@ func (s *Server) handlePasswordSetup(w http.ResponseWriter, r *http.Request) {
 	s.passwdMu.Lock()
 	defer s.passwdMu.Unlock()
 	cfg := s.cfg.Get()
+	// v4.6.50：Get→Replace 与设置页保存共用 modifyMu——此前不持锁，并发保存
+	// 的后写者用旧快照整体覆盖，PasswordHash 被抹掉、鉴权回退 setup 模式。
+	s.cfg.LockModify()
+	defer s.cfg.UnlockModify()
 	if cfg.PasswordHash != "" {
 		writeJSON(w, http.StatusConflict, errorResponse{Error: "访问密码已设置，请直接登录"})
 		return
@@ -890,6 +890,9 @@ func (s *Server) handlePasswordChange(w http.ResponseWriter, r *http.Request) {
 	s.passwdMu.Lock()
 	defer s.passwdMu.Unlock()
 	cfg := s.cfg.Get()
+	// v4.6.50：同 handlePasswordSetup——Get→Replace 必须持 modifyMu。
+	s.cfg.LockModify()
+	defer s.cfg.UnlockModify()
 	if cfg.PasswordHash != "" && !webauth.VerifyPassword(cfg.PasswordHash, body.CurrentPassword) {
 		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: "当前访问密码不正确"})
 		return

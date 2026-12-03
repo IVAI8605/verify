@@ -4,6 +4,24 @@
 >
 > 以下版本均已通过单元测试与真机冒烟验证，逐次验证记录不随仓库分发。
 
+## v4.6.50（2026-12-03）
+
+### 修复
+
+- **【门禁基础设施缺陷】按类别门禁此前只打印不阻断**：`check-gates-category.sh` 的汇总与 `[ "$fail" -eq 0 ]` 埋在 G13 之后，G14–G50 在其后追加——脚本最后一条命令是 `fi`（恒退出 0），**任何门禁 FAIL 都不影响退出码**，quick-check 的 `if !` 与 CI 都抓不到。实测复现：注入 FAIL 后脚本仍退出 0。这意味着此前多轮的「门禁全绿」只代表「打印了 PASS」，不代表「能阻断」。汇总与 `exit $fail` 已移到文件末尾，新增 G51 自检（脚本末尾必须有 `exit $fail`）。
+- **上轮的假修复（日志轮转）**：v4.6.49 声称「重开失败保留旧句柄续写」——旧句柄在轮转开头已 `Close()`、文件也可能已被 rename 走，续写等于往死句柄写、每次必失败。改为置 `nil`，`flushLocked` 补 `else` 分支把缓冲落 stderr（此前 nil 静默跳过，日志无声消失）。
+- **密码设置两处缺锁**：`handlePasswordSetup`/`handlePasswordChange` 的 Get→Replace 不持 modifyMu——与设置页保存并发时后写者用旧快照整体覆盖，PasswordHash 被抹掉、鉴权回退 setup 模式（局域网任何人可抢设密码）。两处补 `LockModify`。
+- **G50 扩面**：`server.go` 的 LockModify 站点须 ≥3（设置保存 + 两处密码设置 + AddBrowseRoot）；`settingsMu` 死字段删除。
+
+### 门禁
+
+- G50 扩面：配置读-改-写全路径共用 modifyMu（反向验证：站点数=2 → FAIL）。台账 C60。
+- G51 新增：门禁脚本本身必须能阻断（反向验证：删 `exit $fail` → FAIL）。台账 C59。
+
+### 低危记录（不修）
+
+`PollMinutes`/`BrokenAutoIdleMinutes`/`BrokenAutoBatch` 在 Load 宽松路径无钳制（`/api/status` 原样回显）；自动发现用 `/vol*` 通配；`DiscoverAuthorizedRoots` 在全局锁内做文件 IO；`applog.Write` 丢弃时仍返回成功（违约 `io.Writer`）；`EncodeDetails` 单条超 64KB 截断成空；技能同步纯靠手动跑脚本（无仓库↔`$DSH_HOME` 一致性断言）；`rename preview/execute` 的 `preset_id` 未文档化。
+
 ## v4.6.49（2026-12-03）
 
 ### 修复

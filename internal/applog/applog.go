@@ -211,6 +211,10 @@ func (w *Writer) flushLocked() {
 			} else {
 				w.size += int64(n)
 			}
+		} else {
+			// v4.6.50：文件不可用（轮转重开失败）时缓冲落 stderr——
+			// 此前 nil 静默跳过，日志无声消失。
+			fmt.Fprint(os.Stderr, line)
 		}
 		if w.stdout != nil {
 			_, _ = w.stdout.WriteString(line)
@@ -241,9 +245,11 @@ func (w *Writer) rotateLocked() {
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) // #nosec G304 -- 文件名为常量 fileName，目录为已打开的日志目录
 	if err != nil {
-		// v4.6.49：重开失败不能把 file 置 nil——那会让日志只进 stderr 且
-		// verify.log 停更。保留旧句柄续写（虽然可能已轮转走，总比静默停更可查）。
+		// v4.6.50：重开失败只能置 nil——旧句柄此刻已 Close（甚至被 rename 走），
+		// 「保留旧句柄续写」实际是往死句柄写、每次必失败。置 nil 后由 flushLocked
+		// 把缓冲落 stderr，日志不静默丢。
 		w.warnRotate("重新打开日志文件", err)
+		w.file = nil
 		w.size = 0
 		return
 	}

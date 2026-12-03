@@ -347,8 +347,6 @@ else
 	fi
 fi
 
-printf '\n按类别门禁：%d 项通过，%d 项失败\n' "$pass" "$fail"
-[ "$fail" -eq 0 ]
 
 printf '[类别门禁 G14 写锁 defer 不得写在循环体内]\n'
 # 类别（第十四轮审计，高危）：defer 的作用域是函数不是循环——锁的 defer 写在 for
@@ -989,10 +987,28 @@ fi
 printf '[类别门禁 G50 配置读-改-写必须共用一把锁]\n'
 # 类别（第四十一轮审计，中危）：AddBrowseRoot 的 Get→append→Replace 与设置页
 # 保存各用一把锁，并发时后写者基于旧快照覆盖先写者（用户刚保存的设置静默回退）。
+# v4.6.50：handlePasswordSetup/password 两处也要持锁——否则并发保存
+# 会用旧快照整体覆盖，PasswordHash 被抹掉、鉴权回退 setup 模式。
+g50_sites=$(grep -c 's.cfg.LockModify()' internal/web/server.go 2>/dev/null || echo 0)
 if grep -q 'func (m \*Manager) LockModify' internal/config/config.go 2>/dev/null \
-   && grep -q 's.cfg.LockModify()' internal/web/server.go 2>/dev/null \
+   && [ "${g50_sites:-0}" -ge 3 ] \
    && grep -A12 'func (m \*Manager) AddBrowseRoot' internal/config/config.go | grep -q 'modifyMu.Lock'; then
-	ok "配置读-改-写共用 modifyMu"
+	ok "配置读-改-写共用 modifyMu（设置保存 + 两处密码设置 + AddBrowseRoot）"
 else
-	bad "配置读-改-写未共用一把锁（并发保存会 lost update）"
+	bad "配置读-改-写未共用一把锁（并发保存会 lost update）：server.go LockModify 站点数=${g50_sites:-0}"
+fi
+
+
+printf '\n按类别门禁：%d 项通过，%d 项失败\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]
+exit $fail
+printf '[类别门禁 G51 门禁脚本本身必须能阻断]\n'
+# 类别（第四十二轮审计，中危）：汇总 printf 与 [ "$fail" -eq 0 ] 曾埋在文件中部
+# （G13 之后），G14–G50 在其后追加——脚本最后一条命令是 fi（恒退出 0），
+# 任何门禁 FAIL 都不影响退出码，quick-check 的 if ! 与 CI 全部抓不到。
+g51_tail=$(tail -6 scripts/check-gates-category.sh 2>/dev/null)
+if printf '%s\n' "$g51_tail" | grep -q '^exit \$fail'; then
+	ok "门禁脚本末尾 exit \$fail（FAIL 能真正阻断）"
+else
+	bad "门禁脚本没有以 exit \$fail 收尾（FAIL 只打印不阻断）"
 fi
