@@ -701,7 +701,7 @@ async function loadGroups(mode){
   if (pf) { applyPrefetch(pf); return; }
   try {
     const r = /** @type {GroupsResp} */ (await fetchChunk(mode, 1, filters));
-    S.groups = r.groups; S.total = Number(r.total || 0);
+    S.groups = r.groups || []; S.total = Number(r.total || 0);
     S.hasMore = S.groups.length < S.total;
     initSelections();
   } catch(e) {
@@ -719,7 +719,7 @@ async function loadVideo(){
   }
   try {
     const r = /** @type {GroupsResp} */ (await fetchChunk('video', 1, {}));
-    S.groups = r.groups; S.total = Number(r.total || 0);
+    S.groups = r.groups || []; S.total = Number(r.total || 0);
     S.hasMore = S.groups.length < S.total;
     initSelections();
     await loadVideoFailures();
@@ -745,7 +745,7 @@ async function loadIntro(){
   if (pf) { applyPrefetch(pf); return; }
   try {
     const r = /** @type {IntroGroupsResp} */ (await fetchChunk('intro', 1, {}));
-    S.groups = r.groups; S.total = Number(r.total || 0);
+    S.groups = r.groups || []; S.total = Number(r.total || 0);
     S.introAnalyzed = r.analyzed || 0;
     S.introPending = r.pending || 0;
     S.hasMore = S.groups.length < S.total;
@@ -1464,8 +1464,14 @@ async function trimRun(jobs){
   const items = [];
   (r.done || []).forEach(d => items.push({ path: d.path, ok: true, reason: (d.replaced ? '已替换原位 ← ' : '→ ') + d.output }));
   (r.failed || []).forEach(p => { items.push({ path: p, ok: false, reason: r.errors[p] || '失败' }); });
+  // v4.6.37：未处理条目必须可见——闸门冲突/取消时任务不进 done/failed，
+  // 此前「成功 X 失败 Y」把没做的条目掩盖成黑箱（假成功形状）。
+  (r.unprocessed || []).forEach(p => {
+    items.push({ path: p, ok: false, reason: r.errors[p] || '未处理（任务已取消或 ffmpeg 被占用）' });
+  });
+  const unprocessedN = (r.unprocessed || []).length;
   const html = `${previewTable(items)}
-    <div class="hint">成功 ${okCount(items)} 个，失败 ${items.length - okCount(items)} 个。剪除记录见 /api/trim/log；裁剪后的文件会自动重算指纹并重新参与查重。</div>
+    <div class="hint">成功 ${okCount(items)} 个，失败 ${items.length - okCount(items)} 个${unprocessedN ? `（其中 ${unprocessedN} 个未处理，可稍后重试）` : ''}。剪除记录见 /api/trim/log；裁剪后的文件会自动重算指纹并重新参与查重。</div>
     ${skippedSectionHtml(r)}
     <div class="pm-actions"><button class="btn primary" data-act="modal-cancel">关闭</button></div>`;
   setModal('剪除结果', html, null);
@@ -1684,15 +1690,19 @@ async function loadTrash(keepSelection){
   S.loading = true; renderTrash();
   try {
     const r = /** @type {TrashListResp} */ (await api('/api/trash?limit=200'));
-    S.trash = r.items;
+    S.trash = r.items || [];
     S.trashTotal = (typeof r.total === 'number') ? r.total : S.trash.length;
     S.trashCursor = r.next_cursor || '';
+    S.trashLoadFailed = '';
     // v4.6.12：导出备份后触发的刷新要保留勾选，否则用户刚选的条目被清空。
     if (!keepSelection) S.trashSel = new Set();
   } catch(e) {
     toast(e.message, 'err'); S.trash = []; S.trashTotal = 0; S.trashCursor = '';
     // v4.6.15：失败时清勾选，否则 keepSelection 路径会留下已不存在的 id。
     S.trashSel = new Set();
+    // v4.6.37：失败态必须与「隔离区是空的」区分——否则用户以为隔离区被清空，
+    // 可能据此执行清空/永久删除的心智操作。
+    S.trashLoadFailed = e.message || '加载失败';
   }
   finally { S.loading = false; renderTrash('trash'); }
 }

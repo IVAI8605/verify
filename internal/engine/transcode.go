@@ -188,10 +188,10 @@ func (e *Engine) transcodeOne(ctx context.Context, t *TranscodeTask, quality, ma
 	if err != nil {
 		return fmt.Errorf("源文件不存在")
 	}
-	// v4.6.36：转码前做磁盘空间粗查（输出通常不小于源）——ffmpeg 写到
-	// ENOSPC 会把共享卷写满，连带其它应用落盘失败。
-	if err := ensureFreeSpace(filepath.Dir(t.Path), fi.Size()*2); err != nil {
-		return fmt.Errorf("磁盘空间不足（%s）：请清理空间后重试", filepath.Dir(t.Path))
+	// v4.6.37：空间粗查按源大小 1×——CRF 24 的 x265 输出通常明显小于源，
+	// 2× 会把「空间够用」的转码假拒绝（4K 高码率源尤甚）。
+	if err := ensureFreeSpace(filepath.Dir(t.Path), fi.Size()); err != nil {
+		return fmt.Errorf("磁盘空间不足（预计需要 %.1f GB）：请清理空间后重试", float64(fi.Size())/1e9)
 	}
 	// 预期输出时长：用 ffprobe 读源时长（进度分母）
 	srcDur := probeDuration(ctx, e.RunnerSnapshot().FFprobe, t.Path)
@@ -454,14 +454,20 @@ func (e *Engine) TranscodeStartEx(paths []string, quality, maxRes string, opts .
 	}
 
 	go func() {
+		// acquired 记录本 worker 是否持有 ffmpeg 闸门名额（v4.6.37）：
+		// recover 里只有真持有才释放，否则会把别人手里的名额偷掉。
+		acquired := false
 		defer doneGuard("done")
 		// v3.10.8：外层循环负责「运行期间新入队的任务」。异常退出时也必须复位队列，
 		// 否则 running 永远为 true，之后所有任务只排队不执行。
 		defer func() {
 			if r := recover(); r != nil {
-				// v4.6.36：panic 路径也要释放 ffmpeg 闸门——否则 transcodeOne
-				// 一旦 panic，ffmpegGate 永久为 1，之后所有剪除/转码/损坏探测全堵死。
-				e.releaseFFmpegTask()
+				// v4.6.37：只有本 worker 真持有名额时才释放——无条件 release 会
+				// 把别人手里的闸门名额偷掉（acquire 之前 panic、或 release 之后
+				// 收尾前 panic 的窗口）。
+				if acquired {
+					e.releaseFFmpegTask()
+				}
 				e.tq.mu.Lock()
 				e.tq.running = false
 				e.tq.cancel = nil
@@ -530,6 +536,7 @@ func (e *Engine) TranscodeStartEx(paths []string, quality, maxRes string, opts .
 					e.setStatus(t, "failed", "ffmpeg 正被其它任务占用，请稍后再试")
 					continue
 				}
+				acquired = true // acquire（上方）成功后置位，recover 据此释放
 				err := e.transcodeOne(taskCtx, t, quality, maxRes, encoder, func(p float64) {
 					e.tq.mu.Lock()
 					t.Progress = p

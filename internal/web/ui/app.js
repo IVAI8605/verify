@@ -587,6 +587,9 @@ document.addEventListener('scroll', (ev) => {
 window.addEventListener('resize', closeRowContextMenu);
 
 document.addEventListener('click', async (ev) => {
+  // v4.6.37：分发器外层兜底——任一分支的 await 漏了 try/catch 就会变成
+  // unhandled promise rejection：界面无报错、按钮停在中间态，用户以为「点了没反应」。
+  try {
   const el = ev.target.closest('[data-act]');
   if (!el) return;
   const act = el.dataset.act;
@@ -1689,6 +1692,9 @@ document.addEventListener('click', async (ev) => {
       toast('已加入重试队列：' + ids.length + ' 个文件', 'ok');
       await loadVideo();
     } catch(e) { toast(e.message, 'err'); }
+  }
+  } catch(e) {
+    toast(e && e.message ? e.message : '操作失败', 'err');
   }
 });
 

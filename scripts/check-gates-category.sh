@@ -711,3 +711,13 @@ else
 		bad "EqualFold 放行分支跳过冲突判定（两个仅大小写不同的源会互相覆盖）"
 	fi
 fi
+
+printf '[类别门禁 G33 请求封装必须有超时]\n'
+# 类别（第二十六轮审计，中危）：api() 无超时/AbortController——服务端 hang 住时
+# Promise 永不 settle，按钮永远「保存中…」、modalBusy 锁死弹窗。
+g33_body=$(awk '/^async function api\(/,/^}/' internal/web/ui/helper.js || true)
+if printf '%s\n' "$g33_body" | grep -q 'AbortController' && printf '%s\n' "$g33_body" | grep -q 'setTimeout'; then
+	ok "api() 有超时兜底（AbortController + setTimeout）"
+else
+	bad "api() 无超时兜底（服务端 hang 住时 Promise 永不 settle）"
+fi

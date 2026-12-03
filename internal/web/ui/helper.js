@@ -920,33 +920,40 @@ async function api(url, opts){
   const h = new Headers(o.headers || {});
   if (!h.has('X-Requested-With')) h.set('X-Requested-With', 'verify');
   o.headers = h;
-  const r = await fetch(url, o);
-  if (r.status === 401) {
-    // v4.6.22：先读响应体的真实原因。此前一律改写成「需要访问密码」并强制弹登录层，
-    // 结果「当前密码不正确」也被当成会话过期，改密码时会在设置页上盖出登录框。
-    let msg = '需要访问密码';
-    try { const j = await r.json(); if (j && j.error) msg = j.error; } catch(e) {}
-    // 凭据接口（登录/改密）的 401 是「密码不对」，不弹登录层。
-    const credEndpoint = /\/api\/(login|password(\/setup)?)$/.test(url.split('?')[0]);
-    if (!credEndpoint) showLogin(S.authMode);
-    const err = new Error(msg);
-    err.status = 401;
-    throw err;
+  // v4.6.37：请求超时兜底——服务端 hang 住或 TCP stall 时 Promise 永不 settle，
+  // 保存按钮永远「保存中…」、modalBusy 锁死弹窗，用户只能刷新页面。
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 120000);
+  o.signal = o.signal || ctl.signal;
+  try {
+    const r = await fetch(url, o);
+    clearTimeout(timer);
+    if (r.status === 401) throw await makeErr(r, '需要访问密码');
+    const ct = r.headers.get('content-type') || '';
+    if (!r.ok) throw await makeErr(r, '请求失败（' + r.status + '）');
+    if (raw) return r;
+    if (!ct.includes('application/json')) return r;
+    return await r.json();
+  } catch (e) {
+    clearTimeout(timer);
+    // 只有 AbortError 才归为超时；调用方自己传的 signal 中止也走这里，
+    // 同样提示超时是可接受的（用户主动取消的场景极少且文案不误导）。
+    if (e.name === 'AbortError') {
+      const err = new Error('请求超时（120 秒未响应，请检查服务状态）');
+      err.status = 0;
+      throw err;
+    }
+    throw e;
   }
-  const ct = r.headers.get('content-type') || '';
-  if (!r.ok) {
-    let msg = '请求失败（' + r.status + '）';
-    try { const j = await r.json(); if (j.error) msg = j.error; } catch(e) {}
-    // v3.10.13：把状态码挂到 Error 上，调用方需要按 404 / 409 区别降级
-    // （如 facets 无快照时返回 409，要显示「暂不可用」而不是「没有目录」）
+  async function makeErr(r, fallback) {
+    let msg = fallback;
+    try { const j = await r.json(); if (j && j.error) msg = j.error; } catch(e) {}
+    const credEndpoint = /\/api\/(login|password(\/setup)?)$/.test(url.split('?')[0]);
+    if (r.status === 401 && !credEndpoint) showLogin(S.authMode);
     const err = new Error(msg);
     err.status = r.status;
-    throw err;
+    return err;
   }
-  // raw:true 直接给 Response（401/!ok 已在上面统一抛错，不受影响）
-  if (raw) return r;
-  if (!ct.includes('application/json')) return r;
-  return /** @type {Promise<T>} */ (await r.json());
 }
 
 /**
