@@ -11,6 +11,6 @@ os_min_version=1.2.1000
 checkport=false
 ctl_stop=true
 disable_authorization_path=false
-changelog=v4.8.4 验证版：无功能变更，真机验证 ui/config 是否随包走（升级时新包覆盖旧文件）。
+changelog=v4.8.4 本次更新：接入飞牛统一网关——应用中心入口改为 /app/verify（复用 NAS 登录态，不再对外监听端口）；卸载时新增「同时删除应用数据」选项（默认保留数据，重装可续用，勾选才删除）；结果页取消「更多操作」折叠，重新搜索 / 导出 CSV / HTML 报告 / 生成缩略图等操作全部常驻工具栏；本机 CLI 端口仅保留 127.0.0.1:18898 供本机脚本直连。
 desktop_uidir=ui
 desktop_applaunchname=verify.Application
