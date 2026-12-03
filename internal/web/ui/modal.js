@@ -531,17 +531,14 @@ function filtersHtml(kind){
         ${rs.stale ? '<span class="badge warn">结果可能已过期</span>' : ''}
         <span class="hint">${(rs.totals && rs.totals.files || 0).toLocaleString()} 个文件 · 可释放 ${fmtB(rs.totals && rs.totals.waste || 0)}</span>
       </div>
-      <details class="more-ops"${(selTools || introTools || videoTools) ? '' : ''}>
-        <summary>更多操作</summary>
-        <div class="more-ops-body">
-          <button class="btn ghost" data-act="rule-search-again">重新搜索</button>
-          <button class="btn ghost" data-act="rule-search-export" title="导出当前类型与关键字筛选后的快照（CSV）">导出 CSV</button>
-          ${exportTools}
-          <button class="btn ghost" data-act="report" title="生成当前结果的 HTML 报告（在服务端生成，可在浏览器新窗口打开）">HTML 报告</button>
-          <button class="btn" data-act="gen-thumbs">${S.genThumbs?'收起缩略图':'生成缩略图'}</button>
-          ${selTools}${introTools}${videoTools}
-        </div>
-      </details>`;
+      <div class="toolbar" id="moreOpsBar" style="flex-wrap:wrap;gap:6px">
+        <button class="btn ghost" data-act="rule-search-again">重新搜索</button>
+        <button class="btn ghost" data-act="rule-search-export" title="导出当前类型与关键字筛选后的快照（CSV）">导出 CSV</button>
+        ${exportTools}
+        <button class="btn ghost" data-act="report" title="生成当前结果的 HTML 报告（在服务端生成，可在浏览器新窗口打开）">HTML 报告</button>
+        <button class="btn" data-act="gen-thumbs" title="生成或收起结果列表的缩略图">${S.genThumbs?'收起缩略图':'生成缩略图'}</button>
+        ${selTools}${introTools}${videoTools}
+      </div>`;
   }
 }
 

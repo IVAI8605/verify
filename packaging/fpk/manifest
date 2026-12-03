@@ -1,5 +1,5 @@
 appname=verify
-version=4.8.0
+version=4.8.1
 display_name=查重助手
 desc=飞牛 NAS 重复文件清理与实时查重助手：按文件内容精确查重、同名文件分组、视频相似检测、相同片头检测（1–300 秒可调），支持隔离区恢复与 Duplicate Cleaner 兼容 CSV 导出。视频分析复用系统 FFmpeg，可选用 Intel 核显 QSV 硬件解码。仅以专用 package 用户运行，不请求 root；只访问用户在飞牛「系统设置 → 应用」里显式授权的目录；硬件解码需 render 组，失败自动回退软解；Web 端首次启动设置访问密码，密码只存加盐哈希。完整说明见仓库 docs/权限说明.md 与应用内「操作手册 → 权限与隐私」。
 platform=x86
@@ -11,6 +11,6 @@ os_min_version=1.2.1000
 checkport=false
 ctl_stop=true
 disable_authorization_path=false
-changelog=v4.8.0 应用中心提审版本（纳管基线 v4.2.2 起）。接入飞牛统一网关：外部访问走 /app/verify（复用 NAS 登录态），不再监听对外端口（manifest 去 service_port、checkport=false）；保留 127.0.0.1:18898 本地端口供本机 CLI；仅在网关 socket 连接上信任 X-Trim 身份头，TCP 直连不信任。向导不再选端口。升级保留数据目录。
+changelog=v4.8.1 结果页取消「更多操作」折叠：重新搜索 / 导出 CSV / HTML 报告 / 生成·收起缩略图 / 移动 / 繁简转换 / 重新分析全部视频 全部平铺常驻工具栏，不再需要点开折叠找。其余同 v4.8.0（接入飞牛统一网关 /app/verify、上架身份 IVAI8605）。
 desktop_uidir=ui
 desktop_applaunchname=verify.Application

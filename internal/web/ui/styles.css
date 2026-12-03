@@ -870,19 +870,6 @@ th[data-sort-col].sorted[data-sort-dir="-1"]::after{content:' ▼';font-size:var
 .tab[data-minor]{padding-left:var(--space-md);color:var(--color-muted)}
 .tab[data-minor].active{color:var(--color-accent-deep)}
 
-/* 结果页：次要操作收进「更多操作」，主操作（排序/隔离）常驻 */
-.more-ops{margin:0 0 var(--space-xs)}
-.more-ops>summary{
-  cursor:pointer;list-style:none;display:inline-flex;align-items:center;gap:6px;
-  height:32px;padding:0 var(--space-xs);border-radius:var(--radius-input);
-  color:var(--color-muted);font-size:var(--text-sm);user-select:none;
-}
-.more-ops>summary::-webkit-details-marker{display:none}
-.more-ops>summary::before{content:'▸';font-size:var(--text-xs);transition:transform var(--dur-micro) var(--ease-out)}
-.more-ops[open]>summary::before{transform:rotate(90deg)}
-.more-ops>summary:hover{background:var(--color-paper-3);color:var(--color-ink)}
-.more-ops-body{display:flex;flex-wrap:wrap;gap:var(--space-xs);padding:var(--space-xs) 0 var(--space-2xs)}
-
 /* 概览：可释放主数字只统计精确重复，同名单列为「待判断」 */
 .ledger-note{display:flex;flex-wrap:wrap;gap:var(--space-xs) var(--space-lg)}
 .ledger-note .note-line{display:block}
