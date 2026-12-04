@@ -4,6 +4,13 @@
 >
 > 以下版本均已通过单元测试与真机冒烟验证，逐次验证记录不随仓库分发。
 
+## v4.8.7（2026-12-04）
+
+### 改进
+
+- **CLI 自述补确认门槛**：`--help-json` 每条命令新增 `confirm_hint` 字段（机器可读）——write/trigger 类标注「默认 dry-run，加 --yes 才真发」、destructive 标注「双门槛：先 dry-run 拿 confirm_token 再 --yes --confirm-token」。此前脚本/AI 消费 help-json 必须翻文档才知道要不要 --yes（技能文档第 47 行自认的缺口）。全局参数本身（--yes/--url 等）仍由 `verifyctl --help` 文本与技能文档覆盖，不进命令清单。
+- **verifyctl 技能补缺**：`password change`（改密码入口，此前技能空白）、`diag authz`/`auth token`（鉴权诊断）、scan 无 root 参数的说明、events 的 `?token=` 特例、fs/cache/settings/health/retain/sync/report 常用命令索引。
+
 ## v4.8.6（2026-12-04）
 
 ### 修复

@@ -19,7 +19,7 @@ description: 用 verifyctl 命令行操作飞牛 NAS 上的「查重助手（Ver
 - 服务本体：`/vol1/@appcenter/verify/bin/verify --data /vol1/@appdata/verify/data --addr :18898`
 - 默认地址 `http://127.0.0.1:18898`；`--url` 可覆盖（调试实例在 `:18899`）。
 - **全局参数必须放在子命令之前**（`verifyctl --format table groups`，不是 `verifyctl groups --format table`），放后面会解析失败。
-- 认证模式以服务端当前配置为准。**本机实测**：服务是 password 模式（页面设过访问密码），此时 `--token`（含 `access-token.txt` 里的旧令牌）**不通过**，必须用 `--password` 或环境变量 `VERIFY_PASSWORD`。
+- 认证模式以服务端当前配置为准。**本机实测（v4.8.5 起分层鉴权）**：经飞牛统一网关（/app/verify）打开时，NAS 管理员免应用密码；本机直连（CLI/脚本）仍需应用密码，此时 `--token`（含 `access-token.txt` 里的旧令牌）**不通过**，必须用 `--password` 或环境变量 `VERIFY_PASSWORD`。
   ```bash
   export VERIFY_PASSWORD='...'
   verifyctl status
@@ -46,6 +46,8 @@ VERIFY_PASSWORD='密码' verifyctl groups --mode exact
 - `login` 命令只验证密码对不对，**不持久化**凭据——verifyctl 无状态，每次都从 `--password` / `VERIFY_PASSWORD` 取。
 - `password setup` 默认 dry-run（只回 would_do），必须 `--yes` 才真写；`--help-json` 不提这个全局参数，靠实测才知道。
 - v4.8.5 分层鉴权后：浏览器经网关免密码；**CLI/本机脚本必须设密码并每次带凭据**（干净机首次走上面流程）。
+- 改密码（已设过之后）：`verifyctl --password '旧密码' password change --password '新密码' --confirm '新密码' --yes`（不带 current 时服务端按 Basic 凭据校验旧密码）。
+- 鉴权诊断（分层鉴权排查利器）：`verifyctl diag authz`（当前 auth 模式、是否 required）；`verifyctl auth token`（令牌状态）。服务端 401/403 排查先跑这两个。
 
 ## 输出与退出码
 
@@ -85,7 +87,7 @@ verifyctl trash empty --yes --confirm-token <上一步拿到的令牌>
 | 任务 | 命令 |
 | --- | --- |
 | 服务状态/版本 | `verifyctl status` |
-| 触发全量扫描 | `verifyctl scan --yes`（`--mode`、`--quick` 可选） |
+| 触发全量扫描 | `verifyctl scan --yes`（`--mode`、`--quick` 可选；**扫描根目录走配置的 volumes 全卷**，CLI 无 root 参数——想扫指定目录先改配置或用 watch） |
 | 停止扫描/任务 | `verifyctl scan stop --yes`、`verifyctl tasks pause --yes` / `tasks resume --yes` |
 | 重复分组列表 | `verifyctl groups`（`--mode` 过滤、`--page_size`/`--page` 分页——参数名以下划线为准） |
 | 搜文件 | `verifyctl search --q <关键字>`（`--ext`、`--min_size`、`--max_size`、`--sort`/`--order`） |
@@ -98,9 +100,34 @@ verifyctl trash empty --yes --confirm-token <上一步拿到的令牌>
 | 清理计划 | `verifyctl cleanup plans --id 1 --name ... --schedule ...` / `cleanup run --id 1 --yes` |
 | 导出/导入 | `verifyctl export --format json`（CSV/HTML 原样输出）、`verifyctl import --file <路径>`（multipart） |
 | 操作日志 | `verifyctl oplog`（只读）、`oplog clear`（destructive） |
-| 事件流 | `verifyctl events`（SSE，Ctrl+C 退出 0） |
+| 事件流 | `verifyctl events`（SSE，Ctrl+C 退出 0）；**仅此命令接受 `?token=` 查询参数**（EventSource 无法设请求头），其它接口带 token 一律 401 |
+| 文件浏览 | `verifyctl fs list --path <目录>`、`fs roots`（授权根）、`fs mkdir --path <目录>`（write） |
+| 缓存 | `verifyctl cache stats`（只读）、`cache clear --yes`（trigger） |
+| 配置 | `verifyctl settings`（write，改配置先看 dry-run） |
+| 健康检测 | `verifyctl health status` / `health scan --yes` / `health results` / `health trash`（destructive） |
+| 保留偏好 | `verifyctl retain pref stats` / `retain pref apply --yes`（偏好反哺权重） |
+| 多机同步 | `verifyctl sync export` / `sync import --file <路径>` / `sync peers` |
+| 报告 | `verifyctl report`（HTML 报告，write） |
 | 全部命令清单 | `verifyctl --help-json`（134 条，含每个命令的 params/side_effect/confirm_required） |
 | 单命令详情 | `verifyctl <命令> --help-json` |
+
+## 进阶命令（不常用，按需查 `--help-json`）
+
+| 类别 | 命令 | 用途 |
+| --- | --- | --- |
+| 重链接 | `relink preview` / `relink` | 修复断链/重链接文件（write，先 preview） |
+| 空目录 | `emptydir clean`（destructive） | 清理空目录（双门槛） |
+| 文件夹重命名 | `folder_rename preview` / `folder_rename` / `folder_rename undo` | 批量文件夹重命名 |
+| 繁简转换 | `fanjian` / `fanjian undo` | 文件名繁简转换（write） |
+| 视频标签 | `video_tags` / `video_tags add` / `video_tags delete` | 视频标签管理 |
+| 相同片头再分析 | `intro reanalyze`（trigger） | 重新分析片头指纹 |
+| 规则搜索 | `rule-search run/status/cancel/results/facets/export` | 规则搜索（trigger + none） |
+| 健康/索引 | `index repair`（trigger）、`health fix-encoding`（write）、`health prune`（destructive） | 索引修复与健康维护 |
+| 操作快照 | `op-snapshots` / `op-snapshots unfinished` | 查看未完成操作快照（断点续跑） |
+| 导入会话 | `import_session delete`（destructive） | 删除导入会话 |
+| 同步节点 | `sync_peer delete`（destructive） | 删除同步节点 |
+| 监控 | `metrics` / `metric` | 进程指标与前端埋点 |
+| 鉴权诊断 | `diag authz` / `auth token` | 当前 auth 模式、令牌状态 |
 
 ## 拿不准就问 `--help-json`
 

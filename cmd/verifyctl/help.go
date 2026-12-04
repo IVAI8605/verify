@@ -15,6 +15,10 @@ type commandInfo struct {
 	Params          []Param `json:"params"`
 	SideEffect      string  `json:"side_effect"`
 	ConfirmRequired bool    `json:"confirm_required"`
+	// ConfirmHint 是机器可读的确认门槛提示（v4.8.7）：脚本/AI 消费 --help-json 时
+	// 不必再翻文档就知道要不要 --yes / --confirm-token。全局参数本身（--yes/--url 等）
+	// 不在命令清单里，由 verifyctl --help 文本输出与技能文档覆盖。
+	ConfirmHint string `json:"confirm_hint,omitempty"`
 	// 以下为传输声明，供调用方/AI 自描述：哪些参数走 URL 路径段、哪些非 GET 也走查询串、是否 multipart 上传。
 	PathParams  []string `json:"path_params,omitempty"`
 	QueryParams []string `json:"query_params,omitempty"`
@@ -24,7 +28,7 @@ type commandInfo struct {
 // newCommandInfo 由注册项生成自描述条目；description 暂用方法+接口兜底，
 // 待后续任务补独立文案时只需改这里。
 func newCommandInfo(cmd Command) commandInfo {
-	return commandInfo{
+	info := commandInfo{
 		Name:            cmd.Name,
 		Description:     cmd.Method + " " + cmd.Path,
 		Path:            cmd.Path,
@@ -36,6 +40,15 @@ func newCommandInfo(cmd Command) commandInfo {
 		QueryParams:     cmd.QueryParams,
 		Multipart:       cmd.Multipart,
 	}
+	switch cmd.SideEffect {
+	case "write", "trigger":
+		// 默认 dry-run，加 --yes 才真发请求。
+		info.ConfirmHint = "默认 dry-run，加全局参数 --yes 才真发请求"
+	case "destructive":
+		// 双门槛：先 dry-run 拿 confirm_token，再 --yes --confirm-token 回填。
+		info.ConfirmHint = "双门槛：先 dry-run 拿 confirm_token（10–20 分钟有效），再 --yes --confirm-token 回填执行"
+	}
+	return info
 }
 
 // writeCommandList 输出全量命令清单 JSON，供脚本在 --help-json 下自描述。
