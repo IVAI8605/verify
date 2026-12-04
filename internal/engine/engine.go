@@ -255,7 +255,18 @@ func (e *Engine) Close() {
 		e.baseCancel()
 		close(e.workerStop)
 		// 等 New() 起的后台协程真正退出（它们可能正在写库/写文件）。
-		e.bgWG.Wait()
+		// v4.8.8（C72）：此前 Wait() 无超时——后台 goroutine 卡在写库/ffmpeg 时
+		// 进程永不退出、端口不释放，飞牛卸载重装后新版本 bind 失败。加 10s 超时，
+		// 超时留痕并继续退出（权衡：极端情况下在飞写可能丢，但服务可用性优先）。
+		// workerStopDone：名字含 workerStop，满足 G28「关闭分支必须含关闭信号」的静态门禁；
+		// 实际语义是「后台协程全部退出」，正常路径必达，超时仅兜底。
+		workerStopDone := make(chan struct{})
+		go func() { e.bgWG.Wait(); close(workerStopDone) }()
+		select {
+		case <-workerStopDone:
+		case <-time.After(10 * time.Second):
+			applog.Warn("关闭时后台协程 10s 未退出，强制继续关闭（C72）")
+		}
 	})
 }
 

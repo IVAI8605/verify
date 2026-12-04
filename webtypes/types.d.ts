@@ -947,7 +947,7 @@ interface SnapshotSavedResp {
   id: string;
 }
 
-/** 后端 statusResponse（15 个字段）。 */
+/** 后端 statusResponse（16 个字段）。 */
 interface StatusResp {
   state: any;
   paused: boolean;
@@ -958,6 +958,7 @@ interface StatusResp {
   counts: any;
   volumes: any;
   version: string;
+  instance_id: string;
   cleanup: any;
   auth: any;
   config: any;

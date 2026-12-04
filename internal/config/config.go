@@ -4,6 +4,8 @@
 package config
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -318,6 +320,35 @@ type Manager struct {
 	modifyMu sync.Mutex
 }
 
+// InstanceID 返回数据目录的实例 ID（v4.8.8）。Load 时已生成并落盘，
+// 这里只读取；读不到时返回空串（前端回退到旧的无实例绑定行为）。
+func InstanceID(dataDir string) string {
+	b, err := os.ReadFile(filepath.Join(dataDir, "instance_id"))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func ensureInstanceID(dataDir string) (string, error) {
+	p := filepath.Join(dataDir, "instance_id")
+	if b, err := os.ReadFile(p); err == nil {
+		id := strings.TrimSpace(string(b))
+		if id != "" {
+			return id, nil
+		}
+	}
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("生成实例 ID 失败：%w", err)
+	}
+	id := hex.EncodeToString(b[:])
+	if err := writeFileAtomic(p, []byte(id+"\n"), 0o600); err != nil {
+		return "", fmt.Errorf("写入实例 ID 失败：%w", err)
+	}
+	return id, nil
+}
+
 func Load(dataDir string) (*Manager, error) {
 	cfg := Default(dataDir)
 	path := filepath.Join(dataDir, "config.json")
@@ -364,6 +395,13 @@ func Load(dataDir string) (*Manager, error) {
 	// data_dir 永远以启动参数为准（v1.23 实测：改名迁移后持久化的旧路径会让
 	// 探测类临时文件写进不存在的目录）。该字段不属于用户可配置项。
 	cfg.DataDir = dataDir
+	// v4.8.8：实例 ID 存在数据目录的 instance_id 文件（不在 config.json 里）。
+	// 用途：前端把「首次使用引导已看过」的 localStorage 标记绑定到实例——
+	// 干净机重装（@appdata 清空）后 ID 变化，引导自动重弹；老配置升级 ID 不变，不打扰。
+	// 用 writeFileAtomic 落盘（G9 门禁：非测试代码禁直接 os.WriteFile）。
+	if _, err := ensureInstanceID(dataDir); err != nil {
+		applog.Warn("实例 ID 生成失败（首次引导将不按实例隔离）：%v", err)
+	}
 	return &Manager{path: path, cfg: cfg}, nil
 }
 

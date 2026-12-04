@@ -1,7 +1,12 @@
 // v4.5.0：首次使用引导。三步把「选范围 → 扫描 → 看结果并隔离」串起来，
 // 只讲主路径，高级选项留给向导里的「高级模式」。
 // 状态存 localStorage；设置页可随时重新打开（重新打开不算首次，不会改标记）。
-const ONBOARD_KEY = 'verify.onboarded';
+// v4.8.8：引导标记绑定服务端实例 ID——干净机重装（数据目录清空）后 ID 变化，
+// 标记自动失效，引导重新出现；老配置升级 ID 稳定，不打扰。
+let ONBOARD_KEY = 'verify.onboarded';
+function setOnboardInstance(id){
+  ONBOARD_KEY = id ? ('verify.onboarded.' + id) : 'verify.onboarded';
+}
 let onboardStep = 0;
 
 /**

@@ -56,6 +56,10 @@ type statusResponse struct {
 
 	Version string `json:"version"`
 
+	// InstanceID 是数据目录实例的唯一标识（v4.8.8）：干净机重装后变化，
+	// 前端据此把「首次引导已看过」的 localStorage 标记绑定到实例，重装自动重弹。
+	InstanceID string `json:"instance_id"`
+
 	// Cleanup 是清理任务状态摘要。
 	Cleanup any `json:"cleanup"`
 

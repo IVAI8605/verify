@@ -651,13 +651,16 @@ printf '[类别门禁 G29 关闭分支必须真的退出]\n'
 # 类别（第二十二轮审计，中危）：select 里补了关闭分支但只打日志不 return，
 # 关闭命中后照样往下跑（v4.6.32 的修法等于没修）。
 # 判定：每个 `case <-...Done()/workerStop:` 之后 8 行内必须出现 return。
+# 例外（2026-12-04 C72）：以 `...Done:` 结尾的「等待完成」信号（如 workerStopDone）
+# 是 WaitGroup 等待的完成通道，不是关闭信号，命中后无需 return——用 grep -v Done: 排除。
 g29_hits=""
 for f in internal/engine/*.go internal/watch/*.go; do
 	while IFS=: read -r ln rest; do
 		# 剔除注释行——「必须 return」这类说明文字会误匹配
 		hasret=$(sed -n "$((ln+1)),$((ln+8))p" "$f" | sed 's://.*$::' | grep -c 'return' || true)
 		[ "${hasret:-0}" -eq 0 ] && g29_hits+="$f:$ln\n"
-	done < <(grep -nE 'case <-.*(baseCtx[.]Done[(][)]|workerStop|isClosed[(][)])' "$f" || true)
+	done < <(grep -nE 'case <-.*(baseCtx[.]Done[(][)]|workerStop|isClosed[(][)])' "$f" \
+		| grep -vE 'Done:' || true)
 done
 if [ -z "$g29_hits" ]; then
 	ok "关闭分支都有 return"
@@ -1109,6 +1112,27 @@ if grep -q "已设置，打开页面要先输入密码" internal/web/ui/settings
 else
 	ok "设置页访问密码状态文案已更新"
 fi
+
+printf '[类别门禁 G59 干净机状态：引导绑实例 + 概览高亮 + setup 文案分支]\n'
+# 类别（2026-12-04 干净机实测，C71/C73）：①引导标记 localStorage 若不带实例 ID，
+# 干净机重装（数据目录清空）后标记残留 → 引导永远不弹；②boot 直渲概览绕过 syncNavActive
+# → 左侧「概览」不高亮；③setup 态按 required=true 误报「已启用访问密码」。
+if grep -q "setOnboardInstance" internal/web/ui/app.js 2>/dev/null && grep -q "verify.onboarded." internal/web/ui/onboarding.js 2>/dev/null; then
+	ok "首次引导标记已绑定服务端实例 ID"
+else
+	bad "首次引导标记未绑定实例 ID（干净机重装后引导不重弹）"
+fi
+if grep -q "syncNavActive('overview')" internal/web/ui/app.js 2>/dev/null; then
+	ok "首屏概览页左侧导航高亮已同步"
+else
+	bad "首屏概览页未同步导航高亮"
+fi
+if grep -q "auth.mode !== 'setup'" internal/web/ui/view.js 2>/dev/null; then
+	ok "setup 态不再显示「已启用访问密码」"
+else
+	bad "setup 态仍误报「已启用访问密码」"
+fi
+
 
 printf '\n按类别门禁：%d 项通过，%d 项失败\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

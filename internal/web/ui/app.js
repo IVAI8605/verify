@@ -1980,7 +1980,8 @@ async function boot(){
     // 2026-11-08：启动时探一次崩溃残留的改名批次，给左侧导航挂角标；
     // 空数组时无任何可见变化，失败也不弹 toast（不能因为探测失败挡住首屏）
     loadUnfinishedBatches();
-    if (S.tab === 'overview') renderOverview(st);
+    if (st.instance_id && typeof setOnboardInstance === 'function') setOnboardInstance(st.instance_id);
+    if (S.tab === 'overview') { renderOverview(st); syncNavActive('overview'); }
     else await switchTab(S.tab);
     // v4.5.0：首次使用引导（设置里可重新打开）
     if (typeof maybeShowOnboarding === 'function') maybeShowOnboarding();

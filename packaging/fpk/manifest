@@ -1,5 +1,5 @@
 appname=verify
-version=4.8.7
+version=4.8.8
 display_name=查重助手
 desc=飞牛 NAS 上把重复文件清干净的实用工具。<br><b>真正按内容比</b>：先比大小和首尾 4KB，再用 BLAKE3 全量哈希确认，改过名、换过目录的同内容文件照样揪出来，同名但内容不同的不会误报。<br><b>不止普通文件</b>：视频相似、相同片头（1–300 秒可调）、相似图片、重复文件夹、模糊文件名都能分出来。<br><b>删得放心</b>：先移入隔离区，看过确认再彻底删，随时可原路恢复；每次删除都记进操作记录，可查可导出。<br><b>跑得快</b>：大库也不卡，列表虚拟滚动；视频分析用系统 FFmpeg，Intel 核显可开 QSV 硬件解码，没核显自动退回软解。<br><b>结果能带走</b>：导出 CSV（兼容 Duplicate Cleaner 5）或 HTML 报告，Windows 上接着处理。<br><b>权限克制</b>：以专用 package 用户运行，不请求 root，只读你显式授权的目录；首次打开设置访问密码，只存加盐哈希。
 platform=x86
@@ -11,6 +11,6 @@ os_min_version=1.2.1000
 checkport=false
 ctl_stop=true
 disable_authorization_path=false
-changelog=v4.8.7 CLI 自述补确认门槛（help-json 每条命令带 confirm_hint：要不要 --yes/--confirm-token 机器可读）+ 技能补 change/diag authz 等命令文档。包含 v4.8.6 全部更新。
+changelog=v4.8.8 干净机四连修复：首次引导绑定实例（重装自动重弹）、首屏概览导航高亮、setup 态不再误报「已启用访问密码」、退出时端口不释放（bgWG.Wait 加超时）。
 desktop_uidir=ui
 desktop_applaunchname=verify.Application

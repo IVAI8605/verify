@@ -45,7 +45,7 @@ import (
 //go:embed ui
 var uiFS embed.FS
 
-const Version = "4.8.7"
+const Version = "4.8.8"
 
 type Server struct {
 	e       *engine.Engine
@@ -1002,6 +1002,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		vols = append(vols, vi)
 	}
 	writeJSON(w, 200, statusResponse{
+		InstanceID: config.InstanceID(cfg.DataDir),
 		State:      s.e.State(),
 		Paused:     s.e.Paused(),
 		AutoPaused: s.e.AutoPaused(),
