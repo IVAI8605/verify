@@ -11,6 +11,6 @@ os_min_version=1.2.1000
 checkport=false
 ctl_stop=true
 disable_authorization_path=false
-changelog=v4.8.9 …
+changelog=v4.8.9 自 4.2.2 以来按时间顺序重大变更：4.3.0 命令行客户端 verifyctl；4.4.0 安装自选 Web 端口。4.5.0 首次引导 + 术语表；4.5.4 首次启动设访问密码（加盐哈希无明文）。4.6.0 去重默认跳过硬链接；4.6.4–4.6.6 结果页右键菜单与打开电脑位置。4.6.28–4.6.51 修复约 24 项稳定性问题；4.7.0 上架整改。4.8.0 接入统一网关：入口 /app/verify（iframe + Unix Socket，复用 NAS 登录态），不对外监听端口。4.8.5 分层鉴权：网关管理员免应用密码，TCP 密码鉴权不变、伪造头一律 401。验证：真机升级数据保留（18 万行、配置、密码完整）；干净首装、浏览器人工验收、卸载三态均通过。无 root，仅访问授权目录；视频分析用 ffmpeg；无内购、无数据外传。
 desktop_uidir=ui
 desktop_applaunchname=verify.Application
