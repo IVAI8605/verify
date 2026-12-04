@@ -83,6 +83,7 @@
     要么用 omitempty 精确表达「这处不写这个键」。改造时用 `tools/compare_json_keys.py` 核对。
   - 类型声明放 `webtypes/`，**不得放 `internal/web/ui/`**——`ui/` 整个目录被 `go:embed` 内嵌，放进去会把编译期文件打进二进制（`check-agents-md.sh` 断言位置）
   - 仍是**零 npm 运行时依赖**：`node_modules/` 只装 `typescript` 一个 devDependency，不进版本库，不进二进制
+  - **禁止向系统盘 /tmp 放文件**：系统盘仅 32G，/tmp 曾被构建/测试残留写爆。`/tmp/verify-*`、`/tmp/gocache-verify`、`/tmp/vb/` 等仅限一次性验证，用完立即清；长期测试数据与二进制残留一律落 `AI/Verify/cache/` 或 `_外置/归档/Verify/`，不得长期占用系统盘。
   - 前端类型门禁只阻断**真实类型错误**（字段拼错、对象字面量重复键、参数类型不符）；`TS2339`（属性不存在于 HTMLElement/Element）当前是已知噪音，不阻断——因为 `getElementById` 返回类型没有收窄到具体元素类型
   - **改响应结构后必须跑这两条验证**（它们是「零行为变更」的保证）：
     ```bash
