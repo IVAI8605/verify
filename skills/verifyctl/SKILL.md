@@ -131,6 +131,8 @@ verifyctl trash empty --yes --confirm-token <上一步拿到的令牌>
 
 ## 拿不准就问 `--help-json`
 
+- **v4.8.7 起每条命令带 `confirm_hint` 字段**（机器可读）：write/trigger 类为「默认 dry-run，加全局参数 --yes 才真发请求」；destructive 类为「双门槛：先 dry-run 拿 confirm_token，再 --yes --confirm-token 回填」。脚本/AI 消费 help-json 时可直接读这个字段决定要不要确认，不用翻文档。
+
 ```bash
 verifyctl --help-json | jq -r '.[] | "\(.side_effect)\t\(.name)\t\(.method) \(.path)"'
 verifyctl trash delete --help-json   # 单命令的参数表
