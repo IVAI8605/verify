@@ -27,6 +27,26 @@ description: 用 verifyctl 命令行操作飞牛 NAS 上的「查重助手（Ver
   令牌模式仍可用（`--token` / `VERIFY_TOKEN`），但只在服务端还没设密码时用。
 - 密码只进请求头，不落日志、不进 URL；**不要**把密码写进任何会被提交或外发的文件。
 
+## 首次设置访问密码（干净机必读）
+
+全新安装（`/api/status` 返回 `auth.mode=setup`）时，**所有业务接口都拒绝**，必须先设密码：
+
+```bash
+# 1) 设置密码（干净机流程；--yes 跳过 dry-run 确认）
+verifyctl --url http://127.0.0.1:18898 password setup \
+  --password '至少8位' --confirm '再输一遍' --yes
+# → {"ok":true,...}；重复设置会回 409「访问密码已设置，请直接登录」（幂等保护）
+
+# 2) 之后每次调用带凭据（全局参数放子命令前！）：
+verifyctl --password '密码' groups --mode exact --page_size 5
+# 或环境变量（脚本/CI 友好）：
+VERIFY_PASSWORD='密码' verifyctl groups --mode exact
+```
+
+- `login` 命令只验证密码对不对，**不持久化**凭据——verifyctl 无状态，每次都从 `--password` / `VERIFY_PASSWORD` 取。
+- `password setup` 默认 dry-run（只回 would_do），必须 `--yes` 才真写；`--help-json` 不提这个全局参数，靠实测才知道。
+- v4.8.5 分层鉴权后：浏览器经网关免密码；**CLI/本机脚本必须设密码并每次带凭据**（干净机首次走上面流程）。
+
 ## 输出与退出码
 
 - 成功输出统一信封：`{"ok":true,"command":"...","data":{...}}`；错误为 `{"ok":false,"command":"...","error":{"message":"..."}}`（message 是服务端中文原文，原样保留）。
