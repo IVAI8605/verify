@@ -83,7 +83,7 @@
     要么用 omitempty 精确表达「这处不写这个键」。改造时用 `tools/compare_json_keys.py` 核对。
   - 类型声明放 `webtypes/`，**不得放 `internal/web/ui/`**——`ui/` 整个目录被 `go:embed` 内嵌，放进去会把编译期文件打进二进制（`check-agents-md.sh` 断言位置）
   - 仍是**零 npm 运行时依赖**：`node_modules/` 只装 `typescript` 一个 devDependency，不进版本库，不进二进制
-  - **禁止向系统盘 /tmp 放文件**：系统盘仅 32G，/tmp 曾被构建/测试残留写爆。`/tmp/verify-*`、`/tmp/gocache-verify`、`/tmp/vb/` 等仅限一次性验证，用完立即清；长期测试数据与二进制残留一律落 `AI/Verify/cache/` 或 `_外置/归档/Verify/`，不得长期占用系统盘。
+  - **禁止向系统盘 /tmp 放文件**：系统盘仅 32G，/tmp 曾被构建/测试残留写爆。`/tmp/verify-*`、`/tmp/gocache-verify`、`/tmp/vb/` 等仅限一次性验证，用完立即清；长期测试数据与二进制残留一律落 `AI/Verify/cache/` 或 `Y:/归档/Verify/`，不得长期占用系统盘。
   - 前端类型门禁只阻断**真实类型错误**（字段拼错、对象字面量重复键、参数类型不符）；`TS2339`（属性不存在于 HTMLElement/Element）当前是已知噪音，不阻断——因为 `getElementById` 返回类型没有收窄到具体元素类型
   - **改响应结构后必须跑这两条验证**（它们是「零行为变更」的保证）：
     ```bash
@@ -220,14 +220,14 @@ bash scripts/build-fpk.sh
 - **推送需明确授权（2026-11-15 起，硬约束）**：未经用户明确授权，不得把本项目的代码、tag、Release 或安装包推送到 GitHub；建仓、改可见性、上传附件与 `gh release create` 同属推送类动作，一并适用。本地构建、`_外置` 归档、本地备份不受限制。**默认状态是「不发」**，只有用户明确说发，才执行 push / tag / Release / 上传附件——「门禁全绿」「验证通过」都不构成授权
 - 构建统一走 `scripts/build-fpk.sh`（带 `-buildvcs=false`），保证发布前安装的包与最终 tag 附件是同一份、哈希一致。脚本**默认**附带两个本机动作，公开克隆下会自动降级、不影响构建：
   - 跨项目规范检查：默认取仓库上一级的 `_tool/spec-check/check-spec.ps1`，文件存在且 `pwsh` 可用就执行，FAIL 即中止发版；找不到只打一条 WARN（含期望路径）后继续
-  - 归档：默认根为仓库上一级的 `_外置/产物/Verify查重助手`，**仅当该目录已存在**时把包与 `.sha256` 成对放进 `release-v<版本>/`；目录不存在或同名归档已存在时打 INFO / 拒绝覆盖，不会 `mkdir` 出目录树
+  - 归档：默认根为仓库上一级的 `Y:/归档/Verify查重助手`，**仅当该目录已存在**时把包与 `.sha256` 成对放进 `release-v<版本>/`；目录不存在或同名归档已存在时打 INFO / 拒绝覆盖，不会 `mkdir` 出目录树
   - 两者都可用环境变量 `SPEC_CHECK`、`RELEASE_ARCHIVE_ROOT` 覆盖
 - **两级发布节奏（2026-11-15 起，与上一条授权要求配套）**：
-  - **日常迭代只走本地**：改代码 → 同步五处版本号 → `CHANGELOG.md` 新增版本段 → 写 `cache/验证单/v<版本>.md` → `bash scripts/build-fpk.sh` 产出 `dist/verify-X.Y.Z.fpk` → 归档到 `_外置/产物/Verify查重助手/release-vX.Y.Z/` → 本地 commit + 本地打 tag。**不 push、不建 Release**
+  - **日常迭代只走本地**：改代码 → 同步五处版本号 → `CHANGELOG.md` 新增版本段 → 写 `cache/验证单/v<版本>.md` → `bash scripts/build-fpk.sh` 产出 `dist/verify-X.Y.Z.fpk` → 归档到 `Y:/归档/Verify/release-vX.Y.Z/` → 本地 commit + 本地打 tag。**不 push、不建 Release**
   - **重大更新才对外发布一次**：`git push origin main`（不带 `--tags`）→ 只推当前这一版的 tag → 建一个 Release，只挂这一版的 fpk 附件；中间版本的安装包一律不上传
   - **禁止 `git push --tags`**：本地 tag 会累积多版，一条命令就把每个中间版本都变成公开发布页。要发哪版就显式写全：`git push origin main vX.Y.Z`
   - **Release 说明写累积差异**：描述「自上次对外发布基线（如 `v3.26.1`）以来的变更」，按主题合并成几组；不逐条罗列中间版本的 commit 或 CHANGELOG 条目
-  - **本地 tag 与远端 tag 不一致是预期状态**：远端只保留对外发布版的 tag；需要完整版本对照时以 `_外置/产物/Verify查重助手/` 下的 `release-v*` 归档目录为准
+  - **本地 tag 与远端 tag 不一致是预期状态**：远端只保留对外发布版的 tag；需要完整版本对照时以 `Y:/归档/Verify/` 下的 `release-v*` 归档目录为准
   - **飞牛「卸载 → 重装」真机验证只在对外发布的那一版做一次**；日常本地迭代按验证单执行即可
 - 非大版本补丁在本地同样先构建、按验证单做真机冒烟再提交；纯文档或仅文案版本可免重装
 - CHANGELOG 按「新增 / 改进 / 修复 / 升级说明」分组，使用中文
