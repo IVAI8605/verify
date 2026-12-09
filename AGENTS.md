@@ -45,7 +45,7 @@
   | 变更日志 | `CHANGELOG.md` | 新版本段（新增/改进/修复/升级说明，中文分组） |
   | 发布说明 | 无独立文件 | GitHub Release 说明引用 `CHANGELOG.md` 该版本段 |
   | 状态卡 | `项目状态卡.md`（gitignore，不入库） | 当前版本、真机证据 |
-  | NAS 顶层速查 | `DSH/AGENTS.md` §8 | 该项目那行的「当前版本」格 |
+  | NAS 顶层速查 | `DSH/AGENTS.md` §8 | 无需同步：§8 自 2026-12-09 起只放指针，版本以本项目状态卡/README 为准 |
   | 技能文档 | `skills/verifyctl/SKILL.md` | 路径/端口/版本号；改完跑 `install-skill.sh` |
   | 文档索引 | `docs/README.md` | 新文档登记一行 |
   | 根 README | `README.md` | 「当前版本」行 |
