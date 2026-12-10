@@ -280,9 +280,44 @@ function showPreviewModal(title, items, confirmLabel, action){
   setModal(title, html, action);
 }
 
-function showResultModal(title, items, skipped){
+// showResultModal 展示批量操作结果。
+//
+// v4.9.0：这个弹窗被很多操作复用（隔离、恢复、永久删除、清空隔离区、硬链接合并、移动预检）。
+// 权限类失败的「去改飞牛授权」指引只对「移入隔离区」成立——
+// 永久删除失败时还写「没能移入隔离区」会自相矛盾，所以用 op 区分，默认不出指引。
+function showResultModal(title, items, skipped, op){
   // v4.6.0：skipped 是跳过的硬链接（不并入失败），单独成段展示。
-  setModal(title, previewTable(items) + skippedSectionHtml(skipped), null);
+  const permFails = (op === 'trash')
+    ? (items || []).filter(it => !it.ok && isPermissionReason(it.reason))
+    : [];
+  const guide = permFails.length ? readonlyGuideHtml(permFails.length) : '';
+  setModal(title, previewTable(items) + guide + skippedSectionHtml(skipped), null);
+}
+
+// isPermissionReason 判断失败原因是不是「没写权限」这一类。
+//
+// 覆盖仓库里实际会出现的几种文案（engine 各处的中文串），外加内核反上来的英文/只读挂载。
+// 宁可少认也不能把 ENOSPC 之类误判成权限问题——那会把用户引向完全无关的授权操作。
+function isPermissionReason(reason){
+  const r = String(reason || '');
+  // 「没有写权限」是 engine 的 noWritePermMsg 原话，必须原样认，
+  // 否则新加的修复指引在它自己最主要的失败路径上不会显示。
+  return /permission denied|access is denied|read-only file system|operation not permitted/i.test(r)
+      || /不可写|没有写权限|没有修改权限|无法写入|拒绝访问/.test(r);
+}
+
+// readonlyGuideHtml 是「隔离区建不下来」的修复指引。只在移入隔离区失败时出现。
+function readonlyGuideHtml(n){
+  return `<div class="notice" style="margin-top:10px">
+       <b>${n} 个文件因为目录不可写，没能移入隔离区。</b>
+       <div class="hint" style="margin-top:6px">
+         移走文件需要它<b>所在的文件夹</b>可写（隔离区也建在同一块存储上）。
+         只读授权下移动必然失败，扫描和查重不受影响。<br>
+         修复：飞牛「系统设置 → 应用 → 查重助手」→ 把这些文件所在文件夹
+         （或它的上级）的权限改成<b>读写</b>，回来重新操作即可。<br>
+         本次失败的文件都保持原样，没有被移动或删除。
+       </div>
+     </div>`;
 }
 
 function scrollToGroup(key){
@@ -825,6 +860,7 @@ async function tfLoadChildren(node){
   tfRenderTree();
   try {
     const listing = await T.provider(node.path);
+    node.writable = (typeof listing.writable === 'boolean') ? listing.writable : null;
     node.children = listingToNodes(listing);
     node.hasChildren = node.children.length > 0;
     node.children.forEach(c => T.nodeMap.set(c.id, c));
@@ -856,7 +892,14 @@ function tfRenderTree(){
       : (node.hasChildren || !node.loaded
         ? `<span class="tf-caret" data-act="tf-expand" data-id="${esc(node.id)}">${spinning?'⋯':(expanded?'▾':'▸')}</span>`
         : `<span class="tf-caret empty"></span>`);
-    const badge = isExcl ? `<span class="badge warn">已排除</span>` : (pickedItem ? `<span class="badge good">已选</span>` : '');
+    // v4.9.0：只读徽标在这里只是「已经探测过」的补充显示；
+    // 主提示发生在用户点 › 加入时（那时才值得为一次 create+unlink 付代价）。
+    const roBadge = node.writable === false
+      ? `<span class="badge warn" title="该目录只读：扫描可以，但隔离区要建在这里，移入隔离区/健康清理会失败。需要到飞牛「系统设置 → 应用 → 查重助手」授予读写权限。">只读</span>`
+      : '';
+    const badge = isExcl
+      ? `<span class="badge warn">已排除</span>`
+      : ((pickedItem ? `<span class="badge good">已选</span>` : '') + roBadge);
     rows.push(`<div class="tf-row${sel}${picked}${isExcl?' excl':''}" data-act="tf-row" data-id="${esc(node.id)}" data-path="${esc(node.path)}" style="padding-left:${8+depth*16}px">
       ${caret}<span class="tf-ico">${tfFolderSvg}</span><span class="tf-name" title="${esc(node.path)}">${esc(node.name)}</span>${badge}
     </div>`);
@@ -885,19 +928,46 @@ function tfUpdateButtons(){
   if (rem) rem.disabled = T.rightSel.size === 0;
 }
 
+// tfAdd v4.9.0：加入扫描范围。加入时探一次可写性（用户点一次 › 只探一个目录），
+// 只读就当场提示「能扫不能隔离」，别等用户点了「移入隔离区」才失败。
+// 探测是异步的，但加入本身必须同步完成（点一下就该进去），所以先加入、再异步补提示。
 function tfAdd(node){
   if (!node) return;
   const p = normPath(node.path);
   if (node.locked) { toast(node.reason || '该目录无访问权限——请先在飞牛系统设置中授权', 'err'); return; }
   if (tfIsPicked(p)){ toast('该路径已在已选列表中', 'warn'); return; }
+  const known = (typeof node.writable === 'boolean') ? node.writable : null;
   T.selected.push({ id:node.id, path:p, name:node.name, exclude:false, protect:false });
   T.leftSel = null;
   tfRenderTree(); tfRenderList(); tfUpdateButtons();
+  // 已知只读 → 直接说；未知（树里的子目录）→ 先加入，再补一次单点探测。
+  if (known === false) { toastReadonlyDir(p); return; }
+  if (known === null) {
+    fsProbeWritable(p).then(w => { if (w === false) toastReadonlyDir(p); }).catch(() => {});
+  }
 }
 
 // tfAddManual v3.5.3：把粘贴的已授权路径作为顶层节点插入目录树。
 // 与设置页目录选择器的“粘贴后转到”共用同一个 /api/fs/list 授权探测逻辑，
 // 直达飞牛只授权子目录、自动发现看不到的场景。
+// fsProbeWritable v4.9.0：单次探测某个目录是否可写。
+//
+// 为什么不在列举里逐子目录探：几千子目录的目录会放大成几千次 create+unlink，
+// 拖慢列举、还会经 inotify 把 0 字节探针写进索引（实时监控开着时甚至触发补扫）。
+// 所以只在「用户真的要加入这个目录」时探一次。
+// 返回 true / false / null（判断不了）。
+async function fsProbeWritable(path){
+  try {
+    // 必须走 apiURL()：页面在 /app/verify 网关入口下时，裸 fetch('/api/...')
+    // 会打到 NAS 根被统一网关拦下，探测恒失败 → 徽标和提示全部静默消失。
+    const res = await fetch(apiURL('/api/fs/writable?path=' + encodeURIComponent(path)));
+    if (!res.ok) return null;
+    const j = await res.json();
+    // 项目规范：值是布尔才算判定；null/undefined 一律当「判断不了」，不显示标记。
+    return (typeof j.writable === 'boolean') ? j.writable : null;
+  } catch(e) { return null; }
+}
+
 async function tfAddManual(path){
   // v3.7.2：格式校验先行，权限由 provider（/api/fs/list）做真实授权探测（P-20）
   const raw = String(path || '').trim();
@@ -913,8 +983,30 @@ async function tfAddManual(path){
   }
   try {
     const listing = await T.provider(p);
+    // v4.9.0：粘贴的目录本身不可读时，/api/fs/list 返回的是 locked 成功响应（不是错误）。
+    // 旧实现把它当正常目录插进树里，用户看到一片空白却没有任何提示，
+    // 反复重试也不知道是「没授权」还是「加错了」——新用户最常卡在这里。
+    if (listing.locked) {
+      const why = listing.reason || '该目录当前不可访问';
+      // v4.9.0：locked 的原因不止「未授权」。WebDAV/云盘挂载会被飞牛授权机制明确拒绝，
+      // 那种情况再去引导用户「授权」是纯误导——reason 已经说清原因，只转述不追加。
+      const notByAuth = /WebDAV|云盘|挂载/i.test(why);
+      const tail = notByAuth ? '' : '\n请到飞牛「系统设置 → 应用 → 查重助手」把该目录授权给本应用，授权后重新粘贴。';
+      toast('无法打开 ' + p + '：' + why + tail, 'err', 8000);
+      return;
+    }
+    // 可写性只在这一层可以免费拿到（后端对当前目录探了 1 次）。
+    const writable = (typeof listing.writable === 'boolean') ? listing.writable : null;
+    if (!(listing.entries || []).length && writable !== false) {
+      // 能进但空目录：如实说明，别让用户以为卡住了。
+      // 只读时不弹这条（下面会弹更关键的权限提示），避免两条 toast 互相盖掉。
+      toast('该目录可访问，但没有子目录（' + p + '）。确认这是要扫描的文件夹吗？', 'warn', 6000);
+    }
+    if (writable === false) {
+      toastReadonlyDir(p);
+    }
     const node = {
-      id: p, name: p.split('/').pop() || p, path: p, loaded: true,
+      id: p, name: p.split('/').pop() || p, path: p, loaded: true, writable,
       children: listingToNodes(listing), hasChildren: (listing.entries || []).length > 0
     };
     node.children.forEach(c => T.nodeMap.set(c.id, c));
@@ -928,6 +1020,14 @@ async function tfAddManual(path){
   } catch (e) {
     toast('该路径不可用：' + (e.message || '未在飞牛系统设置中授权'), 'err');
   }
+}
+
+// toastReadonlyDir 统一「这个目录只读，能扫不能隔离」的说明。
+// v4.9.0：隔离区默认建在扫描根下（同卷移动不跨盘），所以扫描根必须可写。
+function toastReadonlyDir(path){
+  toast('「' + (path.split('/').pop() || path) + '」只读：扫描和查重正常，但移入隔离区 / 健康清理会失败'
+    + '（移走文件需要这个文件夹可写）。\n需要清理功能就去飞牛「系统设置 → 应用 → 查重助手」把它改成读写权限。',
+    'warn', 9000);
 }
 
 function tfManualGo(){

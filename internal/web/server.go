@@ -272,6 +272,7 @@ func (s *Server) Handler() http.Handler {
 	// v3.11.0：历史写操作快照（只读，不触发文件操作）。
 	mux.HandleFunc("/api/op-snapshots", s.auth(s.handleOpSnapshots))
 	mux.HandleFunc("/api/fs/list", s.auth(s.handleFSList))
+	mux.HandleFunc("/api/fs/writable", s.auth(s.handleFSWritable))
 	mux.HandleFunc("/api/fs/roots", s.auth(s.handleFSAddRoot))
 	mux.HandleFunc("/api/diag/authz", s.auth(s.handleDiagAuthz))
 	mux.HandleFunc("/api/fs/mkdir", s.auth(s.handleFSMkdir))
@@ -2413,6 +2414,8 @@ func (s *Server) handleFSList(w http.ResponseWriter, r *http.Request) {
 		Reason:       list.Reason,
 		HiddenLocked: list.HiddenLocked,
 		Truncated:    list.Truncated,
+		// 只对「当前正在看的这一个目录」探测一次可写性，不逐子目录探。
+		Writable: list.Writable,
 	}
 	for _, en := range list.Entries {
 		out.Entries = append(out.Entries, fsListEntryResponse{
@@ -2420,6 +2423,40 @@ func (s *Server) handleFSList(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	writeJSON(w, 200, out)
+}
+
+// handleFSWritable 探测单个目录是否可写（GET /api/fs/writable?path=...）。
+//
+// 为什么单独一个接口：隔离区默认建在扫描根下，所以「加进扫描范围的那一刻」
+// 就该告诉用户这个目录能不能隔离；但列举接口不能逐子目录探测
+// （几千子目录 = 几千次 create+unlink，还会经 inotify 把探针写进索引）。
+// 前端在用户点「› 加入」时调一次，探测次数等于用户实际加入的目录数。
+func (s *Server) handleFSWritable(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, errorResponse{Error: "请求方法不支持"})
+		return
+	}
+	path := strings.TrimSpace(r.URL.Query().Get("path"))
+	if path == "" {
+		writeJSON(w, 400, errorResponse{Error: "缺少 path 参数"})
+		return
+	}
+	roots := s.browseRoots()
+	path = filepath.Clean(path)
+	if !pathUnderRoots(path, roots) {
+		if !fsbrowse.AuthorizedPath(path) {
+			writeJSON(w, http.StatusForbidden, errorResponse{Error: "该路径未在飞牛系统设置中授权，或不是本地存储目录"})
+			return
+		}
+		roots = append(roots, path)
+	}
+	writable, ok := fsbrowse.WritableIn(roots, path)
+	if !ok {
+		writeJSON(w, 400, errorResponse{Error: "目录不在允许范围内"})
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, fsWritableResponse{Path: path, Writable: writable})
 }
 
 // handleFSAddRoot 记住用户手动输入且验证通过的授权目录（POST，带 CSRF 校验）。

@@ -188,9 +188,21 @@ type fsListResponse struct {
 	// Locked 表示当前目录本身不可读，返回体仍然完整（含 roots）。
 	Locked bool   `json:"locked,omitempty"`
 	Reason string `json:"reason,omitempty"`
+	// Writable v4.9.0：当前这个目录本身可写吗（只在 path 非空时探测）。
+	// 隔离区建在扫描根下，只读目录能扫不能隔离；nil 表示判断不了。
+	Writable *bool `json:"writable,omitempty"`
 	// HiddenLocked 是入口视图里被收起的未授权卷根数量。
 	HiddenLocked int  `json:"hidden_locked,omitempty"`
 	Truncated    bool `json:"truncated,omitempty"`
+}
+
+// fsWritableResponse 是 GET /api/fs/writable 的响应。
+//
+// 只回答一个问题：这个目录能不能写入（隔离区要建在它下面）。
+// Writable 为 nil 表示判断不了（目录不存在/磁盘满/句柄耗尽等），前端不显示标记。
+type fsWritableResponse struct {
+	Path     string `json:"path"`
+	Writable *bool  `json:"writable"`
 }
 
 // addBrowseRootReq 是 POST /api/fs/roots 的请求体。

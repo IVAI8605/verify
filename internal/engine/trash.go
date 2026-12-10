@@ -5,12 +5,15 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -298,7 +301,16 @@ func (e *Engine) trashFilesNoLock(ctx context.Context, paths []string, groups []
 	// v3.10.5：动手前给本次涉及的文件拍快照，结束后核对磁盘实际状态。
 	snap := e.beginOpSnapshot(ctx, "trash", paths)
 	now := time.Now()
+	dirCache := make(map[string]cacheVerdict)
 	for i, p := range paths {
+		// v4.9.0：源目录只读时移动必然失败，提前拦截并给出可照做的提示。
+		// 只读授权下不拦的话，会先复制到兜底隔离区、再因删不掉源而要回滚。
+		if ok, why := dirWritableCached(filepath.Dir(p), dirCache); !ok {
+			res.Failed = append(res.Failed, p)
+			res.Errors = append(res.Errors, why)
+			snap.Skip(p, "源目录不可写")
+			continue
+		}
 		// v4.0.1（安全审查 问题2）：请求被取消（用户关页面/点停止）时，剩余条目根本没处理，
 		// 不能继续调 checkTrashPath（它会因 GetFileByPath 失败而误报「索引中不存在该文件」）。
 		// 这里主动中断，把剩余项按「未处理」计数，并 SkipPending 避免事后对账误报。
@@ -411,6 +423,61 @@ func (e *Engine) rollbackTrashRecord(snap *OpSnapshot, p, dst string, addErr err
 	return true, "已回滚"
 }
 
+// noWritePermMsg 是源目录不可写时给用户的唯一提示。
+//
+// 措辞要点（v4.9.0）：
+//   - 说的是「文件所在文件夹」而不是「扫描根」——只读的往往是某个子目录，
+//     让用户去改扫描根是无效指令（文件名所在目录才是 unlink 的作用对象）；
+//   - 「没有写权限」这五个字必须原样出现：前端 isPermissionReason 按文案识别，
+//     换成别的说法就认不出来，新加的修复指引会恒不显示（2026-12-11 审查实测）。
+const noWritePermMsg = "所在文件夹没有写权限，文件移不走：请到飞牛「系统设置 → 应用 → 查重助手」" +
+	"把这个文件夹（或它的上级）的权限改成读写，再重新操作" +
+	"（扫描/查重不受影响，只有移入隔离区、改名这类写操作需要）"
+
+// sourceDirWritable 判断源文件所在目录是否可写，返回「能否动手」与拒绝原因。
+//
+// 隔离 = 把文件从源目录移走，删目录项需要父目录 w+x，所以源目录必须可写；
+// 只读授权下先复制到别处也删不掉源文件，只会白跑一遍再回滚。
+//
+// 只有明确的权限类错误才算「不可写」：ENOSPC/EMFILE/EIO 之类同样建不出探针，
+// 但把它们报成「去改飞牛授权」会让用户改完授权仍然失败。
+func sourceDirWritable(dir string) (bool, string) {
+	f, err := os.CreateTemp(dir, ".verify-wcheck-*")
+	if err != nil {
+		switch {
+		case errors.Is(err, fs.ErrPermission), errors.Is(err, syscall.EROFS):
+			return false, noWritePermMsg
+		default:
+			// 判断不了就放行，让真正的移动操作自己报错（比误报权限问题诚实）。
+			return true, ""
+		}
+	}
+	name := f.Name()
+	cerr := f.Close()
+	rerr := os.Remove(name)
+	if cerr != nil && rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+		return true, ""
+	}
+	return true, ""
+}
+
+// dirWritableCached 按目录缓存可写性判定。
+// 批量隔离几千个文件时同一目录只探一次，避免几千次 create+unlink。
+func dirWritableCached(dir string, cache map[string]cacheVerdict) (bool, string) {
+	if v, ok := cache[dir]; ok {
+		return v.ok, v.why
+	}
+	ok, why := sourceDirWritable(dir)
+	cache[dir] = cacheVerdict{ok: ok, why: why}
+	return ok, why
+}
+
+// cacheVerdict 是目录可写性探测结果（含拒绝原因，供逐条错误说明）。
+type cacheVerdict struct {
+	ok  bool
+	why string
+}
+
 func (e *Engine) buildTrashPath(vol, orig string, now time.Time) (string, error) {
 	rel, err := filepath.Rel(vol, orig)
 	if err != nil || strings.HasPrefix(rel, "..") {
@@ -420,6 +487,10 @@ func (e *Engine) buildTrashPath(vol, orig string, now time.Time) (string, error)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		// v3.10.12（P2-02）：隔离区所在卷只读 / 权限不足时，原生错误是英文的
 		// 「mkdir ...: Access is denied.」，按项目规范补中文描述再返回。
+		//
+		// v4.9.0 曾把这里兜底到应用数据目录，已回滚：
+		// 兜底会把用户文件搬进 @appdata/verify，而卸载脚本在「同时删除应用数据」
+		// 时会 rm -rf 整个目录——待恢复的文件会被永久删除。隔离区必须留在用户卷上。
 		return "", fmt.Errorf("创建隔离目录失败（%v）", err)
 	}
 	base := filepath.Base(rel)

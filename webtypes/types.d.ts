@@ -312,7 +312,7 @@ interface FsListEntryResp {
   reason?: string;
 }
 
-/** 后端 fsListResponse（8 个字段）。 */
+/** 后端 fsListResponse（9 个字段）。 */
 interface FsListResp {
   path: string;
   parent: string;
@@ -320,8 +320,15 @@ interface FsListResp {
   entries: FsListEntryResp[];
   locked?: boolean;
   reason?: string;
+  writable?: any;
   hidden_locked?: number;
   truncated?: boolean;
+}
+
+/** 后端 fsWritableResponse（2 个字段）。 */
+interface FsWritableResp {
+  path: string;
+  writable: any;
 }
 
 /** 后端 groupsDisabledResponse（3 个字段）。 */

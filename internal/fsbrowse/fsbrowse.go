@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -38,6 +39,17 @@ type Listing struct {
 	// 但返回结构完整（含 roots），供「手动输入路径」继续操作。
 	Locked bool   `json:"locked,omitempty"`
 	Reason string `json:"reason,omitempty"`
+	// Writable v4.9.0：当前这个目录本身可写吗（只在 path 非空时探测）。
+	//
+	// 隔离区默认建在各自扫描根下（扫描根/.verify-trash，同卷移动不跨盘），
+	// 所以「移入隔离区 / 健康清理 / 空目录清理」都要求扫描根可写；
+	// 飞牛授权常常只给读权限——扫描正常、隔离必然失败。
+	// 这里只探「当前正在看的这一个目录」，不逐个子目录探：
+	// 逐个子目录探测在几千子目录的目录上会放大成几千次 create+unlink，
+	// 既拖慢列举，又会经 inotify 把 0 字节探针写进索引。
+	// 用户真要加入某个子目录时，前端另调 /api/fs/writable 单独探一次。
+	// nil 表示判断不了（目录不存在/磁盘满等），前端不显示标记。
+	Writable *bool `json:"writable,omitempty"`
 	// HiddenLocked v1.33：入口视图中被收起的未授权卷根数量——顶层不再固定列出
 	// 全部 /vol*（未授权的卷对用户只是噪音），仅提示"另有 N 个未授权卷根"。
 	HiddenLocked int `json:"hidden_locked,omitempty"`
@@ -200,7 +212,10 @@ func List(roots, shortcuts []string, path string) (Listing, error) {
 			parent = p
 		}
 	}
-	return Listing{Path: dir, Parent: parent, Roots: roots, Entries: entries, Truncated: truncated}, nil
+	return Listing{
+		Path: dir, Parent: parent, Roots: roots, Entries: entries, Truncated: truncated,
+		Writable: dirWritable(dir), // 只探当前目录，1 次
+	}, nil
 }
 
 // listSubdirs 分批读取子目录名（只保留目录），最多收集 max 个。
@@ -311,4 +326,76 @@ func Mkdir(roots []string, parent, name string) (string, error) {
 		return "", fmt.Errorf("新建文件夹失败（%v）", err)
 	}
 	return target, nil
+}
+
+// dirWritable 探测当前进程能否在 dir 下创建条目。
+//
+// 不查权限位：飞牛授权走 trimacl/ACL，权限位和「本进程实际能不能写」经常对不上，
+// 而这里要回答的正是「隔离区能不能建在这个扫描根下」这个具体问题——
+// 唯一可靠的判据是真写一次。
+//
+// 只对「当前正在浏览/准备加入」的那一个目录调用，由调用方控制次数：
+// 逐个子目录探测会在几千子目录的目录上放大成几千次 create+unlink，
+// 既拖慢列举，又会经 inotify 把探针写进索引（详见 List 的调用点注释）。
+//
+// 探针用 os.CreateTemp 的随机后缀：并发列举同一目录时不会撞名，
+// 进程中途被杀留下的残留也不会让该目录永久判成只读。
+//
+// 残留探针是 0 字节文件，会被扫描/健康检测当成「空文件」——
+// 所以 engine 侧用 isVerifyProbeFile 按前缀跳过它们（两边前缀必须一致）。
+// 返回 nil 表示「判断不了」（目录不存在/不是目录/磁盘满/句柄耗尽等），
+// 前端据此不显示标记，避免把 ENOSPC 之类误报成「未授权」。
+func dirWritable(dir string) *bool {
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		return nil
+	}
+	yes, no := true, false
+	f, err := os.CreateTemp(dir, ".verify-wtest-*")
+	if err != nil {
+		if errors.Is(err, fs.ErrPermission) || isReadOnlyFS(err) {
+			return &no
+		}
+		// ENOSPC / EMFILE / EIO …：不是权限问题，不下结论
+		return nil
+	}
+	name := f.Name()
+	// 写成功即「可写」；关句柄与删探针失败都不改变结论。
+	if cerr := f.Close(); cerr != nil {
+		removeProbe(name)
+		return &yes
+	}
+	removeProbe(name)
+	return &yes
+}
+
+// removeProbe 删掉可写性探针。
+//
+// 探针是 0 字节文件，一旦残留会被扫描入库、并在健康检测里被当成「空文件」报给用户。
+// 所以这里尽力清理；万一残留，engine 的 isVerifyProbeFile 会按前缀跳过。
+func removeProbe(path string) {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		// 删不掉是噪音不是错误：预置的前缀会让扫描侧忽略它。
+		return
+	}
+}
+
+// WritableIn 校验 path 在 roots 允许范围内后，探测它是否可写。
+//
+// 供「把目录加入扫描范围」那一刻做一次性检查：用户点一次 › 只探一个目录，
+// 不像列举那样按子目录数量放大。返回的 ok 为 false 表示路径不在允许范围。
+func WritableIn(roots []string, path string) (writable *bool, ok bool) {
+	dir, ok := resolveWithin(roots, path)
+	if !ok {
+		return nil, false
+	}
+	return dirWritable(dir), true
+}
+
+// isReadOnlyFS 判断错误是不是「只读文件系统」（EROFS）。
+//
+// 不用 syscall.EROFS：那个常量在 Windows 目标下不存在，而本包要跨平台编译。
+// 只读挂载上 O_CREAT 返回的就是它，必须与 EACCES/EPERM 一样判定为「不可写」，
+// 否则只读挂载会被当成「判断不了」，前端不显示只读标记。
+func isReadOnlyFS(err error) bool {
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), "read-only file system")
 }

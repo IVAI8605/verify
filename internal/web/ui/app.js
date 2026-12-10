@@ -257,6 +257,11 @@ async function switchTab(name){  // v3.8.0：旧结果标签统一映射到「�
 }
 
 async function refreshView(){
+  // v4.9.0：向导（新建查重流程）渲染在 #view 里，而概览页的后台刷新约 1.5s 一次。
+  // 旧实现无条件 renderOverview()，用户刚点「新建查重」，向导就在 1 秒内被冲掉——
+  // 新用户第一次用就卡在这里，且看不出发生了什么。
+  // 向导打开时只刷新状态数据，不动视图；S.wizard 清空后（流程结束/取消）恢复常态。
+  if (S.wizard && S.tab === 'overview') { await refreshStatus(); return; }
   if (S.tab === 'overview') { const st = await refreshStatus(); renderOverview(st); }
   else if (S.tab === 'help') renderHelp();
   // v3.10.0 UI-01：合并结果页补进刷新入口，否则 SSE 全页签刷新会误走 loadGroups('results')

@@ -293,7 +293,20 @@ func (e *Engine) transcodeOne(ctx context.Context, t *TranscodeTask, quality, ma
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, e.RunnerSnapshot().FFmpeg, args...) // #nosec G204 -- 参数为常量与受管路径
-	stderr, _ := cmd.StderrPipe()
+	// v4.9.0：ffmpeg 退出后强制收尾 I/O。
+	//
+	// 实测（2026-12-11）：QSV 初始化失败时 ffmpeg 主进程已经退出、ps 里看不到它，
+	// 但 cmd.Wait() 一直不返回——因为它还在等 stderr pipe 读到 EOF，而某个
+	// 继承了该 fd 的子进程/线程没关写端。结果是任务永远停在 running、progress 0，
+	// ffmpeg-exclusive 独占槽也一直不释放，之后所有视频功能（转码/分析/裁剪）全部被挡；
+	// 只有重启应用或调 cancel（触发 context 取消）才能解开。
+	// WaitDelay 是 Go 1.20 为此提供的机制：进程退出后最多再等这么久就关掉 pipe。
+	cmd.WaitDelay = 10 * time.Second
+	stderr, perr := cmd.StderrPipe()
+	if perr != nil {
+		// 旧实现忽略了这个错误：拿不到 stderr 就收不到进度与失败原因。
+		return fmt.Errorf("无法读取 ffmpeg 输出（%v）", perr)
+	}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("启动 ffmpeg 失败：%w", err)
 	}
@@ -331,11 +344,51 @@ func (e *Engine) transcodeOne(ctx context.Context, t *TranscodeTask, quality, ma
 			progress(p)
 		}
 	}()
-	if err := cmd.Wait(); err != nil {
+	// v4.9.0：等 ffmpeg 结束，但**不允许无限等 I/O 收尾**。
+	//
+	// 实测（2026-12-11，QSV 初始化失败）：ffmpeg 主进程已退出、ps 里查不到、
+	// 也没有子进程，但 cmd.Wait() 一直不返回——它卡在等 stderr 管道读到 EOF。
+	// 后果是任务永远 running、progress 0，ffmpeg-exclusive 独占槽不释放，
+	// 之后所有视频功能（转码/分析/裁剪）全被挡住，只有重启应用才能恢复。
+	// cmd.WaitDelay（Go 1.20+）在该场景下没有生效，所以这里自己判：
+	// 用 signal 0 探进程是否还活着，已退出却仍等不到 Wait 就放弃等待。
+	waitErr := make(chan error, 1)
+	go func() { waitErr <- cmd.Wait() }()
+	var waitExecErr error
+	finished := false
+	tick := time.NewTicker(2 * time.Second)
+	defer tick.Stop()
+	for !finished {
+		select {
+		case waitExecErr = <-waitErr:
+			finished = true
+		case <-cctx.Done():
+			// 上下文取消：CommandContext 会发 kill，等它收尾（同样给上限）
+			select {
+			case <-waitErr:
+			case <-time.After(5 * time.Second):
+			}
+			return fmt.Errorf("已取消")
+		case <-tick.C:
+			// 注意：不能用 Signal(0) 判断——僵尸进程（已退出但没被 Wait 回收）
+			// 依然"存在"，signal 0 返回 nil。必须看 /proc 里的状态字符。
+			if processGone(cmd.Process.Pid) {
+				// 进程已经没了，但 Wait 还没返回 → 卡在收尾 I/O，别陪它耗
+				select {
+				case waitExecErr = <-waitErr:
+				case <-time.After(5 * time.Second):
+					applog.Warn("ffmpeg 已退出但输出管道未关闭，放弃等待（任务按失败处理）")
+					waitExecErr = fmt.Errorf("ffmpeg 已退出但输出管道未关闭")
+				}
+				finished = true
+			}
+		}
+	}
+	if waitExecErr != nil {
 		if cctx.Err() == context.Canceled {
 			return fmt.Errorf("已取消")
 		}
-		return fmt.Errorf("转码失败：%s", friendlyFFmpegMsg(err))
+		return fmt.Errorf("转码失败：%s", friendlyFFmpegMsg(waitExecErr))
 	}
 	if srcDur > 0 {
 		progress(100)
@@ -566,8 +619,11 @@ func (e *Engine) TranscodeStartEx(paths []string, quality, maxRes string, opts .
 				e.tq.mu.Unlock()
 
 				e.waitIfPaused(taskCtx) // v1.21：暂停检查点（任务边界）
+				// v4.9.0：上限 6×10s（原 30×10s=5 分钟，全程无提示，用户以为卡死）。
+				// NAS 磁盘常年活跃（AwakeRecently 恒真），等不到真空闲；转码本身也读写盘。
+				const diskWaitTries = 6
 				// 磁盘让路（设计文档 18.0：每文件前采样，占用则等待）
-				for i := 0; i < 30 && taskCtx.Err() == nil; i++ {
+				for i := 0; i < diskWaitTries && taskCtx.Err() == nil; i++ {
 					if !e.diskBusyNow() {
 						break
 					}
@@ -575,6 +631,11 @@ func (e *Engine) TranscodeStartEx(paths []string, quality, maxRes string, opts .
 					// v4.6.51：等待期间重查暂停——此前 waitIfPaused 只在循环前调一次，
 					// 用户点暂停后 worker 仍等盘松然后照常转码，暂停被绕过。
 					e.waitIfPaused(taskCtx)
+					e.setStatus(t, "running", fmt.Sprintf("磁盘正忙，等待中（%d/%d）", i+1, diskWaitTries))
+					applog.Info("转码等待磁盘空闲：%s（第 %d/%d 次）", t.Path, i+1, diskWaitTries)
+				}
+				if taskCtx.Err() == nil {
+					e.setStatus(t, "running", "") // 清掉等待提示
 				}
 				if taskCtx.Err() != nil {
 					e.finishTranscodeTask(t.ID)
@@ -970,4 +1031,27 @@ func probeCodecAndDuration(ctx context.Context, ffprobe, path string) probeInfo 
 		}
 	}
 	return info
+}
+
+// processGone 判断进程是否已经不在了（含僵尸态）。
+//
+// 只用于「等子进程收尾」的看门狗：僵尸（Z）意味着进程本身已经退出、
+// 只剩待回收的退出码，此时还等 I/O 就是无限等。读不到 /proc/<pid>/stat
+// 也视为已退出（进程消失）。
+func processGone(pid int) bool {
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return true
+	}
+	// 格式：pid (comm) state ...；comm 可能含空格与括号，取最后一个 ')' 之后。
+	i := bytes.LastIndexByte(b, ')')
+	if i < 0 || i+1 >= len(b) {
+		return false
+	}
+	fields := bytes.Fields(b[i+1:])
+	if len(fields) == 0 {
+		return false
+	}
+	st := fields[0]
+	return len(st) == 1 && (st[0] == 'Z' || st[0] == 'X')
 }

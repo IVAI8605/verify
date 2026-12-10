@@ -373,7 +373,7 @@ async function importTrashPaths(paths){
       const fails = items.filter(x => !x.ok);
       const sk = skippedHardlinks(r);
       if (fails.length || sk.length) {
-        showResultModal(fails.length ? '移入隔离区结果：部分失败' : '移入隔离区结果：有硬链接被跳过', items, r.skipped);
+        showResultModal(fails.length ? '移入隔离区结果：部分失败' : '移入隔离区结果：有硬链接被跳过', items, r.skipped, 'trash');
         toast('移入完成：成功 ' + (r.moved || []).length + ' 个，失败 ' + fails.length + ' 个' + skippedNote(r), fails.length ? 'err' : 'warn');
       } else toast('已移入隔离区 ' + (r.moved || []).length + ' 个文件', 'ok');
       showReconcile(r.reconcile);

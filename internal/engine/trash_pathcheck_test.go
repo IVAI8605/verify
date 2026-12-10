@@ -42,6 +42,8 @@ func TestBuildTrashPathMkdirErrorChinese(t *testing.T) {
 		t.Fatal(err)
 	}
 	e, _ := newHealthTestEngine(t)
+	// 隔离区只能建在用户卷上（绝不兜底到应用数据目录：卸载时会被一起删掉），
+	// 所以「建不出来」必须直接失败，并且错误要带中文前缀，不能把英文 mkdir 原文抛给界面。
 	_, err := e.buildTrashPath(blocker, filepath.Join(blocker, "a.bin"), time.Now())
 	if err == nil {
 		t.Fatal("隔离目录建在普通文件下，期望失败")

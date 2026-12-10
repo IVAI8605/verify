@@ -908,7 +908,7 @@ async function photoTrashSel(){
       const sk = skippedHardlinks(r);
       if (r.moved && r.moved.length) await reportPrefOnTrash(r.moved);
       if (fails.length || sk.length) {
-        showResultModal(fails.length ? '移入隔离区结果：部分失败' : '移入隔离区结果：有硬链接被跳过', items, r.skipped);
+        showResultModal(fails.length ? '移入隔离区结果：部分失败' : '移入隔离区结果：有硬链接被跳过', items, r.skipped, 'trash');
         toast('移入完成：成功 ' + (r.moved || []).length + ' 张，失败 ' + fails.length + ' 个' + skippedNote(r), fails.length ? 'err' : 'warn');
       } else toast('已移入隔离区 ' + (r.moved || []).length + ' 张', 'ok');
       // v3.10.5：对账有差异时弹窗列出路径与下一步建议。
@@ -1006,7 +1006,7 @@ async function mediaTrashSel(kind){
       const sk = skippedHardlinks(r);
       if (r.moved && r.moved.length) await reportPrefOnTrash(r.moved);
       if (fails.length || sk.length) {
-        showResultModal(fails.length ? '移入隔离区结果：部分失败' : '移入隔离区结果：有硬链接被跳过', items, r.skipped);
+        showResultModal(fails.length ? '移入隔离区结果：部分失败' : '移入隔离区结果：有硬链接被跳过', items, r.skipped, 'trash');
         toast('移入完成：成功 ' + (r.moved || []).length + ' 项，失败 ' + fails.length + ' 个' + skippedNote(r), fails.length ? 'err' : 'warn');
       } else toast('已移入隔离区 ' + (r.moved || []).length + ' 项', 'ok');
       showReconcile(r.reconcile);
@@ -1768,7 +1768,7 @@ async function doTrash(paths, groupKey){
       const fails = items.filter(x => !x.ok);
       const sk = skippedHardlinks(r);
       if (fails.length || sk.length) {
-        showResultModal(fails.length ? '移入隔离区结果：部分失败' : '移入隔离区结果：有硬链接被跳过', items, r.skipped);
+        showResultModal(fails.length ? '移入隔离区结果：部分失败' : '移入隔离区结果：有硬链接被跳过', items, r.skipped, 'trash');
         toast('移入完成：成功 ' + (r.moved || []).length + ' 个，失败 ' + fails.length + ' 个' + skippedNote(r), fails.length ? 'err' : 'warn');
       } else toast('已移入隔离区 ' + (r.moved || []).length + ' 个文件', 'ok');
       // v3.10.5：对账有差异时，直接把不一致的路径和下一步建议摆在完成页上。

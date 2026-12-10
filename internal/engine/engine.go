@@ -1212,6 +1212,13 @@ func (e *Engine) runScan(ctx context.Context, mode ScanMode) {
 						}
 						return nil
 					}
+					// v4.9.0：跳过可写性探针文件。
+					// 目录选择器与隔离前置检查都要「真写一次」才能判断能不能写，
+					// 探针是 0 字节文件；若扫描正好在跑，它会被当成正常文件入库，
+					// 之后在健康检测里被报成「空文件」，用户看到的就是工具自己制造的垃圾。
+					if isVerifyProbeFile(name) {
+						return nil
+					}
 					if !d.Type().IsRegular() {
 						e.stats.nonRegular.Add(1)
 						return nil
@@ -2718,3 +2725,13 @@ func (e *Engine) TrashRoot(vol string) string {
 // 生产运行时为 nil。回归用例用它在中途 panic，验证扫描 goroutine 的 recover
 // 能把 running/Phase/计数冻结一起复位，而不是让整个进程崩掉。
 var testScanFlushHook func()
+
+// isVerifyProbeFile 判断是否是应用自己的可写性探针文件。
+//
+// 探针由 fsbrowse.dirWritable（目录选择器）和 sourceDirWritable（隔离前置检查）
+// 临时创建，正常情况下立刻删除；进程被杀时会残留。残留的 0 字节文件一旦入库，
+// 就会在健康检测里被报成「空文件」——工具自己制造假问题。
+// 前缀与两处探针的创建名保持一致（.verify-wtest- / .verify-wcheck-）。
+func isVerifyProbeFile(name string) bool {
+	return strings.HasPrefix(name, ".verify-wtest-") || strings.HasPrefix(name, ".verify-wcheck-")
+}

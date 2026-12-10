@@ -749,6 +749,11 @@ func (e *Engine) collectHealthCandidateGroups(ctx context.Context, roots []strin
 						}
 						return nil
 					}
+					// v4.9.0：跳过可写性探针（0 字节），否则健康检测会把它们
+					// 当成「空文件」报给用户——工具自己制造的假问题。与扫描同口径。
+					if isVerifyProbeFile(d.Name()) {
+						return nil
+					}
 					// v4.6.10：只收普通文件。FIFO/socket/设备文件会让下游 os.Open
 					// 永久阻塞（命名管道读端无写者），把检测 worker 逐个卡死、
 					// wg.Wait 永不返回；软链接则会越卷读取目标文件。与扫描枚举同口径。
