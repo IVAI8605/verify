@@ -29,7 +29,15 @@ rm -rf "$base"
 echo "[B：勾选 → 删除]"
 for v in true 1 yes on TRUE; do
     setup; run "$base/vol1/@appdata/verify/var" "$v"
-    [ -d "$base/vol1/@appdata/verify" ] && bad "勾选 '$v' 未删除" || ok "勾选 '$v' 已删除应用数据"
+    # v4.9.1：删的是「应用数据」而不是目录本身。
+    # 目录 @appdata/verify 归应用用户，父目录 @appdata 归 root，
+    # 应用用户删不掉这个子目录；强行删会让飞牛判定卸载不干净（UI 报「未知错误」）。
+    # 所以断言改成「内容清空」，目录本身保留是预期行为。
+    if [ -z "$(ls -A "$base/vol1/@appdata/verify" 2>/dev/null)" ]; then
+        ok "勾选 '$v' 已清空应用数据"
+    else
+        bad "勾选 '$v' 未清空（残留：$(ls -A "$base/vol1/@appdata/verify" 2>/dev/null | head -3 | tr '\n' ' ')）"
+    fi
     rm -rf "$base"
 done
 
