@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"os"
 	"os/exec"
@@ -19,7 +18,6 @@ import (
 	"sync"
 	"time"
 
-	"verify/internal/applog"
 	"verify/internal/phash"
 )
 
@@ -40,12 +38,23 @@ type Runner struct {
 	FFmpeg  string
 	FFprobe string
 
-	// UseHW 表示是否优先尝试核显解码（QSV）；失败自动回退软解。
+	// UseHW 表示是否优先尝试硬解（NVIDIA/Intel/AMD）；失败自动回退软解。
 	UseHW bool
-	// HWMode 为探测到的硬件解码方式，目前支持 "qsv"，空表示不可用。
+	// HWMode 保留旧语义：仅当后端是 qsv 时为 "qsv"，空表示不用 QSV。
+	// 新代码请读 GPUBackend（v4.9.0 起支持 cuda/qsv/vaapi）。
 	HWMode string
-	// RenderNode 为探测到的 /dev/dri/renderD128 等渲染节点。
+	// RenderNode 为最终选中的渲染节点（如 /dev/dri/renderD128）。
 	RenderNode string
+	// GPUBackend 是实跑验证过的硬解后端：cuda / qsv / vaapi，空表示只能软解。
+	GPUBackend string
+	// GPUKind 是选中设备的厂商：nvidia / intel / amd，空表示没有可用设备。
+	GPUKind string
+	// GPUNote 记录「为什么没用上显卡」，供状态页与日志展示；可用时为空。
+	GPUNote string
+	// GPUDevices 是全部探到的渲染节点（含不可用的，Note 里写原因）。
+	GPUDevices []GPUDevice
+	// vendorOf 读渲染节点的 PCI 厂商 ID；为 nil 时走 sysfs。测试可注入。
+	vendorOf func(node string) (uint16, bool)
 
 	// probeMu 保护 HWMode/RenderNode 的读写（v4.6.28 加，v4.6.29 修正注释）：
 	// 当前 RunnerReload 只在「新对象」上跑 DetectHW、旧对象冻结无并发写者，
@@ -56,8 +65,12 @@ type Runner struct {
 	// run 执行一次 ffmpeg 命令（name 固定为 r.FFmpeg），返回 stdout/stderr 与错误。
 	// 抽成注入点，测试可模拟 ffmpeg 被杀、输出损坏等场景；为 nil 时走 os/exec。
 	run func(ctx context.Context, args ...string) (stdout, stderr []byte, err error)
-	// renderNodes 是核显渲染节点候选；为空时用默认路径。测试可替换以触发探测。
+	// renderNodes 是渲染节点候选；为空时用 glob 枚举 /dev/dri/renderD*。测试可替换。
 	renderNodes []string
+	// runProbe 执行一次探测命令，返回 stderr 内容；为 nil 时走 probeExec。
+	// 单独注入点（而不是复用 run）：探测的进程可能被超时强杀，必须用文件接输出，
+	// 否则子进程持有管道写端会让 Wait 一直等（见 probeExec 注释）。
+	runProbe func(ctx context.Context, args ...string) ([]byte, error)
 }
 
 // runFFmpeg 执行一次 ffmpeg 命令，测试可通过 r.run 注入。
@@ -93,7 +106,7 @@ func (r *Runner) Resolve(appDest string) {
 	r.DetectHW()
 }
 
-// DetectHW 探测核显（Intel QSV）解码能力。
+// DetectHW 探测可用的硬件解码后端（NVIDIA / Intel / AMD）。
 // 整个探测最多 5 秒：ffmpeg 卡死时不能把调用方（扫描 goroutine、设置页保存）
 // 永久阻塞，否则 taskguard 长任务槽一直被占，之后所有长任务被拒（I5）。
 func (r *Runner) DetectHW() {
@@ -101,61 +114,7 @@ func (r *Runner) DetectHW() {
 	defer r.probeMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	r.detectHW(ctx)
-}
-
-func (r *Runner) detectHW(ctx context.Context) {
-	r.HWMode = ""
-	r.RenderNode = ""
-	nodes := r.renderNodes
-	if len(nodes) == 0 {
-		nodes = []string{"/dev/dri/renderD128", "/dev/dri/renderD129"}
-	}
-	for _, n := range nodes {
-		if st, err := os.Stat(n); err == nil && !st.IsDir() {
-			r.RenderNode = n
-			break
-		}
-	}
-	if r.FFmpeg == "" || r.RenderNode == "" {
-		return
-	}
-	// 输出落到临时文件而不是管道：os/exec 用管道时会另起 goroutine 拷贝，
-	// 而 Wait 必须等这个 goroutine 结束——ffmpeg 若拉起子进程（或包装脚本里还有
-	// 后台进程）持有写端，即使主进程被 ctx 杀掉，Wait 仍会一直阻塞，超时形同虚设。
-	// 用真实文件描述符直接交给子进程，就没有拷贝 goroutine，Kill 后 Wait 立即返回。
-	f, err := os.CreateTemp("", "verify-hwaccels-*")
-	if err != nil {
-		return
-	}
-	tmpName := f.Name()
-	defer func() {
-		if cerr := f.Close(); cerr != nil {
-			applog.Warn("关闭核显探测临时文件失败（%s）：%v", tmpName, cerr)
-		}
-		if rerr := os.Remove(tmpName); rerr != nil && !os.IsNotExist(rerr) {
-			applog.Warn("清理核显探测临时文件失败（%s）：%v", tmpName, rerr)
-		}
-	}()
-	cmd := exec.CommandContext(ctx, r.FFmpeg, "-hide_banner", "-hwaccels") // #nosec G204 -- 可执行文件为探测到的 ffmpeg 绝对路径，参数为常量
-	cmd.Stdout = f
-	if err := cmd.Run(); err != nil {
-		return
-	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return
-	}
-	out, err := io.ReadAll(io.LimitReader(f, 1<<20))
-	if err != nil {
-		return
-	}
-	// v4.7.0：按整行精确匹配 qsv——substring 会误命中含 qsv 字样的其它输出行。
-	for _, line := range strings.Split(string(out), "\n") {
-		if strings.TrimSpace(line) == "qsv" {
-			r.HWMode = "qsv"
-			break
-		}
-	}
+	r.detectGPU(ctx)
 }
 
 func findBin(name, appDest string) string {
@@ -496,9 +455,10 @@ func (r *Runner) ThumbnailFromEnd(ctx context.Context, path string, back float64
 func (r *Runner) runFrameWith(ctx context.Context, path, seekFlag, seekVal, vf, format string, softOnly bool) ([]byte, error) {
 	var attempts []frameAttempt
 	r.probeMu.Lock()
-	hwMode := r.HWMode
+	backend := r.GPUBackend
+	node := r.RenderNode
 	r.probeMu.Unlock()
-	if !softOnly && r.UseHW && hwMode == "qsv" {
+	if !softOnly && r.UseHW && backend != "" {
 		attempts = append(attempts, frameAttempt{true, true})
 	}
 	attempts = append(attempts, frameAttempt{false, true}, frameAttempt{false, false})
@@ -511,8 +471,9 @@ func (r *Runner) runFrameWith(ctx context.Context, path, seekFlag, seekVal, vf, 
 		args := []string{"-v", "error", "-nostdin"}
 		filter := vf
 		if hw {
-			args = append(args, "-hwaccel", "qsv")
-			filter = "hwdownload,format=nv12," + vf
+			hwArgs, hwFilter := hwDecodeArgs(backend, node, vf)
+			args = append(args, hwArgs...)
+			filter = hwFilter
 		} else {
 			args = append(args, "-hwaccel", "none")
 		}
@@ -538,7 +499,7 @@ func (r *Runner) runFrameWith(ctx context.Context, path, seekFlag, seekVal, vf, 
 			return stdout.Bytes(), nil
 		}
 		if hw && runErr != nil {
-			hwNote = hwFailureNote(stderr.String())
+			hwNote = hwFailureNote(backend, stderr.String())
 		}
 		if runErr != nil {
 			if !hw {
@@ -556,11 +517,21 @@ func (r *Runner) runFrameWith(ctx context.Context, path, seekFlag, seekVal, vf, 
 }
 
 // hwFailureNote 识别硬件解码失败关键字，便于在最终错误里保留软解重试上下文。
-func hwFailureNote(stderr string) string {
+// v4.9.0：文案带上真实后端名，不再把 NVIDIA/AMD 的失败一律说成「核显解码失败」。
+func hwFailureNote(backend, stderr string) string {
 	s := strings.ToLower(stderr)
 	for _, kw := range []string{"qsv", "hwaccel", "hardware", "device", "vaapi", "cuda", "d3d11", "dxva", "render"} {
 		if strings.Contains(s, kw) {
-			return "核显解码失败(" + kw + "): " + truncate(stderr, 120)
+			name := "硬解"
+			switch backend {
+			case BackendCUDA:
+				name = "NVIDIA 硬解"
+			case BackendQSV:
+				name = "核显硬解"
+			case BackendVAAPI:
+				name = "VAAPI 硬解"
+			}
+			return name + "失败(" + kw + "): " + truncate(stderr, 120)
 		}
 	}
 	return ""

@@ -21,6 +21,7 @@ import (
 	"verify/internal/health"
 	"verify/internal/store"
 	"verify/internal/taskguard"
+	"verify/internal/video"
 )
 
 // 批量转码 H.265 MP4（v1.17 引入 17.3-17.5）。
@@ -73,8 +74,44 @@ type TranscodeQueue struct {
 	cancelOne map[int64]context.CancelFunc
 }
 
-// TranscodeEncoder 探测可用编码器（C1/C6）：hevc_qsv 试跑 1 秒 testsrc，
-// 失败回退 libx265（软编必定可用，除非 ffmpeg 缺失）。结果缓存。
+// encoderChain 按探测到的显卡厂商生成编码器候选顺序（去重）。
+// v4.9.0：有 NVIDIA 先试 NVENC；Intel 试 QSV；任一 VAAPI 设备（Intel 老世代 / AMD）
+// 试 hevc_vaapi；最后 libx265 软编兜底。纯函数，便于单测断言顺序。
+func encoderChain(kinds []string) []string {
+	has := func(k string) bool {
+		for _, x := range kinds {
+			if x == k {
+				return true
+			}
+		}
+		return false
+	}
+	chain := make([]string, 0, 4)
+	seen := map[string]bool{}
+	add := func(e string) {
+		if !seen[e] {
+			seen[e] = true
+			chain = append(chain, e)
+		}
+	}
+	if has(video.KindNVIDIA) {
+		add("hevc_nvenc")
+	}
+	if has(video.KindIntel) {
+		add("hevc_qsv")
+	}
+	if has(video.KindIntel) || has(video.KindAMD) {
+		add("hevc_vaapi")
+	}
+	add("libx265")
+	return chain
+}
+
+// TranscodeEncoder 探测可用编码器（C1/C6）。
+//
+// v4.9.0（C74）：候选链改为按实际探测到的显卡生成。旧实现写死
+// 「qsv → qsv/i965 → vaapi → libx265」，N 卡机器上前三级全部试跑失败，
+// 白白多花几秒才落到软编，而且完全没有 NVENC 路径。
 func (e *Engine) TranscodeEncoder() string {
 	e.tq.mu.Lock()
 	defer e.tq.mu.Unlock()
@@ -85,72 +122,71 @@ func (e *Engine) TranscodeEncoder() string {
 		e.tq.encoder = "none"
 		return e.tq.encoder
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	snap := e.RunnerSnapshot()
+	kinds := make([]string, 0, len(snap.GPUDevices))
+	for _, d := range snap.GPUDevices {
+		kinds = append(kinds, d.Kind)
+	}
+	chain := encoderChain(kinds)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	tmp := filepath.Join(e.cfg.Get().DataDir, "cache", "qsv_probe.mp4")
 	_ = os.MkdirAll(filepath.Dir(tmp), 0o750)
-	// 编码器选择（v1.23.2 实测迭代）：
-	// ① hevc_qsv —— fnOS ffmpeg 走 oneVPL(libmfx-gen)，仅支持 Gen12+，老世代报 unsupported；
-	// ② hevc_vaapi —— VAAPI 原生编码，Kaby Lake 等 Gen9.5 可用（E1 通道），首选替代；
-	// ③ libx265 —— 软编兜底。
-	tryQSV := func(driver string) bool {
-		args := []string{"-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc=duration=1:size=640x360:rate=15",
-			"-c:v", "hevc_qsv", "-global_quality", "26", "-y", tmp}
-		cmd := exec.CommandContext(ctx, e.RunnerSnapshot().FFmpeg, args...) // #nosec G204 -- 参数为常量与受管路径
-		if driver != "" {
-			cmd.Env = append(os.Environ(), "LIBVA_DRIVER_NAME="+driver)
+	defer func() { _ = os.Remove(tmp) }()
+
+	lavfi := []string{"-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc=duration=1:size=640x360:rate=15"}
+	try := func(label string, env []string, args []string) bool {
+		cmd := exec.CommandContext(ctx, snap.FFmpeg, args...) // #nosec G204 -- 可执行文件为探测到的 ffmpeg，参数为常量与受管路径
+		if len(env) > 0 {
+			cmd.Env = append(os.Environ(), env...)
 		}
 		var eb bytes.Buffer
 		cmd.Stderr = &eb
-		err := cmd.Run()
-		label := "默认(iHD)"
-		if driver != "" {
-			label = driver
-		}
-		if err == nil {
-			return true
-		}
-		applog.Info("QSV 试跑失败（%s）：%v，stderr: %s", label, err, eb.String())
-		return false
-	}
-	tryVAAPI := func() bool {
-		node := e.RunnerSnapshot().RenderNode
-		if node == "" {
-			node = "/dev/dri/renderD128"
-		}
-		args := []string{"-v", "error", "-nostdin", "-vaapi_device", node,
-			"-f", "lavfi", "-i", "testsrc=duration=1:size=640x360:rate=15",
-			"-vf", "format=nv12,hwupload", "-c:v", "hevc_vaapi", "-qp", "26", "-y", tmp}
-		cmd := exec.CommandContext(ctx, e.RunnerSnapshot().FFmpeg, args...) // #nosec G204 -- 参数为常量与受管路径
-		var eb bytes.Buffer
-		cmd.Stderr = &eb
-		if err := cmd.Run(); err == nil {
-			return true
-		} else {
-			applog.Info("hevc_vaapi 试跑失败：%v，stderr: %s", err, eb.String())
+		if err := cmd.Run(); err != nil {
+			applog.Info("%s 试跑失败：%v，stderr: %s", label, err, eb.String())
 			return false
 		}
+		return true
 	}
-	switch {
-	case tryQSV("") || tryQSV("i965"):
-		e.tq.encoder = "hevc_qsv"
-	case tryVAAPI():
-		e.tq.encoder = "hevc_vaapi"
-	default:
-		// libx265 兜底试跑（极小分辨率，控制在秒级）
-		args2 := []string{"-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc=duration=1:size=320x240:rate=15",
-			"-c:v", "libx265", "-crf", "28", "-preset", "ultrafast", "-y", tmp}
-		cmd2 := exec.CommandContext(ctx, e.RunnerSnapshot().FFmpeg, args2...) // #nosec G204 -- 同上
-		var xb bytes.Buffer
-		cmd2.Stderr = &xb
-		if err2 := cmd2.Run(); err2 == nil {
-			e.tq.encoder = "libx265"
-		} else {
-			applog.Info("libx265 试跑失败：%v，stderr: %s", err2, xb.String())
-			e.tq.encoder = "none"
+	probe := func(enc string) bool {
+		switch enc {
+		case "hevc_nvenc":
+			// -rc vbr + -cq：NVENC 的恒定质量模式，-b:v 0 让码率不封顶。
+			args := append(append([]string{}, lavfi...),
+				"-c:v", "hevc_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "26", "-b:v", "0", "-y", tmp)
+			return try("hevc_nvenc", nil, args)
+		case "hevc_qsv":
+			// fnOS ffmpeg 走 oneVPL(libmfx-gen)，仅支持 Gen12+；老世代要靠 i965 驱动再试。
+			args := append(append([]string{}, lavfi...), "-c:v", "hevc_qsv", "-global_quality", "26", "-y", tmp)
+			if try("hevc_qsv(默认iHD)", nil, args) {
+				return true
+			}
+			return try("hevc_qsv(i965)", []string{"LIBVA_DRIVER_NAME=i965"}, args)
+		case "hevc_vaapi":
+			node := snap.RenderNode
+			if node == "" {
+				node = "/dev/dri/renderD128"
+			}
+			args := append([]string{"-v", "error", "-nostdin", "-vaapi_device", node,
+				"-f", "lavfi", "-i", "testsrc=duration=1:size=640x360:rate=15"},
+				"-vf", "format=nv12,hwupload", "-c:v", "hevc_vaapi", "-qp", "26", "-y", tmp)
+			return try("hevc_vaapi", nil, args)
+		case "libx265":
+			args := []string{"-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc=duration=1:size=320x240:rate=15",
+				"-c:v", "libx265", "-crf", "28", "-preset", "ultrafast", "-y", tmp}
+			return try("libx265", nil, args)
+		}
+		return false
+	}
+	for _, enc := range chain {
+		if probe(enc) {
+			e.tq.encoder = enc
+			break
 		}
 	}
-	_ = os.Remove(tmp)
+	if e.tq.encoder == "" {
+		e.tq.encoder = "none"
+	}
 	applog.Info("转码编码器探测：%s", e.tq.encoder)
 	return e.tq.encoder
 }
@@ -168,6 +204,9 @@ func qualityParams(encoder, quality string) []string {
 		// VAAPI 原生编码（v1.23.2）：oneVPL 运行时不支持 Gen12 前的 iGPU（如 Kaby Lake），
 		// hevc_qsf 不可用；hevc_vaapi 走 VAAPI E1 通道不受限。QP 即恒定质量模式。
 		return []string{"-c:v", "hevc_vaapi", "-qp", q}
+	case "hevc_nvenc":
+		// v4.9.0：NVIDIA NVENC 恒定质量。p4 是 Ada 世代的中档预设，画质/速度平衡。
+		return []string{"-c:v", "hevc_nvenc", "-rc", "vbr", "-cq", q, "-b:v", "0", "-preset", "p4"}
 	}
 	preset := map[string]string{"high": "slow", "balanced": "medium", "compact": "fast"}[quality]
 	if preset == "" {

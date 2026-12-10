@@ -59,7 +59,9 @@ func TestDetectHWTimeoutOnHang(t *testing.T) {
 	if err := os.WriteFile(node, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	r := &Runner{FFmpeg: script, renderNodes: []string{node}}
+	// v4.9.0：探测先读厂商再实跑；临时目录没有 sysfs，注入 Intel 让探测真走到 ffmpeg。
+	r := &Runner{FFmpeg: script, renderNodes: []string{node},
+		vendorOf: func(string) (uint16, bool) { return vendorIntel, true }}
 
 	start := time.Now()
 	r.DetectHW()

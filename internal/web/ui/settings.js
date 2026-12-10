@@ -42,7 +42,7 @@ function renderTranscode(){
     <div class="pbar" style="flex:1;min-width:160px"><i style="--p:${tasks.length ? settledN / tasks.length : 0}"></i></div>` : '';
   // 2026-11-08 unslop：编码器/队列是参考信息不是状态，从彩色胶囊降为安静文字
   const head = `<div class="toolbar">
-    <span class="hint">编码器 ${S.tcEncoder === 'hevc_qsv' ? '核显硬编 hevc_qsv' : S.tcEncoder === 'hevc_vaapi' ? '核显硬编 hevc_vaapi（VAAPI）' : S.tcEncoder === 'libx265' ? '软编 libx265' : '未探测'}</span>
+    <span class="hint">编码器 ${S.tcEncoder === 'hevc_nvenc' ? 'NVIDIA 硬编 hevc_nvenc' : S.tcEncoder === 'hevc_qsv' ? '核显硬编 hevc_qsv' : S.tcEncoder === 'hevc_vaapi' ? '显卡硬编 hevc_vaapi（VAAPI）' : S.tcEncoder === 'libx265' ? '软编 libx265' : '未探测'}</span>
     <span class="hint">队列 ${tasks.length}</span>
     <select id="tcQuality"><option value="high"${S.tcQuality==='high'?' selected':''}>高保真 CRF20</option><option value="balanced"${S.tcQuality==='balanced'?' selected':''}>均衡 CRF24（默认）</option><option value="compact"${S.tcQuality==='compact'?' selected':''}>省空间 CRF28</option></select>
     <select id="tcMaxRes"><option value=""${!S.tcMaxRes?' selected':''}>保持原分辨率</option><option value="1080"${S.tcMaxRes==='1080'?' selected':''}>上限 1080p</option></select>
@@ -618,12 +618,19 @@ function renderSettings(){
   const exclPaths = (c.exclude_paths || []).join('\n');
   let hwLine = '';
   if (ff.available) {
-    if (ff.hw_mode === 'qsv') {
-      hwLine = '视频分析会用核显加速（QSV），比纯 CPU 快不少。';
-    } else if (ff.render_node) {
-      hwLine = '机器有核显，但当前视频工具用不上它，视频分析会用 CPU 跑，慢一些。';
+    // v4.9.0：按实跑探测到的后端出文案（cuda / qsv / vaapi），不再用「有没有核显」一刀切
+    const backend = ff.gpu_backend || (ff.hw_mode === 'qsv' ? 'qsv' : '');
+    if (backend === 'cuda') {
+      hwLine = '视频分析会用 NVIDIA 显卡硬解（NVDEC），比纯 CPU 快不少。';
+    } else if (backend === 'qsv') {
+      hwLine = '视频分析会用 Intel 核显加速（QSV），比纯 CPU 快不少。';
+    } else if (backend === 'vaapi') {
+      hwLine = '视频分析会用显卡的 VAAPI 通道解码（Intel 老世代或 AMD），比纯 CPU 快不少。';
+    } else if (ff.gpu_note) {
+      const note = String(ff.gpu_note).slice(0, 80);
+      hwLine = `没用上显卡（${note}），视频分析会用 CPU 跑，慢一些。`;
     } else {
-      hwLine = '没找到核显，视频分析会用 CPU 跑，慢一些。';
+      hwLine = '没找到可用显卡，视频分析会用 CPU 跑，慢一些。';
     }
   }
   $('view').innerHTML = `
@@ -648,7 +655,7 @@ function renderSettings(){
         <div class="field"><label>硬链接文件</label><select id="sHardlinkPolicy"><option value="skip"${(c.hardlink_policy||'skip')!=='allow'?' selected':''}>跳过（默认）</option><option value="allow"${c.hardlink_policy==='allow'?' selected':''}>允许</option></select><span class="help">默认跳过 nlink&gt;1 的硬链接文件（去重不释放空间）；允许则在隔离/删除/移动/改名/转码/剪除时照常处理</span></div>
         <div class="field"><label>同时扫描几个文件</label><input id="sWorkers" type="number" min="1" max="32" value="${c.hash_workers||4}"><span class="help">数字越大越快，但机械硬盘开太大反而更慢，一般 4 就够</span></div>
         <div class="field"><label>每部视频抽几帧</label><select id="sVideoDensity"><option value="low"${c.video_density==='low'?' selected':''}>少（3 帧，最快）</option><option value="medium"${c.video_density!=='low'&&c.video_density!=='high'?' selected':''}>中（6 帧，推荐）</option><option value="high"${c.video_density==='high'?' selected':''}>多（10 帧，查得最狠）</option></select><span class="help">抽得越多，越容易发现「换过音轨」「中间剪过」的重复；第一次分析也更慢。改完不用重扫，新老结果能直接一起比</span></div>
-        <div class="field"><label>同时分析几个视频</label><input id="sVWorkers" type="number" min="1" max="4" value="${c.video_workers||2}"><span class="help">用核显加速时建议 1–2；纯 CPU 可以调高，但别把机器占满</span></div>
+        <div class="field"><label>同时分析几个视频</label><input id="sVWorkers" type="number" min="1" max="4" value="${c.video_workers||2}"><span class="help">用显卡加速时建议 1–2（NVIDIA 可到 3–4）；纯 CPU 可以调高，但别把机器占满</span></div>
         <div class="field"><label>跳过片头（秒）</label><input id="sIgnoreIntro" type="number" min="0" max="3600" value="${c.ignore_intro_seconds||0}"><span class="help">很多转载视频开头有统一片头。填上秒数，比较时跳过这一段，只看正片</span></div>
         <div class="field"><label>跳过片尾（秒）</label><input id="sIgnoreOutro" type="number" min="0" max="3600" value="${c.ignore_outro_seconds||0}"><span class="help">跳过片尾字幕、彩蛋那一段</span></div>
         <div class="field"><label>片头只比前几秒</label><input id="sIntroSec" type="number" min="1" max="300" value="${c.intro_seconds||10}"><span class="help">1–300 秒。改完到结果页切到「相同片头」类型，点「按当前 N 重新分析」即可，不用整库重扫</span></div>
@@ -727,7 +734,7 @@ function renderSettings(){
         <div class="field"><label>视频画面容差（0–64）</label><input id="sPhash" type="number" min="0" max="64" value="${c.phash_hamming??10}"><span class="help">相似视频和相同片头用。数字越大越宽松，越小越严格</span></div>
         <div class="field"><label>图片画面容差（0–64）</label><input id="sImgHamming" type="number" min="0" max="64" value="${c.img_hamming ?? 10}"><span class="help">只影响相似图片页。数字越大越宽松，越小越严格；已经算好的不用重算</span></div>
         <div class="checkline"><label>扩展名统一写法</label><select id="sUnifyExt" style="margin:0 var(--space-xs)"><option value="off"${c.unify_ext!=='jpg'&&c.unify_ext!=='jpeg'?' selected':''}>不动（默认）</option><option value="jpg"${c.unify_ext==='jpg'?' selected':''}>统一成 .jpg</option><option value="jpeg"${c.unify_ext==='jpeg'?' selected':''}>统一成 .jpeg</option></select><span class="hint">把 jpeg/jpe/jfif/tiff/divx/dib/htm/mpeg 这些少见的写法改成标准写法。<b>默认关闭</b>——网页、播放列表、脚本按路径引用会断链，媒体库会重建缩略图、播放进度归零。建议只在纯素材归档目录开。mkv/mp4/ts/m4a 这类含义不同的扩展名不会动。</span></div>
-        <div class="checkline"><input id="sHW" type="checkbox" ${c.hardware_decode!==false?'checked':''}><label for="sHW">用核显加速视频分析</label><span class="hint">核显不可用时自动退回 CPU，不会失败</span></div>
+        <div class="checkline"><input id="sHW" type="checkbox" ${c.hardware_decode!==false?'checked':''}><label for="sHW">用显卡加速视频分析</label><span class="hint">支持 NVIDIA / Intel / AMD；没有可用显卡时自动退回 CPU，不会失败</span></div>
       </div></section>
       <section class="set-pane" data-pane="paths"${(S.setPane || 'perf') === 'paths' ? '' : ' hidden'}><div class="set-col">
         <div class="set-title">路径、目录与安全<button class="helpbtn" data-act="help-link" data-sec="paths" title="看这一组怎么用" aria-label="查看路径与目录的说明">?</button></div>

@@ -75,7 +75,8 @@ type statusResponse struct {
 	// Paths 是运行期路径（data_dir / cache_dir / log_file）。
 	Paths any `json:"paths"`
 
-	// FFmpeg 是外部依赖信息（available / ffmpeg / ffprobe / hw_mode / render_node / guc）。
+	// FFmpeg 是外部依赖信息（available / ffmpeg / ffprobe / hw_mode / render_node /
+	// gpu_backend / gpu_kind / gpu_note / gpu_devices / guc）。v4.9.0 起带显卡适配结果。
 	FFmpeg any `json:"ffmpeg"`
 }
 

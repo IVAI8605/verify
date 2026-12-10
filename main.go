@@ -25,6 +25,7 @@ import (
 	"verify/internal/oplog"
 	"verify/internal/perm"
 	"verify/internal/store"
+	"verify/internal/video"
 	"verify/internal/watch"
 	"verify/internal/web"
 )
@@ -271,10 +272,10 @@ func main() {
 
 	if r := eng.RunnerSnapshot(); !r.Available() {
 		applog.Warn("未找到系统 ffmpeg/ffprobe，视频相似检测不可用")
-	} else if r.HWMode == "qsv" {
-		applog.Info("视频分析使用 %s，核显 QSV 解码（%s）", r.FFmpeg, r.RenderNode)
+	} else if r.GPUBackend != "" {
+		applog.Info("视频分析使用 %s，%s 硬解（%s）", r.FFmpeg, video.BackendName(r.GPUBackend), r.RenderNode)
 	} else {
-		applog.Info("视频分析使用 %s，软件解码（未检测到可用核显）", r.FFmpeg)
+		applog.Info("视频分析使用 %s，软件解码（%s）", r.FFmpeg, r.GPUNote)
 	}
 
 	// 始终创建 watcher，让设置页的监控开关无需重启即可生效；

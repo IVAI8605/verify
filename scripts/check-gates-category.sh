@@ -1134,6 +1134,58 @@ else
 fi
 
 
+printf '[类别门禁 G60 硬件探测必须实跑设备，不能只凭 -hwaccels]\n'
+# 类别（2026-12-10，C74）：ffmpeg -hwaccels 是编译期能力清单，飞牛通版 ffmpeg 在任何
+# 机器上都列 qsv；旧探测据此判「有核显」，N 卡/AMD 机器上每抽一帧先失败一次。
+if grep -q 'init_hw_device' internal/video/gpu.go 2>/dev/null; then
+	ok "探测按设备实跑（-init_hw_device）验证后端"
+else
+	bad "探测仍以 -hwaccels 判据为主（非 Intel 机器会误报 qsv）"
+fi
+if grep -q '"-hwaccels"' internal/video/video.go 2>/dev/null; then
+	bad "video.go 仍在探测里读 -hwaccels 当判据"
+else
+	ok "探测不再把 -hwaccels 当判据"
+fi
+
+printf '[类别门禁 G61 渲染节点用 glob 枚举，禁写死节点号]\n'
+# 类别（同上）：双 GPU 机器上节点号由内核按注册顺序分配，第三块卡可能是 renderD130；
+# 写死 128/129 且先到先得会选到错的那块卡。
+if grep -q 'renderD\*' internal/video/gpu.go 2>/dev/null; then
+	ok "渲染节点用 glob 枚举"
+else
+	bad "渲染节点未用 glob 枚举（多卡/三卡会漏或选错）"
+fi
+if grep -q 'renderD128", "/dev/dri/renderD129' internal/video/video.go 2>/dev/null; then
+	bad "video.go 仍写死 renderD128/129 两个候选"
+else
+	ok "探测不再写死节点号"
+fi
+if grep -q 'vendor' internal/video/gpu.go 2>/dev/null && grep -q 'kindOfVendor' internal/video/gpu.go 2>/dev/null; then
+	ok "按设备厂商配对后端（不跨厂商误配）"
+else
+	bad "未按设备厂商配对后端"
+fi
+
+printf '[类别门禁 G62 显卡状态与文案四档，禁统称「核显」]\n'
+# 类别（同上）：状态不下发后端名，前端只能按「有没有核显」二分，N 卡用户看到
+# 「机器有核显但用不上」这类错误提示。
+if grep -q '"gpu_backend"' internal/web/server.go 2>/dev/null && grep -q '"gpu_devices"' internal/web/server.go 2>/dev/null; then
+	ok "状态接口下发 gpu_backend / gpu_devices"
+else
+	bad "状态接口未下发显卡后端信息"
+fi
+if grep -q "backend === 'cuda'" internal/web/ui/settings.js 2>/dev/null && grep -q "NVIDIA 显卡硬解" internal/web/ui/settings.js 2>/dev/null; then
+	ok "设置页按 cuda/qsv/vaapi 分支出文案"
+else
+	bad "设置页仍是「有没有核显」二分文案"
+fi
+if grep -q 'hevc_nvenc' internal/engine/transcode.go 2>/dev/null; then
+	ok "转码候选链包含 NVENC"
+else
+	bad "转码没有 NVENC 路径（N 卡机器只能软编）"
+fi
+
 printf '\n按类别门禁：%d 项通过，%d 项失败\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
 exit $fail

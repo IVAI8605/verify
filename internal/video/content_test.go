@@ -13,10 +13,17 @@ import (
 )
 
 func TestHWFailureNote(t *testing.T) {
-	if note := hwFailureNote("Error initializing qsv device"); note == "" || !strings.Contains(note, "qsv") {
+	// v4.9.0：文案带真实后端名，N 卡/AMD 的失败不能再一律说成「核显解码失败」。
+	if note := hwFailureNote(BackendQSV, "Error initializing qsv device"); note == "" || !strings.Contains(note, "qsv") {
 		t.Fatalf("应识别 qsv 失败关键字，实际 %q", note)
 	}
-	if note := hwFailureNote("No such file or directory"); note != "" {
+	if note := hwFailureNote(BackendCUDA, "Cannot load libcuda.so.1"); note == "" || !strings.Contains(note, "NVIDIA") {
+		t.Fatalf("CUDA 失败应点名 NVIDIA，实际 %q", note)
+	}
+	if note := hwFailureNote(BackendVAAPI, "Failed to initialise VAAPI"); !strings.Contains(note, "VAAPI") {
+		t.Fatalf("VAAPI 失败应点名后端，实际 %q", note)
+	}
+	if note := hwFailureNote(BackendQSV, "No such file or directory"); note != "" {
 		t.Fatalf("普通错误不应误判为硬解失败: %q", note)
 	}
 }

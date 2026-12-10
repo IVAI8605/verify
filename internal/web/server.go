@@ -45,7 +45,7 @@ import (
 //go:embed ui
 var uiFS embed.FS
 
-const Version = "4.8.9"
+const Version = "4.9.0"
 
 type Server struct {
 	e       *engine.Engine
@@ -1035,14 +1035,22 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 			"cache_dir": s.cacheDir(),
 			"log_file":  applog.Path(),
 		},
-		FFmpeg: map[string]any{
-			"available":   s.e.RunnerSnapshot().Available(),
-			"ffmpeg":      s.e.RunnerSnapshot().FFmpeg,
-			"ffprobe":     s.e.RunnerSnapshot().FFprobe,
-			"hw_mode":     s.e.RunnerSnapshot().HWMode,
-			"render_node": s.e.RunnerSnapshot().RenderNode,
-			"guc":         gucParam(),
-		},
+		FFmpeg: func() map[string]any {
+			// v4.9.0（C74）：一次快照取全，把「用了哪块卡、为什么没用上」一并下发。
+			sn := s.e.RunnerSnapshot()
+			return map[string]any{
+				"available":   sn.Available(),
+				"ffmpeg":      sn.FFmpeg,
+				"ffprobe":     sn.FFprobe,
+				"hw_mode":     sn.HWMode,
+				"render_node": sn.RenderNode,
+				"gpu_backend": sn.GPUBackend,
+				"gpu_kind":    sn.GPUKind,
+				"gpu_note":    sn.GPUNote,
+				"gpu_devices": sn.GPUDevices,
+				"guc":         gucParam(),
+			}
+		}(),
 	})
 }
 
