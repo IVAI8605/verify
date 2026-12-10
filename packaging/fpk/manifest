@@ -1,5 +1,5 @@
 appname=verify
-version=4.9.2
+version=4.9.3
 display_name=查重助手
 desc=飞牛 NAS 上把重复文件清干净的实用工具。<br><b>真正按内容比</b>：先比大小和首尾 4KB，再用 BLAKE3 全量哈希确认，改过名、换过目录的同内容文件照样揪出来，同名但内容不同的不会误报。<br><b>不止普通文件</b>：视频相似、相同片头（1–300 秒可调）、相似图片、重复文件夹、模糊文件名都能分出来。<br><b>删得放心</b>：先移入隔离区，看过确认再彻底删，随时可原路恢复；每次删除都记进操作记录，可查可导出。<br><b>跑得快</b>：大库也不卡，列表虚拟滚动；视频分析用系统 FFmpeg，Intel 核显可开 QSV 硬件解码，没核显自动退回软解。<br><b>结果能带走</b>：导出 CSV（兼容 Duplicate Cleaner 5）或 HTML 报告，Windows 上接着处理。<br><b>权限克制</b>：以专用 package 用户运行，不请求 root，只读你显式授权的目录；首次打开设置访问密码，只存加盐哈希。
 platform=x86
@@ -11,6 +11,6 @@ os_min_version=1.2.1000
 checkport=false
 ctl_stop=true
 disable_authorization_path=false
-changelog=v4.9.2 三个修复：卸载报「未知错误」、新建查重弹窗一闪就没、转码卡在「转码中」。安装改为开箱即用，不用判断硬件。另支持 NVIDIA/AMD 显卡硬解，无显卡自动软解。
+changelog=v4.9.3 安装向导补了一步必要提示：装好后先到飞牛「系统设置 → 应用 → 查重助手」授权要查重的文件夹（建议选读写），再打开应用，否则看到的是空目录。选择目录的提示也改了：原来写「只显示已授权的目录」不准确——那里显示的是应用内添加过的目录，飞牛授权要另外做。只读目录现在会当场说明「能扫描、不能清理」。另三个修复：卸载报错、查重弹窗闪退、转码卡住。
 desktop_uidir=ui
 desktop_applaunchname=verify.Application

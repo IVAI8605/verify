@@ -1150,7 +1150,7 @@ async function tfInit(container, opts){
   await tfLoadChildren(T.root);
   tfRenderTree(); tfRenderList(); tfUpdateButtons();
   if (!(T.root.children || []).length) {
-    toast('目录树为空：先在飞牛系统设置授权，再到 设置 → 扫描范围 添加路径', 'err');
+    toast('目录树为空：先在飞牛系统设置授权，再到 「设置 → 路径与安全」添加路径', 'err');
   }
 }
 
@@ -1355,7 +1355,7 @@ function renderDirPicker(){
   $('dirPath').textContent = d.path || '（请选择入口）';
   // v1.41.2：禁止粘贴——入口只来自应用内已配置且已授权的目录
   $('dirRoots').innerHTML = (l.entries || []).length ? '' :
-    '<span class="hint">没有可用的授权目录：先在飞牛系统设置授权，再到 设置 → 扫描范围 添加路径</span>';
+    '<span class="hint">没有可用的授权目录：先在飞牛系统设置授权，再到 「设置 → 路径与安全」添加路径</span>';
   // v1.24.1：trimacl 授权只放行被授权子树——不可读目录显示锁标，可读才可进入；
   // path 为空时是入口视图（卷根 + 快捷入口），locked 项点「转到」按钮提示。
   // v3.9.6 修 G-21 P1：rows_pre 先声明再赋值，消除 TDZ（之前 if 在 let 之前，隐藏锁定目录出现时 ReferenceError 崩溃）
@@ -1375,10 +1375,19 @@ function renderDirPicker(){
       ${chk}<span class="dname" title="${esc(e.path)}">${icon} ${esc(e.name)}</span>${reason}</div>`;
   }).join('');
   $('dirList').innerHTML = (rows_pre || '') + rows || '<div class="empty" style="padding:18px">此目录下没有子文件夹</div>';
+  // v4.9.3：当前目录只读要当场说清——只读目录能扫描查重，但移入隔离区/健康清理
+  // 会失败（要删源文件，需要写权限）。这个对话框和穿梭框是两套 UI，口径必须一致，
+  // 否则用户从不同入口进来看不到同样的提示。
+  const roNow = (l.writable === false && !l.locked)
+    ? ' ⚠ 当前目录只读：可以扫描查重，但移入隔离区/清理会失败（需在飞牛「系统设置 → 应用 → 查重助手」授予读写）。'
+    : '';
   $('dirHint').textContent = l.locked
     ? (l.reason || '该目录无访问权限')
-    : (!d.path ? '目录树只显示已授权的目录（从 设置 → 扫描范围 添加）。未授权或位于 WebDAV/云盘的路径不会出现。'
-      : multi ? '勾选文件夹，或点“添加当前目录”，可跨层级选择。' : '点文件夹进入下一级，点“选择此目录”使用当前路径。');
+    // v4.9.3：原文案说「只显示已授权的目录」不准确——这里只显示「应用内已添加过」的目录，
+    // 飞牛侧的授权要另外去系统设置做。两件事混为一谈会让用户以为加进来就等于授权了。
+    : (!d.path
+        ? '这里只显示应用内已添加过的目录。飞牛的文件授权要另外在「系统设置 → 应用 → 查重助手」里做，授权后可用下面的输入框直接粘贴路径进入。'
+        : (multi ? '勾选文件夹，或点“添加当前目录”，可跨层级选择。' : '点文件夹进入下一级，点“选择此目录”使用当前路径。') + roNow);
   $('dirSel').innerHTML = multi ? Array.from(d.selected).map(p =>
     `<span class="chip">${esc(p)}<button data-act="dir-unselect" data-path="${esc(p)}" title="移除">×</button></span>`).join('') : '';
   const ok = $('dirModal').querySelector('[data-act="dir-ok"]');
