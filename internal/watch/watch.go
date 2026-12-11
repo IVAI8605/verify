@@ -39,6 +39,11 @@ type Watcher struct {
 	closed     bool
 	// wg 跟踪 New 起的后台协程，Close 等它们退出（v4.6.28）。
 	wg sync.WaitGroup
+	// stop 关闭信号：Close 时 close(stop)，让所有「只等定时器」的循环立刻醒来退出。
+	// v4.9.6：periodicLoop 的 select 只等 ticker（最短 60s、最长 10min），
+	// Close 里的 wg.Wait 会一直卡到下一次 tick —— 实测进程收到 SIGTERM 后
+	// 40 秒不退，飞牛应用中心等满 40s 后 SIGKILL，卸载「卡很久」。
+	stop chan struct{}
 	// watchSpawns 统计目录创建风暴时在飞的 watchRoot 挂载数（v4.6.35）。
 	watchSpawns atomic.Int64
 	// lastAddWarn 按 root 限制「目录添加失败」日志的频率，避免权限问题刷屏。
@@ -66,6 +71,7 @@ func New(e *engine.Engine, cfg *config.Manager) (*Watcher, error) {
 		roots:       map[string]bool{},
 		pending:     map[string]time.Time{},
 		lastAddWarn: map[string]time.Time{},
+		stop:        make(chan struct{}),
 	}
 	w.add = fw.Add
 	// 初始递归挂载可能耗时数分钟甚至更久（大容量卷目录数量巨大），
@@ -108,6 +114,7 @@ func (w *Watcher) Close() {
 		return
 	}
 	w.closed = true
+	close(w.stop)
 	w.mu.Unlock()
 	// inotify 句柄关闭失败无可补救动作，只影响退出时的资源释放。
 	_ = w.fw.Close()
@@ -393,6 +400,15 @@ func (w *Watcher) periodicLoop() {
 	// 旧实现 ticker 只在启动时建一次，改设置不生效只能重启。
 	var volTicker, pollTicker *time.Ticker
 	lastVol, lastPoll := time.Duration(0), time.Duration(0)
+	// v4.9.6：退出时停掉 ticker，避免 Close 返回后定时器还在空转。
+	defer func() {
+		if volTicker != nil {
+			volTicker.Stop()
+		}
+		if pollTicker != nil {
+			pollTicker.Stop()
+		}
+	}()
 	for {
 		cfg := w.cfg.Get()
 		volEvery := 60 * time.Second
@@ -431,6 +447,9 @@ func (w *Watcher) periodicLoop() {
 			pollC = pollTicker.C
 		}
 		select {
+		case <-w.stop:
+			// v4.9.6：没有这个分支时 Close 会卡到下一次 tick（最长 10 分钟）。
+			return
 		case <-volTicker.C:
 			if w.isClosed() {
 				return

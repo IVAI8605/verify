@@ -7,10 +7,19 @@
 ### 因此这里只识别标记并打印说明，不再执行任何 sed / update-grub。
 ### 分不清归属时一律不删、不改，把处置方式明确告诉用户。
 
-LOG_FILE=/tmp/verify-uninstall.log
-
+# v4.9.6：不再往系统盘 /tmp 落文件。回调在「删除数据」之后执行，数据目录可能已被
+# 清空，所以只在目录仍存在时才追加 info.log（不要 mkdir，否则会把刚删干净的
+# @appdata/<app> 又建回来）；无论如何都写一行 stdout，飞牛会收进应用中心日志。
 log_msg() {
-    echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "${LOG_FILE}" 2>/dev/null
+    local msg
+    msg="$(date '+%Y-%m-%d %H:%M:%S') - $1"
+    echo "$msg"
+    if [ -n "${TRIM_PKGVAR:-}" ] && [ -d "${TRIM_PKGVAR}" ]; then
+        echo "$msg" >> "${TRIM_PKGVAR}/info.log" 2>/dev/null
+    fi
+    if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
+        echo "$1" >> "${TRIM_TEMP_LOGFILE}" 2>/dev/null
+    fi
 }
 
 GUC_MARKER="${TRIM_PKGVAR}/guc_written"

@@ -4,7 +4,7 @@
 ### 同上：设置存应用自身的 config.json 与 SQLite，这里只留一行时间戳。
 
 MSG="$(date '+%Y-%m-%d %H:%M') config_callback：配置后无额外动作（设置存应用自身配置）"
-echo "$MSG" >> /tmp/verify-fpk-hook.log 2>/dev/null
+echo "$MSG"   # stdout 由飞牛收进应用中心日志的 text 字段
 [ -n "${TRIM_TEMP_LOGFILE}" ] && echo "$MSG" >> "${TRIM_TEMP_LOGFILE}" 2>/dev/null
 
 exit 0
