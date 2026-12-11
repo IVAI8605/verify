@@ -53,6 +53,17 @@ func DiscoverAuthorizedRoots() []string {
 	return discoverCache
 }
 
+// ResetDiscoverCache 清掉授权发现缓存（v4.9.14）。
+//
+// 起因：用户在飞牛「应用授权」里刚加/撤了文件夹，回到应用里最长要等 60 秒才看到变化，
+// 期间只会以为「只认出这一个」。设置页的目录弹窗与向导的「刷新」都调这里强制重算。
+func ResetDiscoverCache() {
+	discoverMu.Lock()
+	discoverCache = nil
+	discoverAt = time.Time{}
+	discoverMu.Unlock()
+}
+
 // discoverOnce 执行一次发现：/fs/<uid>/ftp 枚举共享名 → 映射真实路径 → 探测。
 // 共享根不可读时（飞牛只授权了共享下的某个子目录），继续向下探测子目录。
 func discoverOnce() []string {

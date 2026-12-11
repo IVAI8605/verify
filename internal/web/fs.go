@@ -8,6 +8,7 @@ package web
 // 是路径安全边界的一部分，单独成文件便于审计；逻辑本身未改动。
 
 import (
+	"net/http"
 	"path/filepath"
 
 	"verify/internal/fsbrowse"
@@ -18,6 +19,17 @@ import (
 // 会重置飞牛授权**导致观测被污染；恢复"可读=已授权"的探测口径。
 func (s *Server) browseRoots() []string {
 	return s.authzRoots()
+}
+
+// fsListRoots 返回目录浏览白名单；带 refresh=1 时先清授权发现缓存（v4.9.14）。
+//
+// 起因：授权发现结果缓存 60 秒，用户在飞牛「应用授权」里加/撤文件夹后立刻进来，
+// 看到的是旧结果（表现为「我授权了三个，只显示一个」）。刷新入口必须能强制重算。
+func (s *Server) fsListRoots(r *http.Request) []string {
+	if r.URL.Query().Get("refresh") == "1" {
+		fsbrowse.ResetDiscoverCache()
+	}
+	return s.browseRoots()
 }
 
 // authzRoots 授权根集合：软件内配置 ∪ /fs 视图探测到的 trimacl 授权目录。

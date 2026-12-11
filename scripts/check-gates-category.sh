@@ -1079,6 +1079,32 @@ else
 	bad "前端缺 apiURL/__API_BASE__（网关下 /api 会绕过前缀）"
 fi
 
+printf '[类别门禁 G65 前端 /api 请求必须带网关前缀]\n'
+# 类别（2026-12-12 立规，源头是真机 404）：页面经飞牛统一网关在 /app/verify 下打开时，
+# 裸写 fetch('/api/...') 会打到 NAS 根、被网关回 404 —— 新建查重第 2 步目录树整块
+# 「加载目录失败：加载失败(404)」，而走 api() 的设置页弹窗同一份数据却正常。
+# 两条断言：
+#   ① 不允许出现 `fetch('/api...')` 这种字面量（必须 apiURL() 包装）；
+#   ② `fetch(` 调用点总数只降不升（基线 7）——新增请求一律用 api()/apiURL()，
+#      这样哪怕换个写法把字面量藏进变量，也过不了这条数量门禁。
+_g65_lit=$(grep -nE "fetch\(['\"]/api" internal/web/ui/*.js 2>/dev/null \
+	| grep -vE "^[^:]+:[0-9]+:[[:space:]]*//" || true)
+_g65_cnt=$(grep -rhoE "\bfetch\(" internal/web/ui/*.js 2>/dev/null | wc -l | tr -d ' ')
+_g65_base=7
+if [ -n "$_g65_lit" ]; then
+	bad "前端存在裸 fetch('/api...')（网关下会 404，必须用 apiURL() 包装）：
+$_g65_lit"
+else
+	ok "ui/*.js 无裸 fetch('/api...') 字面量"
+fi
+if [ "${_g65_cnt:-0}" -gt "$_g65_base" ]; then
+	bad "fetch() 调用点从 $_g65_base 涨到 $_g65_cnt：新增请求请用 api()/apiURL()（可用 GOCACHE 无关的 grep -rn 'fetch(' 自查）"
+elif [ "${_g65_cnt:-0}" -lt "$_g65_base" ]; then
+	ok "fetch() 调用点 ${_g65_cnt} 个（低于基线 $_g65_base，可下调 gate 里的 _g65_base）"
+else
+	ok "fetch() 调用点 ${_g65_cnt} 个，未超基线 $_g65_base"
+fi
+
 printf '[类别门禁 G57 卸载可选删数据=默认保留+路径守护]\n'
 # 类别（2026-12-04）：卸载页新增「删除应用数据」可选项，但默认必须保留、删除仅限 @appdata/verify。
 # v4.9.11：字段语义翻转为正向 wizard_keep_data（initValue=true = 保留）。真机截图证实

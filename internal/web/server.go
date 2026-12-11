@@ -45,7 +45,7 @@ import (
 //go:embed ui
 var uiFS embed.FS
 
-const Version = "4.9.13"
+const Version = "4.9.14"
 
 type Server struct {
 	e       *engine.Engine
@@ -2386,7 +2386,7 @@ func (s *Server) handleFSList(w http.ResponseWriter, r *http.Request) {
 	}
 	// v1.41.3：展示入口与白名单同源（显式配置 ∪ trimacl 自动发现 ∪ 数据目录）
 	path := r.URL.Query().Get("path")
-	roots := s.browseRoots()
+	roots := s.fsListRoots(r) // v4.9.14：refresh=1 时顺带清授权发现缓存
 	// v3.5.3：飞牛授权了子目录（如 /vol3/1000/<共享目录>/<子目录>）时，共享根不可读、
 	// 无法从 /fs 枚举子目录，自动发现看不到。允许用户手动输入已授权路径：
 	// 服务端先做 /vol* + trimacl + 挂载类型探测，通过后**只在本次请求里**并入白名单。

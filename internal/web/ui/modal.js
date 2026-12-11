@@ -835,7 +835,11 @@ const T = {
 };
 
 async function fsListProvider(path){
-  const url = '/api/fs/list?path=' + encodeURIComponent(path || '');
+  // v4.9.14 修 404：这里以前裸写 fetch('/api/fs/list')。经飞牛统一网关打开时页面在
+  // /app/verify 下，裸的 /api/... 会打到 NAS 根，被网关回 404——新建查重第 2 步
+  // 目录树整块「加载目录失败：加载失败(404)」，而设置页的目录弹窗走 api() 反而正常。
+  // 本文件下面 fsProbeWritable 早就踩过同一个坑并加了注释，这个入口漏了。
+  const url = apiURL('/api/fs/list?path=' + encodeURIComponent(path || '') + (path ? '' : '&refresh=1'));
   const res = await fetch(url);
   if (!res.ok){
     const e = await res.json().catch(() => ({}));
@@ -1356,7 +1360,8 @@ async function loadDir(path){
   d.seq = (d.seq || 0) + 1;
   const seq = d.seq;
   try {
-    const r = /** @type {FsListResp} */ (await api('/api/fs/list?path=' + encodeURIComponent(path || '')));
+    // v4.9.14：入口视图带 refresh=1，强制重算飞牛授权（否则刚授权的目录要等 60 秒缓存过期）。
+    const r = /** @type {FsListResp} */ (await api('/api/fs/list?path=' + encodeURIComponent(path || '') + (path ? '' : '&refresh=1')));
     if (d.seq !== seq) return; // 期间又点了别的目录，丢弃过期响应
     d.path = r.path || '';
     d.listing = r;
