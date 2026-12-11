@@ -110,6 +110,10 @@ func (e *Engine) PreviewTrash(ctx context.Context, paths []string, groups []Tras
 			item.Reason = reason
 		} else if ok, why := dirWritableCached(filepath.Dir(p), wcache); !ok {
 			item.Reason = why
+		} else if ok, why := e.trashRootWritable(p, wcache); !ok {
+			// 源目录能写不等于隔离区能建：飞牛授权可能只给「改文件」不给「在授权根下建目录」，
+			// 用户评论里那条 mkdir <卷>/<共享目录>/.verify-trash: permission denied 就是这种。
+			item.Reason = why
 		} else {
 			item.OK = true
 		}
@@ -465,6 +469,67 @@ func sourceDirWritable(dir string) (bool, string) {
 		return true, ""
 	}
 	return true, ""
+}
+
+// trashRootNoPermMsg 是隔离区根目录建不出来时的用户可见原因。
+const trashRootNoPermMsg = "隔离区建不起来：扫描根目录下没法新建 .verify-trash 目录" +
+	"（飞牛授权里给了「读写」但根目录本身可能只允许改文件、不允许建子目录）。" +
+	"请到飞牛「系统设置 → 应用 → 查重助手」把**扫描根目录**整体改成读写，或在设置里换一个可写的扫描目录；" +
+	"扫描/查重不受影响，只有移入隔离区这类写操作需要。"
+
+// trashRootWritable 检查「把文件搬进隔离区」这一步的目录前提：
+// 隔离区固定在扫描根下的 .verify-trash，所以要能在那里面建出目录。
+// 与源目录探针分开：源目录可写但扫描根不可写的情况在飞牛上真实存在，只探源目录会漏。
+func (e *Engine) trashRootWritable(p string, cache map[string]cacheVerdict) (bool, string) {
+	vol := e.volumeOf(p)
+	if vol == "" {
+		return true, "" // 找不到所属卷，交给真正执行时报错（不误报）
+	}
+	key := "trash:" + vol
+	if v, ok := cache[key]; ok {
+		return v.ok, v.why
+	}
+	ok, why := mkdirProbe(filepath.Join(vol, ".verify-trash"))
+	cache[key] = cacheVerdict{ok: ok, why: why}
+	return ok, why
+}
+
+// mkdirProbe 验证「能否在目标目录（或其最近的存在祖先）下新建子目录」。
+// 只探 CreateTemp（建文件）不够：飞牛授权下存在「能建文件、不能建目录」的授权组合，
+// 而隔离区用的是 MkdirAll，正好卡在这一步。
+func mkdirProbe(dir string) (bool, string) {
+	// 探针必须落在「真正要创建的那一层」的父目录里：
+	// 隔离区是 <卷>/.verify-trash，就要在 <卷> 里建临时目录。
+	// 早先写成「往上找到第一个存在目录再探」会跑出卷外，把不可写的卷误判成可写（实测漏报）。
+	parent := filepath.Dir(dir)
+	if st, err := os.Stat(dir); err == nil && st.IsDir() {
+		parent = dir // 目录已存在，就在它内部探
+	}
+	tmp, err := os.MkdirTemp(parent, ".verify-tcheck-*")
+	if err != nil {
+		switch {
+		case errors.Is(err, fs.ErrPermission), errors.Is(err, syscall.EROFS):
+			return false, trashRootNoPermMsg
+		default:
+			return true, "" // 判断不了就放行，让真实操作自己报错
+		}
+	}
+	_ = os.Remove(tmp)
+	return true, ""
+}
+
+// volumeOf 返回 p 所属的受管卷（最长前缀匹配）；找不到返回空串。
+func (e *Engine) volumeOf(p string) string {
+	best := ""
+	for _, v := range e.Volumes() {
+		v = filepath.Clean(v)
+		if p == v || strings.HasPrefix(p, v+string(filepath.Separator)) {
+			if len(v) > len(best) {
+				best = v
+			}
+		}
+	}
+	return best
 }
 
 // dirWritableCached 按目录缓存可写性判定。
