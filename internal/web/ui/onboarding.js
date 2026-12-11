@@ -4,8 +4,13 @@
 // v4.8.8：引导标记绑定服务端实例 ID——干净机重装（数据目录清空）后 ID 变化，
 // 标记自动失效，引导重新出现；老配置升级 ID 稳定，不打扰。
 let ONBOARD_KEY = 'verify.onboarded';
+// v4.9.10：另一个键记「空配置补弹」——扫描目录为空时，即使本实例已看过引导也再弹一次。
+// 场景：重装时没勾删数据（实例 ID 不变，正式引导不再触发），但用户从没配置过扫描目录，
+// 打开就是空白页，既没引导也不知道下一步（2026-12-12 用户实测反馈）。
+let ONBOARD_EMPTY_KEY = 'verify.onboarded-empty';
 function setOnboardInstance(id){
   ONBOARD_KEY = id ? ('verify.onboarded.' + id) : 'verify.onboarded';
+  ONBOARD_EMPTY_KEY = id ? ('verify.onboarded-empty.' + id) : 'verify.onboarded-empty';
 }
 let onboardStep = 0;
 
@@ -61,6 +66,16 @@ function onboardDone(){
 
 function markOnboardDone(){
   try { localStorage.setItem(ONBOARD_KEY, '1'); } catch(e) {}
+  markEmptyOnboardDone();
+}
+
+// emptyOnboardDone 表示「空配置补弹」已经弹过并被关掉/走完，之后不再打扰。
+function emptyOnboardDone(){
+  try { return localStorage.getItem(ONBOARD_EMPTY_KEY) === '1'; } catch(e) { return true; }
+}
+
+function markEmptyOnboardDone(){
+  try { localStorage.setItem(ONBOARD_EMPTY_KEY, '1'); } catch(e) {}
 }
 
 function renderOnboarding(){
@@ -108,9 +123,15 @@ function onboardPrev(){
 }
 
 function maybeShowOnboarding(){
-  if (onboardDone()) return;
+  const vols = ((S.status && S.status.config && S.status.config.volumes) || []);
+  // 两种情况要弹：① 本实例还没看过正式引导；② 还没配置扫描目录且没被补弹过。
+  const fresh = !onboardDone();
+  const empty = vols.length === 0 && !emptyOnboardDone();
+  if (!fresh && !empty) return;
   // 首屏稳定后再弹，避免和登录/状态刷新抢渲染
-  setTimeout(() => { if (!onboardDone()) openOnboarding(false); }, 600);
+  setTimeout(() => {
+    if (!onboardDone() || (empty && !emptyOnboardDone())) openOnboarding(false);
+  }, 600);
 }
 
 document.addEventListener('click', (e) => {

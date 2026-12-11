@@ -15,10 +15,14 @@
 ###     日志的 text 字段）和「数据目录内的 uninstall-hook.log」。删除成功时该文件
 ###     随数据一起消失（文件不见即代表删干净），删除失败时文件留下，事后可查原因。
 
-PURGE="${wizard_purge_data:-false}"
+# v4.9.10：区分「平台没传这个变量」和「传了 false」——这两件事含义完全不同，
+# 上一版日志都打成 purge_data=0，用户勾没勾根本看不出来（2026-12-11 23:58 实测踩到）。
+# 用 ${var-default}（不是 :-）保留「未设置」与「空串」的区别。
+RAW_PURGE="${wizard_purge_data-__UNSET__}"
 
-# 归一化布尔：向导可能给 true/1/on/yes。
-case "$(printf '%s' "$PURGE" | tr '[:upper:]' '[:lower:]')" in
+# 归一化布尔：向导可能给 true/1/on/yes，也可能带空格/换行，先剥掉首尾空白再比。
+TRIMMED_PURGE=$(printf '%s' "$RAW_PURGE" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+case "$TRIMMED_PURGE" in
     true|1|on|yes) PURGE=1 ;;
     *) PURGE=0 ;;
 esac
@@ -55,7 +59,10 @@ log() {
     return 0
 }
 
-log "purge_data=${PURGE}（未勾选则保留数据目录；不改 GRUB/内核参数）"
+log "purge_data=${PURGE}（原始 wizard_purge_data=${RAW_PURGE}；未勾选则保留数据目录；不改 GRUB/内核参数）"
+# 平台到底给钩子传了哪些向导变量：只记键名，值只在 wizard_* 前缀下记（都是非敏感开关）。
+_wiz_env=$(env | grep -i '^wizard_' | sort | head -20 | tr '\n' ' ')
+log "向导变量：${_wiz_env:-（一个都没传）}"
 log "数据目录解析：TRIM_PKGVAR=${TRIM_PKGVAR:-空} TRIM_APPDEST=${TRIM_APPDEST:-空} → ${DATA_DIR:-解析失败}"
 
 if [ "$PURGE" != "1" ]; then
