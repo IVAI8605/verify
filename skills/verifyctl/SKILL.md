@@ -7,6 +7,13 @@ description: 用 verifyctl 命令行操作飞牛 NAS 上的「查重助手（Ver
 
 飞牛 NAS 上的重复文件清理服务的命令行客户端。134 个子命令，全部经过 `--help-json` 自描述。
 
+## 当前版本行为（v4.9.12 起，踩过就知道）
+
+- **没配扫描目录时，扫描/健康会直接被拒**：`verifyctl scan` 返回「还没有扫描目录：请先到「设置 → 路径与安全」添加要扫描的文件夹」，退出码非 0。这是 4.9.8 起的有意行为（旧版会静默回退成扫整个 `/vol*`，把 `/vol02` 这类系统盘普通目录也算进去）。
+- **扫描根只等于配置里列出的目录**：不再有「空 = 自动发现全部卷」的语义，`verifyctl status` 里的 `config.volumes` 为空就是真的没范围。
+- **索引体检在没扫描目录时只统计不删除**：每行都落在「不在受管卷内 → 跳过」，`Removed=0` 属预期。
+- 服务进程参数（4.9.x）：`/vol1/@appcenter/verify/bin/verify --data /vol1/@appdata/verify/data --app-dest /vol1/@appcenter/verify --addr 127.0.0.1:18898 --unix /vol1/@appcenter/verify/app.sock`。
+
 ## 本机约定（优先于下文示例）
 
 - **CLI 不在 PATH**，调用一律写全路径或先加 PATH：
