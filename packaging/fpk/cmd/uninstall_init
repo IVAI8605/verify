@@ -18,14 +18,29 @@
 # v4.9.10：区分「平台没传这个变量」和「传了 false」——这两件事含义完全不同，
 # 上一版日志都打成 purge_data=0，用户勾没勾根本看不出来（2026-12-11 23:58 实测踩到）。
 # 用 ${var-default}（不是 :-）保留「未设置」与「空串」的区别。
+RAW_KEEP="${wizard_keep_data-__UNSET__}"
 RAW_PURGE="${wizard_purge_data-__UNSET__}"
 
 # 归一化布尔：向导可能给 true/1/on/yes，也可能带空格/换行，先剥掉首尾空白再比。
-TRIMMED_PURGE=$(printf '%s' "$RAW_PURGE" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
-case "$TRIMMED_PURGE" in
-    true|1|on|yes) PURGE=1 ;;
-    *) PURGE=0 ;;
-esac
+to_bool() {
+    case "$(printf '%s' "$1" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')" in
+        true|1|on|yes) printf '1' ;;
+        *) printf '0' ;;
+    esac
+}
+
+# v4.9.11：开关语义翻转为「保留应用数据」（initValue=true）。
+# 起因（2026-12-12 真机截图）：旧开关「同时删除应用数据」initValue=false，
+# 但飞牛把 switch 渲染成了**打开**状态，用户看着是勾上的、提交的却是 false，
+# 于是「看着勾了却没删」。改成正向字段后，无论平台怎么解释 initValue，
+# 默认状态都落在「保留数据」这一侧；取消勾选才删。
+if [ "$RAW_KEEP" != "__UNSET__" ]; then
+    # 没勾「保留」= 要删。未设置时按保留处理（安全侧）。
+    if [ "$(to_bool "$RAW_KEEP")" = "1" ]; then PURGE=0; else PURGE=1; fi
+else
+    # 兼容老包/老实例仍传 wizard_purge_data 的情况
+    PURGE=$(to_bool "$RAW_PURGE")
+fi
 
 # resolve_data_dir：解析出 @appdata/<app> 的真实路径，解析不到返回 1。
 resolve_data_dir() {
@@ -59,7 +74,7 @@ log() {
     return 0
 }
 
-log "purge_data=${PURGE}（原始 wizard_purge_data=${RAW_PURGE}；未勾选则保留数据目录；不改 GRUB/内核参数）"
+log "purge_data=${PURGE}（原始 wizard_keep_data=${RAW_KEEP} wizard_purge_data=${RAW_PURGE}；默认保留数据目录；不改 GRUB/内核参数）"
 # 平台到底给钩子传了哪些向导变量：只记键名，值只在 wizard_* 前缀下记（都是非敏感开关）。
 _wiz_env=$(env | grep -i '^wizard_' | sort | head -20 | tr '\n' ' ')
 log "向导变量：${_wiz_env:-（一个都没传）}"

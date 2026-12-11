@@ -1080,18 +1080,40 @@ else
 fi
 
 printf '[类别门禁 G57 卸载可选删数据=默认保留+路径守护]\n'
-# 类别（2026-12-04）：卸载页新增「删除应用数据」可选项，但默认必须保留、且删除仅限
-# @appdata/verify（防越界删到用户其它目录）。
-if [ -f packaging/fpk/wizard/uninstall ] && grep -q 'wizard_purge_data' packaging/fpk/wizard/uninstall 2>/dev/null; then
-	ok "wizard/uninstall 含 wizard_purge_data"
-else
-	bad "缺 wizard/uninstall 或 wizard_purge_data 字段"
+# 类别（2026-12-04）：卸载页新增「删除应用数据」可选项，但默认必须保留、删除仅限 @appdata/verify。
+# v4.9.11：字段语义翻转为正向 wizard_keep_data（initValue=true = 保留）。真机截图证实
+# 旧字段 wizard_purge_data（initValue=false）会被飞牛渲染成「打开」状态，用户看着勾上、
+# 提交的却是 false。两种字段都接受，但都必须落在「默认保留」这条不变量上。
+_g57_field=""
+_g57_init=""
+if [ -f packaging/fpk/wizard/uninstall ]; then
+	_g57_field=$(python3 - <<'G57PY' 2>/dev/null || true
+import json
+try:
+    w = json.load(open("packaging/fpk/wizard/uninstall"))
+except Exception:
+    raise SystemExit(0)
+for step in w:
+    for it in step.get("items", []):
+        f = str(it.get("field", ""))
+        if f in ("wizard_keep_data", "wizard_purge_data"):
+            print(f + "|" + str(it.get("initValue", "")).strip().lower())
+            raise SystemExit(0)
+G57PY
+)
 fi
-if grep -q 'wizard_purge_data' packaging/fpk/cmd/uninstall_init 2>/dev/null && \
+case "$_g57_field" in
+	wizard_keep_data\|true) ok "wizard/uninstall 用正向字段 wizard_keep_data，默认勾选=保留数据" ;;
+	wizard_purge_data\|false) ok "wizard/uninstall 用 wizard_purge_data，默认不勾选=保留数据" ;;
+	wizard_keep_data\|*|wizard_purge_data\|*)
+		bad "卸载向导的删数据开关默认值不安全（${_g57_field}）：keep_data 必须 true、purge_data 必须 false" ;;
+	*) bad "缺 wizard/uninstall，或没有 wizard_keep_data / wizard_purge_data 字段" ;;
+esac
+if grep -qE 'wizard_(keep|purge)_data' packaging/fpk/cmd/uninstall_init 2>/dev/null && \
    grep -q '\*/@appdata/verify' packaging/fpk/cmd/uninstall_init 2>/dev/null; then
 	ok "uninstall_init 读向导变量且路径守护到 @appdata/verify"
 else
-	bad "uninstall_init 未读 wizard_purge_data 或缺 @appdata/verify 路径守护"
+	bad "uninstall_init 未读向导变量或缺 @appdata/verify 路径守护"
 fi
 
 printf '[类别门禁 G58 分层鉴权后 UI 文案不得说过时口径]\n'
