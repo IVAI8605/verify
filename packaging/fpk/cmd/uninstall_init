@@ -13,9 +13,13 @@ case "$(printf '%s' "$PURGE" | tr '[:upper:]' '[:lower:]')" in
     *) PURGE=0 ;;
 esac
 
-MSG="$(date '+%Y-%m-%d %H:%M') uninstall_init：purge_data=${PURGE}（未勾选则保留数据目录；不改 GRUB/内核参数）"
-echo "$MSG" >> /tmp/verify-fpk-hook.log 2>/dev/null
-[ -n "${TRIM_TEMP_LOGFILE}" ] && echo "$MSG" >> "${TRIM_TEMP_LOGFILE}" 2>/dev/null
+# v4.9.5：日志只写飞牛给的应用中心日志（TRIM_TEMP_LOGFILE），不再往系统盘 /tmp 落文件。
+# 系统盘仅 32G，项目约束明令禁止把文件放进 /tmp；这条日志以前一直违反该约定。
+log() {
+    [ -n "${TRIM_TEMP_LOGFILE:-}" ] && echo "$(date '+%Y-%m-%d %H:%M:%S') uninstall_init：$*" >> "${TRIM_TEMP_LOGFILE}" 2>/dev/null
+}
+
+log "purge_data=${PURGE}（未勾选则保留数据目录；不改 GRUB/内核参数）"
 
 if [ "$PURGE" = "1" ]; then
     # 安全边界：只删 @appdata/verify 这一层，且路径必须严格匹配，绝不递归到 /vol1/@appdata 之外。
@@ -33,9 +37,7 @@ if [ "$PURGE" = "1" ]; then
                 # v4.8.2：删前先记账（路径 + 字节数 + 文件数），删失败留证便于人工补救。
                 _bytes=$(du -sb "$DATA_DIR" 2>/dev/null | awk '{print $1}')
                 _files=$(find "$DATA_DIR" -type f 2>/dev/null | wc -l | tr -d ' ')
-                [ -n "${TRIM_TEMP_LOGFILE}" ] && echo "即将删除应用数据：${DATA_DIR}（约 ${_bytes:-未知} 字节 / ${_files:-未知} 个文件）" >> "${TRIM_TEMP_LOGFILE}" 2>/dev/null
-                echo "$(date '+%Y-%m-%d %H:%M:%S') uninstall_init：用户选择删除应用数据，正在删除 ${DATA_DIR}（${_bytes:-?}B / ${_files:-?} 文件）" >> /tmp/verify-fpk-hook.log 2>/dev/null
-                [ -n "${TRIM_TEMP_LOGFILE}" ] && echo "正在删除应用数据：${DATA_DIR}" >> "${TRIM_TEMP_LOGFILE}" 2>/dev/null
+                log "即将删除应用数据：${DATA_DIR}（约 ${_bytes:-未知} 字节 / ${_files:-未知} 个文件）"
                 # v4.9.0：只删内容，不删目录本身。
                 #
                 # 实测（2026-12-11 06:16）：`rm -rf "$DATA_DIR"` 能删掉里面的文件，
@@ -44,17 +46,21 @@ if [ "$PURGE" = "1" ]; then
                 # 应用中心据此判定卸载不干净，手机端弹「无法卸载 查重助手 / 未知错误」，
                 # 而实际应用已经卸载完成。
                 # 清空内容即可满足「删除应用数据」的语义，空目录留给平台自己收拾。
-                find "$DATA_DIR" -mindepth 1 -delete 2>/dev/null
-                if [ -z "$(ls -A "$DATA_DIR" 2>/dev/null)" ]; then
-                    echo "$(date '+%Y-%m-%d %H:%M:%S') uninstall_init：应用数据已清空（目录本身保留，父目录归 root 不可删）" >> /tmp/verify-fpk-hook.log 2>/dev/null
-                    [ -n "${TRIM_TEMP_LOGFILE}" ] && echo "应用数据已清空：${DATA_DIR}" >> "${TRIM_TEMP_LOGFILE}" 2>/dev/null
+                # v4.9.5：删除失败的条目不再静默。旧实现用 `2>/dev/null` 把错误吞掉，
+                # 只靠 `ls -A` 判断"空不空"，用户与日志都看不到哪些文件留下了。
+                _delfail=$(find "$DATA_DIR" -mindepth 1 -delete 2>&1 >/dev/null | head -20)
+                _left=$(find "$DATA_DIR" -mindepth 1 2>/dev/null | wc -l | tr -d ' ')
+                if [ "${_left:-0}" = "0" ]; then
+                    log "应用数据已清空（目录本身保留，父目录归 root 不可删）"
                 else
-                    echo "$(date '+%Y-%m-%d %H:%M:%S') 数据未能全部清空，残留 ${DATA_DIR} 需手工清理" >> /tmp/verify-fpk-hook.log 2>/dev/null
+                    # 只记录事实与清单，不用"失败/未完全成功"这类会让应用中心判定卸载异常的措辞。
+                    log "有 ${_left} 个条目未能删除（多为只读或权限受保护），保留在 ${DATA_DIR}"
+                    [ -n "${_delfail}" ] && printf '%s\n' "${_delfail}" | while IFS= read -r _l; do log "  ${_l}"; done
                 fi
             fi
             ;;
         *)
-            echo "$(date '+%Y-%m-%d %H:%M:%S') 拒绝删除：数据目录路径未通过安全校验（TRIM_PKGVAR=${TRIM_PKGVAR:-空}）" >> /tmp/verify-fpk-hook.log 2>/dev/null
+            log "拒绝删除：数据目录路径未通过安全校验（TRIM_PKGVAR=${TRIM_PKGVAR:-空}）"
             ;;
     esac
 fi

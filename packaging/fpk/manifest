@@ -1,5 +1,5 @@
 appname=verify
-version=4.9.4
+version=4.9.5
 display_name=查重助手
 desc=飞牛 NAS 上把重复文件清干净的实用工具。<br><b>真正按内容比</b>：先比大小和首尾 4KB，再用 BLAKE3 全量哈希确认，改过名、换过目录的同内容文件照样揪出来，同名但内容不同的不会误报。<br><b>不止普通文件</b>：视频相似、相同片头（1–300 秒可调）、相似图片、重复文件夹、模糊文件名都能分出来。<br><b>删得放心</b>：先移入隔离区，看过确认再彻底删，随时可原路恢复；每次删除都记进操作记录，可查可导出。<br><b>跑得快</b>：大库也不卡，列表虚拟滚动；视频分析用系统 FFmpeg，Intel 核显可开 QSV 硬件解码，没核显自动退回软解。<br><b>结果能带走</b>：导出 CSV（兼容 Duplicate Cleaner 5）或 HTML 报告，Windows 上接着处理。<br><b>权限克制</b>：以专用 package 用户运行，不请求 root，只读你显式授权的目录；首次打开设置访问密码，只存加盐哈希。
 platform=x86
@@ -11,6 +11,6 @@ os_min_version=1.2.1000
 checkport=false
 ctl_stop=true
 disable_authorization_path=false
-changelog=v4.9.4 安装向导去掉「Intel 核显加速」开关，只剩一句「装好就能用」和授权提示。该开关对标准飞牛系统是空操作：系统镜像自带 options i915 enable_guc=3，安装脚本检测到已是 3 就直接跳过；留着它只会让每个新用户面对一个看不懂的选项。向导现在只做一件事——告诉用户装好后先去飞牛授权要查重的文件夹（建议读写），再打开应用。
+changelog=v4.9.5 修卸载时的两个隐患：一是删数据失败的条目以前被静默吞掉，用户和日志都看不到哪些文件留下了，现在会逐条记录；二是钩子脚本往系统盘 /tmp 写日志，违反项目「不放文件到 /tmp」的约定，改为只写飞牛提供的应用中心日志。
 desktop_uidir=ui
 desktop_applaunchname=verify.Application
