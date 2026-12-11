@@ -1205,6 +1205,103 @@ else
 	ok "SKIP 无 python3/python，跳过体量门禁（Windows 本机）"
 fi
 
+printf '[类别门禁 G64 发布文案与版本脱节]\n'
+# 类别（2026-12-11，C76）：manifest 的 changelog= 就是应用中心「本次更新」给用户看的文案。
+# 历史缺陷：只改 version= 不改 changelog 正文 → 用户看到旧说明（G7 只查前缀 vX.Y.Z 形态，
+# 正文有没有换过一句都不管；一段旧文案可以跟着版本号一路复制下去）。
+# 判定：
+#   1) 版本对齐（**与 G7 合进同一条，不另设 G65**）：changelog 行的首个 token 必须是 v<version=>
+#      的值，正文以它为锚点。只在失败时报，成功不重复打 PASS——版本一致性本体由 G7 断言。
+#      注：需求里的「正文（去前缀后）必须含 vX.Y.Z」在真实文案里版本只出现在前缀，
+#      去掉前缀再要求含版本必然恒 FAIL；语义与 G7 完全重合，故合并而非复制断言。
+#   2) 正文（去掉 vX.Y.Z 前缀后）长度 ≥ 80 字符：防「只写版本号」「一句『优化体验』」凑数。
+#      按字符数（LC_ALL=C.UTF-8 + wc -m），不按字节——中文 3 字节，按字节等于放宽 3 倍。
+#   3) 正文必须与上一版正文逐字不同：上一版 = 最近一个改过该文件的提交的父提交。
+#      无 git / 浅克隆 / 取不到历史 / 文件无历史 → SKIP 并说明原因（不误报 FAIL，也不静默通过）。
+#   4) CHANGELOG.md 必须有 `## vX.Y.Z` 段落且段内至少一条 `- ` 列表项（防空壳版本段）。
+MANIFEST=packaging/fpk/manifest
+g64_ver=$(sed -n 's/^version=//p' "$MANIFEST" 2>/dev/null | head -1)
+g64_line=$(sed -n 's/^changelog=//p' "$MANIFEST" 2>/dev/null | head -1 | tr -d '\r')
+g64_pre=$(printf '%s' "$g64_line" | awk '{print $1}')
+g64_body=$(printf '%s' "$g64_line" | sed 's/^v[0-9][0-9.]*[[:space:]]*//' | sed 's/[[:space:]]*$//')
+
+if [ -z "$g64_ver" ]; then
+	bad "manifest 没有 version=，无法核对「本次更新」文案"
+elif [ -z "$g64_line" ]; then
+	bad "manifest 没有 changelog= 行（应用中心「本次更新」会显示空）"
+elif [ -z "$g64_body" ]; then
+	bad "manifest 的 changelog 只有版本号没有正文（用户看到「v$g64_ver」一句话）"
+else
+	# 1) 版本对齐（与 G7 同源，失败才报）
+	if [ "$g64_pre" != "v$g64_ver" ]; then
+		bad "changelog 正文与版本对不上：行首是 $g64_pre，version= 是 v$g64_ver"
+	fi
+	# 2) 正文长度 ≥ 80 字符
+	g64_len=$(printf '%s' "$g64_body" | LC_ALL=C.UTF-8 wc -m | tr -d ' ')
+	if [ "${g64_len:-0}" -ge 80 ]; then
+		ok "更新介绍正文 ${g64_len} 字符（≥80，版本 v$g64_ver）"
+	else
+		bad "更新介绍正文太短（${g64_len:-0} 字符 < 80）：只写版本号或一句空话凑数，用户看不到这版改了什么"
+	fi
+	# 3) 正文必须与上一版不同（无 git/浅克隆/无历史 → SKIP）
+	g64_skip=""
+	if ! command -v git >/dev/null 2>&1; then
+		g64_skip="本机没有 git"
+	elif ! git rev-parse --git-dir >/dev/null 2>&1; then
+		g64_skip="当前目录不是 git 仓库（源码包/导出目录）"
+	elif [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = "true" ]; then
+		g64_skip="浅克隆（shallow），取不到上一版 manifest"
+	else
+		g64_head=$(git log -n 1 --format=%H -- "$MANIFEST" 2>/dev/null)
+		if [ -z "$g64_head" ]; then
+			g64_skip="manifest 还没有提交历史"
+		else
+			g64_par=$(git rev-parse -q --verify "$g64_head^" 2>/dev/null)
+			if [ -z "$g64_par" ]; then
+				g64_skip="manifest 首次提交没有父提交，无上一版可比较"
+			elif ! g64_prevfile=$(git show "$g64_par:$MANIFEST" 2>/dev/null); then
+				g64_skip="git show ${g64_par:0:7}:$MANIFEST 取不到上一版文件"
+			else
+				g64_prev=$(printf '%s\n' "$g64_prevfile" | sed -n 's/^changelog=//p' | head -1 | tr -d '\r' \
+					| sed 's/^v[0-9][0-9.]*[[:space:]]*//' | sed 's/[[:space:]]*$//')
+				g64_prevdesc=$(git log -n 1 --format='%h %s' "$g64_par" 2>/dev/null)
+				if [ -z "$g64_prev" ]; then
+					ok "上一版（${g64_prevdesc}）没有 changelog 正文，本版正文为新增"
+				elif [ "$g64_body" = "$g64_prev" ]; then
+					bad "更新介绍没随版本变化：正文与上一版（${g64_prevdesc}）逐字相同，用户看到的还是旧说明"
+				else
+					ok "更新介绍已随版本变化（与上一版 ${g64_prevdesc} 不同）"
+				fi
+			fi
+		fi
+	fi
+	if [ -n "$g64_skip" ]; then
+		skip "无法比较上一版更新介绍：$g64_skip（正文长度与内容仍已检查，交发版机/CI 复核）"
+	fi
+	# 4) CHANGELOG 版本段必须存在且有列表项
+	if awk -v h="## v$g64_ver" '
+		index($0, h) == 1 {
+			if (substr($0, length(h) + 1, 1) ~ /^[0-9.]$/) next
+			insec = 1; next
+		}
+		insec && /^## / { exit }
+		insec && /^- / { found = 1; exit }
+		END { exit(found ? 0 : 1) }' CHANGELOG.md 2>/dev/null; then
+		g64_has=1
+	else
+		g64_has=0
+	fi
+	if grep -qF "## v$g64_ver" CHANGELOG.md 2>/dev/null; then
+		if [ "$g64_has" = "1" ]; then
+			ok "CHANGELOG.md 有 ## v$g64_ver 段落且含至少一条 - 列表项"
+		else
+			bad "CHANGELOG.md 的 ## v$g64_ver 段落是空壳（没有 - 列表项，用户看不到这版改了什么）"
+		fi
+	else
+		bad "CHANGELOG.md 缺少 ## v$g64_ver 段落"
+	fi
+fi
+
 printf '\n按类别门禁：%d 项通过，%d 项失败\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
 exit $fail

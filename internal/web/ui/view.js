@@ -233,13 +233,31 @@ function typeChartLabel(ext){
   return ext ? '.' + ext : '无扩展名';
 }
 
+// 索引为空时环形图整块消失，用户分不清「没数据」还是「画崩了」。
+// 这里画一整圈灰色底环 + 圆心「无文件」，图例位置换成一句引导文案。
+// 触发条件：汇总出的文件数与字节数都是 0（只有其中一个不为 0 仍画正常环形图）。
+function renderTypeChartEmpty(state){
+  const heading = state && state.running ? '本次扫描进行中' : '还没有扫描结果';
+  return `<section class="section type-chart tc-empty-chart" aria-label="文件类型分布">
+    <h2 class="section-title">文件类型分布<span class="hint">${heading}</span></h2>
+    <div class="tc-wrap">
+      <svg class="tc-donut" viewBox="0 0 120 120" role="img" aria-label="暂无文件类型数据">
+        <circle cx="60" cy="60" r="42" fill="none" stroke="var(--color-rule)" stroke-width="18"></circle>
+        <text x="60" y="57" text-anchor="middle" class="tc-total">无文件</text>
+        <text x="60" y="72" text-anchor="middle" class="tc-sub">尚未扫描</text>
+      </svg>
+      <p class="tc-empty-hint">还没有扫描结果，先到「新建查重」扫一遍</p>
+    </div>
+  </section>`;
+}
+
 function renderTypeChart(state){
   const types = (state && state.types) ? state.types.filter(t => Number(t.files || 0) > 0) : [];
-  if (!types.length) return '';
   const totalBytes = types.reduce((a, t) => a + Number(t.bytes || 0), 0);
   const totalFiles = types.reduce((a, t) => a + Number(t.files || 0), 0);
   const useBytes = totalBytes > 0;
   const total = useBytes ? totalBytes : totalFiles;
+  if (total === 0) return renderTypeChartEmpty(state);
   // v4.5.1：不再把尾部类型并成「其他」——环形图按实际扩展名逐个上色；
   // v4.5.2：图例默认只列占比前 12 类，其余可展开查看。扫描范围若包含开发缓存
   //（Gradle / node_modules / Go 工具链），扩展名会长出上百种，一次全铺开会淹没真正的类型。
@@ -284,7 +302,9 @@ function renderTypeChart(state){
 function updateTypeChart(state){
   const box = $('typeChart');
   if (!box) return;
-  const key = JSON.stringify((state && state.types) || []);
+  // 空态和有数据态的 key 必须不同，否则两种图之间切换时可能沿用上一次的渲染结果。
+  const types = (state && state.types) || [];
+  const key = (types.length ? 'data:' : 'empty:') + JSON.stringify(types);
   const now = Date.now();
   if (now - typeChartAt < 1000 && box.dataset.key === key) return;
   typeChartAt = now;
@@ -437,10 +457,13 @@ function renderOverview(st){
     </dl>
     <section class="section">
       <h2 class="section-title">工具</h2>
-      <div class="toolrow">
-        <button class="btn" data-act="open-folder-rename">按文件夹改名</button>
-        <p>把 IMG_1234、DSC_0001、001.png 这类相机码或纯序号文件名批量改成 <span class="mono">&lt;文件夹名&gt;_001</span>，有描述的文件默认保留原名。预览确认后执行，可撤销。</p>
-      </div>
+      <details class="more-tools">
+        <summary>更多选项</summary>
+        <div class="toolrow">
+          <button class="btn" data-act="open-folder-rename">按文件夹改名</button>
+          <p>把 IMG_1234、DSC_0001、001.png 这类相机码或纯序号文件名批量改成 <span class="mono">&lt;文件夹名&gt;_001</span>，有描述的文件默认保留原名。预览确认后执行，可撤销。</p>
+        </div>
+      </details>
     </section>`;
   bindVolHover();
   // v3.24.0：概览展示最近长任务历史（/api/tasks），进入页面时拉一次。

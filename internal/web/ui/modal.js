@@ -906,7 +906,14 @@ function tfRenderTree(){
     if (expanded && node.children) node.children.forEach(c => walk(c, depth+1));
   };
   walk(T.root, 0);
-  box.innerHTML = rows.length ? rows.join('') : `<div class="tf-empty">暂无目录</div>`;
+  // v4.9.8（D-02）：空树时只写「暂无目录」等于把新用户晾在这儿——不知道去哪授权、
+  // 也不知道能不能刷新。改成两步行动指引 + 刷新按钮 + 指向下方的粘贴入口。
+  box.innerHTML = rows.length ? rows.join('') : `<div class="tf-empty tf-empty-act">
+      <p class="tf-empty-title">还没有可选的文件夹</p>
+      <p class="tf-empty-steps">① 去飞牛「系统设置 → 应用 → 查重助手」，把要查重的文件夹授权给本应用（建议选<b>读写</b>）<br>
+         ② 回来点下面的「刷新」；如果还是看不到，就用下面输入框粘贴完整路径回车</p>
+      <button class="btn ghost" data-act="tf-reload">刷新目录树</button>
+    </div>`;
 }
 
 function tfRenderList(){
@@ -1046,6 +1053,7 @@ function tfRemove(ids){
 function tfOnClick(e){
   const el = e.target.closest('[data-act]'); if (!el) return;
   const act = el.dataset.act, id = el.dataset.id;
+  if (act === 'tf-reload'){ tfReloadRoot(); return; }
   if (act === 'tf-expand'){
     const node = T.nodeMap.get(id) || (T.root.id===id?T.root:null);
     if (!node) return;
@@ -1149,9 +1157,17 @@ async function tfInit(container, opts){
   });
   await tfLoadChildren(T.root);
   tfRenderTree(); tfRenderList(); tfUpdateButtons();
-  if (!(T.root.children || []).length) {
-    toast('目录树为空：先在飞牛系统设置授权，再到 「设置 → 路径与安全」添加路径', 'err');
-  }
+  // v4.9.8（D-02）：空树的说明改在树框里常驻显示，不再弹一次 toast（弹窗一走信息就没了）。
+}
+
+// tfReloadRoot 重新拉一遍顶层入口（v4.9.8 / D-02）：用户去飞牛授权完回来点「刷新」。
+async function tfReloadRoot(){
+  if (!T || !T.root) return;
+  T.root.loaded = false;
+  T.root.children = null;
+  T.loading = new Set();
+  await tfLoadChildren(T.root);
+  tfRenderTree(); tfRenderList(); tfUpdateButtons();
 }
 
 // tfWriteBack：按开关拆分写回 wizard（扫描/排除/保护三类路径）

@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -439,43 +438,6 @@ func (e *Engine) NotifyUpdate() {
 	e.Bus.Publish(Event{Type: "update"})
 }
 
-// Volumes 返回参与扫描的卷列表。
-func (e *Engine) Volumes() []string {
-	c := e.cfg.Get()
-	if len(c.Volumes) > 0 {
-		return cleanVolumes(c.Volumes)
-	}
-	// v1.30.1：统一 VERIFY_ 前缀；DUP_CLEAN_ 为改名前的旧前缀，继续兼容
-	env := os.Getenv("VERIFY_SCAN_ROOTS")
-	if env == "" {
-		env = os.Getenv("DUP_CLEAN_SCAN_ROOTS")
-	}
-	if env != "" {
-		return cleanVolumes(strings.Split(env, string(os.PathListSeparator)))
-	}
-	// v4.7.0：只匹配 /vol<数字>，避免把 /volumes、/volbackup 这类同前缀目录当受管卷。
-	matches, _ := filepath.Glob("/vol[0-9]*")
-	return cleanVolumes(matches)
-}
-
-func cleanVolumes(in []string) []string {
-	var out []string
-	seen := map[string]bool{}
-	for _, v := range in {
-		v = strings.TrimSpace(v)
-		if v == "" || seen[v] {
-			continue
-		}
-		if st, err := os.Stat(v); err != nil || !st.IsDir() { // #nosec G703 -- v 来自 DUP_CLEAN_SCAN_ROOTS 或 /vol* 通配，均在受管卷范围内
-			continue
-		}
-		seen[v] = true
-		out = append(out, filepath.Clean(v))
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
-	return out
-}
-
 // IsExcludedPath 判断路径是否位于默认或用户配置的跳过目录中。
 func (e *Engine) IsExcludedPath(path string) bool {
 	cfg := e.cfg.Get()
@@ -871,6 +833,11 @@ func (e *Engine) StartScan() error {
 func (e *Engine) StartScanMode(mode ScanMode) error {
 	if mode != ScanModeQuick {
 		mode = ScanModeFull
+	}
+	// v4.9.8（D-06）：没有扫描目录就直接拒绝，不再回退成扫全盘。
+	// 这条判断放在所有互斥判断之前：配置问题不该被「扫描进行中」之类掩盖。
+	if len(e.Volumes()) == 0 {
+		return errNoScanRoots
 	}
 	// v3.10.8（P1-2）：扫描与清理计划、健康检测双向互斥。
 	// 这几项判断放在取 e.mu 之前——HealthRunning 要取 hs.mu，持 e.mu 再取会形成跨锁嵌套。
@@ -2706,6 +2673,11 @@ func (e *Engine) ScheduleFullRescan(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			// v4.9.8（D-06）：没有扫描目录就别扫（旧实现会退化成扫全盘）。
+			if len(e.Volumes()) == 0 {
+				applog.Info("定时重扫跳过：还没有配置扫描目录")
+				continue
+			}
 			// 休眠友好或静默时段内跳过：这类主动扫描会唤醒已经休眠的磁盘
 			if cfg := e.cfg.Get(); !cfg.AutoScanAllowed(time.Now()) {
 				applog.Info("定时重扫跳过：休眠友好模式或处于静默时段")

@@ -296,6 +296,13 @@ label{font-size:var(--text-sm);color:var(--color-ink-2)}
 .fact .sub{display:block;margin-top:var(--space-2xs);font-size:var(--text-xs);color:var(--color-muted);font-weight:400;line-height:1.45}
 .toolrow{display:flex;align-items:center;gap:var(--space-md);flex-wrap:wrap;padding:var(--space-md);border:var(--rule-hair) solid var(--color-rule);border-radius:var(--radius-card);background:var(--color-key-face)}
 .toolrow p{font-size:var(--text-sm);color:var(--color-muted);flex:1;min-width:240px}
+/* 概览「工具」区的次要操作收进默认折叠的「更多选项」，避免常驻占一块卡片 */
+.more-tools{margin:0}
+.more-tools>summary{cursor:pointer;display:inline-flex;align-items:center;gap:var(--space-2xs);padding:var(--space-2xs) 0;font-size:var(--text-sm);color:var(--color-muted);user-select:none}
+.more-tools>summary:hover,.more-tools[open]>summary{color:var(--color-ink)}
+.more-tools>summary::marker{color:var(--color-rule-2)}
+.more-tools[open]>summary{margin-bottom:var(--space-xs)}
+.more-tools .toolrow{padding:var(--space-sm) var(--space-md)}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:var(--space-md)}
 
 /* ---------- toolbar above a result list ---------- */
@@ -692,6 +699,10 @@ th[data-sort-col].sorted[data-sort-dir="-1"]::after{content:' ▼';font-size:var
 .tf-ico{display:inline-flex;color:var(--color-muted)}
 .tf-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tf-empty{padding:var(--space-lg);text-align:center;color:var(--color-muted);font-size:var(--text-xs)}
+/* v4.9.8（D-02）：空树时的行动指引——比一行「暂无目录」多给两步和按钮 */
+.tf-empty-act{line-height:1.6}
+.tf-empty-title{margin:0 0 var(--space-2xs);font-size:var(--text-sm);color:var(--color-ink);font-weight:600}
+.tf-empty-steps{margin:0 0 var(--space-sm);text-align:left;display:inline-block}
 .tf-mid{display:flex;flex-direction:column;justify-content:center;gap:var(--space-xs)}
 .tf-btn{width:36px;height:36px;border-radius:var(--radius-pill);border:var(--rule-hair) solid var(--color-key-edge);background:var(--color-key-face);font-size:var(--text-md);cursor:pointer;color:var(--color-ink);transition:border-color var(--dur-micro) var(--ease-out),color var(--dur-micro) var(--ease-out)}
 .tf-btn:disabled{opacity:.35;cursor:not-allowed;background:var(--color-paper-2);color:var(--color-muted)}
@@ -828,6 +839,8 @@ th[data-sort-col].sorted[data-sort-dir="-1"]::after{content:' ▼';font-size:var
 
 /* v2.2.0 · 文件类型分布：自绘 SVG 环形图 + 图例 + 存储卷悬浮卡（零依赖） */
 .type-chart .tc-wrap{display:flex;align-items:center;gap:var(--space-lg);flex-wrap:wrap}
+.tc-empty-chart .tc-total{font-size:var(--text-sm)}
+.tc-empty-hint{margin:0;font-size:var(--text-sm);color:var(--color-muted);flex:1;min-width:220px;line-height:1.6}
 .tc-donut{width:180px;height:180px;flex:none}
 .tc-total{font-size:var(--text-chart-total);font-weight:600;fill:var(--color-ink)}
 .tc-sub{font-size:var(--text-chart-sub);fill:var(--color-muted)}

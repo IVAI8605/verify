@@ -76,6 +76,9 @@ func (e *Engine) RepairIndex(ctx context.Context, dryRun bool) (IndexRepairResul
 	unlock := e.lockWrites()
 	defer unlock()
 
+	// v4.9.8（D-06 连带）：扫描根现在只等于用户配置（不再回退 /vol*）。
+	// 没配置时 vols 为空，逐行都会落到「不在受管卷内 → 跳过」，清理失效索引
+	// 因此变成「只统计、不删除」——这是刻意的：宁可留着索引行，也不按猜出来的卷误删。
 	vols := e.Volumes()
 	// states 跨批累计（用于末尾汇总不可信卷），但 usable 判定按批重探——
 	// v4.6.40：整轮缓存时，体检中途卸载的卷此后的 Lstat 全 ENOENT，

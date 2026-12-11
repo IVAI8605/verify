@@ -161,6 +161,22 @@ func List(roots, shortcuts []string, path string) (Listing, error) {
 		for _, sc := range shortcuts {
 			add(sc)
 		}
+		// v4.9.8（D-03）：不同库下的同名目录（三个 lib-a）在树里长得一模一样，
+		// 只能靠悬停看完整路径才分得清，多库用户很容易选错。重名节点补一级父目录名。
+		nameCount := map[string]int{}
+		for _, e := range entries {
+			nameCount[e.Name]++
+		}
+		for i := range entries {
+			if nameCount[entries[i].Name] < 2 {
+				continue
+			}
+			parent := filepath.Base(filepath.Dir(entries[i].Path))
+			if parent == "" || parent == "." || parent == string(filepath.Separator) {
+				continue
+			}
+			entries[i].Name = parent + "/" + entries[i].Name
+		}
 		sort.Slice(entries, func(i, j int) bool {
 			if entries[i].Locked != entries[j].Locked {
 				return !entries[i].Locked

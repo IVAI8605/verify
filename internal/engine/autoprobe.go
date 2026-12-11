@@ -244,6 +244,12 @@ func (e *Engine) sampleSectors() int64 {
 // 会把刚要睡着的盘立刻打满几分钟。这里先判断配置，再间隔 4 秒采样两次
 // 扇区数——完全没变就跳过本次扫描，新文件仍由实时监控跟踪。
 func (e *Engine) StartupScanIfAllowed() {
+	// v4.9.8（D-06）：没有扫描目录时直接跳过。旧实现会退化成扫全盘，
+	// 全新安装的用户开机后就在被全盘扫描而毫不知情。
+	if len(e.Volumes()) == 0 {
+		applog.Info("启动扫描跳过：还没有配置扫描目录")
+		return
+	}
 	cfg := e.cfg.Get()
 	if !cfg.AutoScanAllowed(time.Now()) {
 		applog.Info("启动扫描跳过：休眠友好或静默时段；新文件仍由实时监控跟踪")

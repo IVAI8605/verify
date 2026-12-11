@@ -122,6 +122,12 @@ func (e *Engine) StartHealth(kind health.Kind, opt HealthOptions) error {
 	if !kind.Valid() && !health.IsAll(kind) {
 		return fmt.Errorf("未知的检测类型: %s", kind)
 	}
+	// v4.9.8（D-06）：没有扫描目录就没有可检测的文件，直接给出明确原因，
+	// 不要让检测跑完再报「扫描根下没有可检测文件」。
+	// 显式传了 Roots（健康页指定目录 / 回归用例）时不受此限。
+	if len(opt.Roots) == 0 && len(e.Volumes()) == 0 {
+		return errNoScanRoots
+	}
 	// v3.10.8（P1-2/P2-8）：与扫描、清理计划双向互斥。
 	// 判断放在取 hs.mu 之前，避免与 StartScanMode 形成锁序嵌套。
 	if e.cleanupRun.Load() {

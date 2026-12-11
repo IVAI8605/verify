@@ -94,6 +94,10 @@ func (e *Engine) PreviewTrash(ctx context.Context, paths []string, groups []Tras
 		}
 		return items, nil
 	}
+	// v4.9.8（D-05）：逐条探一次源目录可写性，只读目录在预览阶段就标红。
+	// 旧实现等到确认后才在移动阶段失败，用户看到满屏「可执行」、点完才发现一个都没成。
+	// 同一目录只探一次（create+unlink），几千个文件也不会变慢。
+	wcache := map[string]cacheVerdict{}
 	for _, p := range paths {
 		p = filepath.Clean(p)
 		item := OperationPreview{Path: p}
@@ -104,6 +108,8 @@ func (e *Engine) PreviewTrash(ctx context.Context, paths []string, groups []Tras
 		}
 		if reason := e.checkTrashPath(ctx, p); reason != "" {
 			item.Reason = reason
+		} else if ok, why := dirWritableCached(filepath.Dir(p), wcache); !ok {
+			item.Reason = why
 		} else {
 			item.OK = true
 		}
@@ -609,6 +615,25 @@ func (e *Engine) deriveKeepOneGroups(ctx context.Context, paths []string) ([]Tra
 	return out, nil
 }
 
+// unionPaths 合并两组路径并去重（v4.9.8 / D-01）：用于把快照成员与索引现状成员并起来。
+func unionPaths(a, b []string) []string {
+	if len(b) == 0 {
+		return a
+	}
+	seen := make(map[string]bool, len(a)+len(b))
+	out := make([]string, 0, len(a)+len(b))
+	for _, list := range [][]string{a, b} {
+		for _, p := range list {
+			if p == "" || seen[p] {
+				continue
+			}
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // checkKeepOne 逐个分组校验「同组至少保留一个文件」。
 // 结果页会跨多个分组勾选，只要有一组被整组清空就拒绝整批（P1-2）。
 // Members 非空时直接用调用方解析好的全员（结果页快照，含规则类键），否则按分组键重算。
@@ -653,6 +678,14 @@ func (e *Engine) checkKeepOne(ctx context.Context, groups []TrashGroup, paths []
 				return fmt.Errorf("未找到该分组的成员，请刷新分组后重试")
 			}
 			members = m
+		} else if g.Key != "" {
+			// v4.9.8（D-01）：快照可能是旧的——结果页显示「6 个文件」，索引里其实有 9 个，
+			// 用户把能看见的 6 个全勾上，旧实现拿快照的 6 个当全集，误判成「整组清空」全部拦住。
+			// 分组键能按索引重算的，就把索引里的现状成员并进来；规则类键算不了（要重跑规则），
+			// 报错就沿用快照成员，行为与旧版一致。
+			if cur, err := e.groupMemberPaths(ctx, g.Key); err == nil && len(cur) > 0 {
+				members = unionPaths(members, cur)
+			}
 		}
 		if err := KeepOneInGroup(members, paths); err != nil {
 			return err
