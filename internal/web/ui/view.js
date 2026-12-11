@@ -414,7 +414,7 @@ function renderOverview(st){
     return `<div class="vol" data-path="${esc(v.path)}"><span class="vol-name" title="${esc(v.path)}">${esc(v.path)}</span>
       <span class="vol-meter"><i style="width:${pct.toFixed(1)}%"></i></span>
       <span class="vol-figs">${fmtB(used)} / ${fmtB(v.total)}　剩余 ${fmtB(v.free)}</span></div>`;
-  }).join('') : `<p class="vol-empty">还没有扫描目录。先在飞牛「系统设置 → 应用 → 查重助手」授权文件夹，再到「设置 → 路径与安全」添加。 <button class="btn ghost" data-act="go-paths">去添加</button></p>`;
+  }).join('') : `<p class="vol-empty">还没有扫描目录。先在飞牛「系统设置 → 应用 → 查重助手」授权文件夹，再到「设置 → 路径与安全」添加。 <button class="btn primary btn-lg" data-act="go-paths" style="margin-left:var(--space-xs)">去添加扫描目录</button></p>`;
   const noteHtml = (exactGroups + nameGroups) > 0
     ? `<div class="ledger-note">
         <span class="note-line"><b>精确重复</b> ${exactGroups.toLocaleString()} 组 · ${(c.exact_files||0).toLocaleString()} 个文件 · 可释放 ${fmtB(c.exact_waste)}</span>
@@ -455,16 +455,7 @@ function renderOverview(st){
         ? `<span class="last-error"><span class="last-error-text">最近错误：${esc(state.last_error)}（如果提示文件或目录不存在，可点「清理失效索引」只清理索引记录、不删任何文件，然后重试）</span><button class="btn ghost" data-act="copy-last-error">复制</button><button class="btn ghost" data-act="repair-index" title="只从数据库删除「磁盘上已不存在」的索引记录，不删除、不移动任何文件">清理失效索引</button></span>`
         : '索引随文件变动自动更新'}</span></dd></div>
     </dl>
-    <section class="section">
-      <h2 class="section-title">工具</h2>
-      <details class="more-tools">
-        <summary>更多选项</summary>
-        <div class="toolrow">
-          <button class="btn" data-act="open-folder-rename">按文件夹改名</button>
-          <p>把 IMG_1234、DSC_0001、001.png 这类相机码或纯序号文件名批量改成 <span class="mono">&lt;文件夹名&gt;_001</span>，有描述的文件默认保留原名。预览确认后执行，可撤销。</p>
-        </div>
-      </details>
-    </section>`;
+    `;
   bindVolHover();
   // v3.24.0：概览展示最近长任务历史（/api/tasks），进入页面时拉一次。
   if (!S.taskHistoryLoaded) loadTaskHistory();
