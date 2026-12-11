@@ -14,7 +14,9 @@ log_msg() {
     local msg
     msg="$(date '+%Y-%m-%d %H:%M:%S') - $1"
     echo "$msg"
-    if [ -n "${TRIM_PKGVAR:-}" ] && [ -d "${TRIM_PKGVAR}" ]; then
+    # v4.9.7：目录里还有东西才写（= 用户选择保留数据）。卸载删数据之后目录是空的，
+    # 这时再写一行 info.log，等于刚「删干净」又塞回一个文件——实测残留 88 字节。
+    if [ -n "${TRIM_PKGVAR:-}" ] && [ -d "${TRIM_PKGVAR}" ] && [ -n "$(ls -A "${TRIM_PKGVAR}" 2>/dev/null)" ]; then
         echo "$msg" >> "${TRIM_PKGVAR}/info.log" 2>/dev/null
     fi
     if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
