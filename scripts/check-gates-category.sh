@@ -1104,9 +1104,9 @@ G57PY
 fi
 case "$_g57_field" in
 	wizard_keep_data\|true) ok "wizard/uninstall 用正向字段 wizard_keep_data，默认勾选=保留数据" ;;
-	wizard_purge_data\|false) ok "wizard/uninstall 用 wizard_purge_data，默认不勾选=保留数据" ;;
+	wizard_purge_data\|false|wizard_purge_data\|0) ok "wizard/uninstall 用 wizard_purge_data，默认值=保留数据（false / 0）" ;;
 	wizard_keep_data\|*|wizard_purge_data\|*)
-		bad "卸载向导的删数据开关默认值不安全（${_g57_field}）：keep_data 必须 true、purge_data 必须 false" ;;
+		bad "卸载向导的删数据选项默认值不安全（${_g57_field}）：keep_data 必须 true，purge_data 必须 false/0" ;;
 	*) bad "缺 wizard/uninstall，或没有 wizard_keep_data / wizard_purge_data 字段" ;;
 esac
 if grep -qE 'wizard_(keep|purge)_data' packaging/fpk/cmd/uninstall_init 2>/dev/null && \

@@ -29,17 +29,22 @@ to_bool() {
     esac
 }
 
-# v4.9.11：开关语义翻转为「保留应用数据」（initValue=true）。
-# 起因（2026-12-12 真机截图）：旧开关「同时删除应用数据」initValue=false，
-# 但飞牛把 switch 渲染成了**打开**状态，用户看着是勾上的、提交的却是 false，
-# 于是「看着勾了却没删」。改成正向字段后，无论平台怎么解释 initValue，
-# 默认状态都落在「保留数据」这一侧；取消勾选才删。
-if [ "$RAW_KEEP" != "__UNSET__" ]; then
-    # 没勾「保留」= 要删。未设置时按保留处理（安全侧）。
-    if [ "$(to_bool "$RAW_KEEP")" = "1" ]; then PURGE=0; else PURGE=1; fi
-else
-    # 兼容老包/老实例仍传 wizard_purge_data 的情况
-    PURGE=$(to_bool "$RAW_PURGE")
+# v4.9.12：卸载选项改成 radio 二选一（wizard_purge_data: 0=保留 / 1=彻底删除），
+# 与飞牛上其它应用（如牛刀·NAS体检）同款写法。
+#
+# 演进原因（2026-12-11/12 真机两轮）：
+#   v4.8.2 用 switch「同时删除应用数据」initValue=false —— 飞牛把它渲染成「打开」，
+#           用户看着勾上、提交 false，数据被保留，显示与语义相反；
+#   v4.9.11 翻成 switch「保留应用数据」initValue=true —— 仍然依赖平台对布尔开关的渲染；
+#   v4.9.12 干脆不用 switch：radio 两个选项各自写清楚，默认落在「保留」，不靠推断布尔。
+# 判定口径：只有明确「要删」的值才删，其余（含未传、空值、未知值）一律保留。
+case "$(printf '%s' "$RAW_PURGE" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')" in
+    1|true|on|yes|purge|delete) PURGE=1 ;;
+    *) PURGE=0 ;;
+esac
+# 兼容 v4.9.11 的过渡字段：wizard_keep_data 存在且为真 → 保留。
+if [ "$RAW_KEEP" != "__UNSET__" ] && [ "$(to_bool "$RAW_KEEP")" = "1" ]; then
+    PURGE=0
 fi
 
 # resolve_data_dir：解析出 @appdata/<app> 的真实路径，解析不到返回 1。
