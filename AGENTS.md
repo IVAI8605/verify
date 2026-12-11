@@ -158,7 +158,7 @@ bash scripts/build-fpk.sh
 - 涉及 `syscall.Stat_t` / `Statfs_t` 的包（engine、watch、web）在 Windows 目标下无法编译，`go vet` / `go test` / `gosec` / `errcheck` 都必须带 `GOOS=linux`；否则 SSA 分析会被跳过，taint 类规则不会执行
 - **不要凭印象断言工具是否存在**。`fnpack` 官方提供 Windows x86 版本（当前 `fnpack-1.3.3-windows-amd64`，下载后去掉后缀即可运行），需自行安装并加入 PATH；`scripts/build-fpk.sh` 启动时会检查。同类判断一律先查官方文档
 - **公开前把关**：`bash scripts/check-public-safety.sh` 已挂进 `quick-check` 与 CI，扫三处（HEAD 树、待提交差异、可选 `--history`）。零容忍内网地址、本机绝对路径、邮箱、账号、令牌、私有仓地址、构建产物（`docs/` 自 2026-11-17 起随仓库分发，其内容由上面这些内容级规则覆盖，不再按路径整目录拦截）；`/volN/`、`_外置`、`_tool` 只提示。确属误报的写进 `.public-safety-allow`（`glob<TAB>规则<TAB>原因`），门禁会逐条打印放行记录；本机真实值（账号、机器名、姓名）放 `.public-safety.local`，该文件不进仓库
-- **按类别门禁（2026-12-01 起）**：`bash scripts/check-gates-category.sh` 把已发现的**缺陷类别**固化成自动检查（其中 G5 需要运行 `internal/web` 的 Linux 测试二进制，在 Windows/macOS 本机明确 SKIP、交 CI，不要把它当成失败）——契约（响应体必须具名 struct、解码错误统一 `friendlyDecodeError`）、吞错指标（Go `_ =` 与 JS 空 catch 只降不升，基线在 `scripts/gate-baseline.env`）、配置字段必须进 `/api/status` 状态视图、版本五处一致（G7 同时校验 manifest `changelog=vX.Y.Z` 前缀）、前端 `api()` 返回值误用（G8：括号配对定位 `api()` 调用结束行后禁止 `.json()`/`.blob()`，`raw:true` 放行）、非测试代码禁止直接 `os.WriteFile`（G9，落盘统一走 `engine.WriteFileAtomic` / `config.writeFileAtomic`）、平台差异测试清单 `scripts/platform-noise.txt` 的有效性（G10，清单条目必须真实存在且有原因）、外部工具多可执行名探测（G11，`python3` 必须兼容 `python`）、门禁脚本禁止无条件交叉执行 `go test/run`（G12）、打包脚本的退出码/旧产物清理/包内 manifest 行尾/解释器探测（G13）；已接入 `quick-check` 与 CI。**缺陷类别台账**（类别→症状→历史例子→门禁→回归→状态）与「发现新类别就补一条门禁/回归」的流程见 `docs/开发门禁-按类别.md`。目标是同一类缺陷不再复现，而不是每轮重新踩同一批坑
+- **按类别门禁（2026-12-01 起）**：`bash scripts/check-gates-category.sh` 把已发现的**缺陷类别**固化成自动检查（其中 G5 需要运行 `internal/web` 的 Linux 测试二进制，在 Windows/macOS 本机明确 SKIP、交 CI，不要把它当成失败）——契约（响应体必须具名 struct、解码错误统一 `friendlyDecodeError`）、吞错指标（Go `_ =` 与 JS 空 catch 只降不升，基线在 `scripts/gate-baseline.env`）、配置字段必须进 `/api/status` 状态视图、版本五处一致（G7 同时校验 manifest `changelog=vX.Y.Z` 前缀）、前端 `api()` 返回值误用（G8：括号配对定位 `api()` 调用结束行后禁止 `.json()`/`.blob()`，`raw:true` 放行）、非测试代码禁止直接 `os.WriteFile`（G9，落盘统一走 `engine.WriteFileAtomic` / `config.writeFileAtomic`）、平台差异测试清单 `scripts/platform-noise.txt` 的有效性（G10，清单条目必须真实存在且有原因）、外部工具多可执行名探测（G11，`python3` 必须兼容 `python`）、门禁脚本禁止无条件交叉执行 `go test/run`（G12）、打包脚本的退出码/旧产物清理/包内 manifest 行尾/解释器探测（G13）、代码体量只降不升（G63，`scripts/check-size.py` + `scripts/size-baseline.txt`）；已接入 `quick-check` 与 CI。**缺陷类别台账**（类别→症状→历史例子→门禁→回归→状态）与「发现新类别就补一条门禁/回归」的流程见 `docs/开发门禁-按类别.md`。目标是同一类缺陷不再复现，而不是每轮重新踩同一批坑
 
 ### 开发工作流（省 Token 优先）
 
@@ -261,6 +261,9 @@ bash scripts/build-fpk.sh
 - 数据库：SQLite WAL；schema 用 `CREATE TABLE IF NOT EXISTS`，新增列必须给出兼容旧库的迁移路径；哈希算法/指纹算法变更必须让旧缓存失效
 - 改名入口必须同步索引（v3.10.0 GUARD-01）：任何改名 / 移动函数都要同时更新 `files`（`path` / `name` / `ext`）与 `health_results`（删旧路径的全部行），参考 `internal/engine/group_rename.go` 的四步模板；批量改名用 `store.RenameFilePathsBatch` 只改路径字段、不重算指纹，避免几千个文件一起改名时读满磁盘
 - 大函数（`store.go`、`engine.go`、`server.go`）改动时优先拆小，新增函数保持单一职责
+- **第二次出现即抽（2026-12-11 立规，台账 C75）**：同一段流程骨架（解析 → 校验 → 查索引 → 执行 → 写审计 → 回滚）第二次出现就必须抽公共函数，第三次出现时禁止再复制。新增加撤销/清理/移动/改名类操作时，先看既有入口有没有「操作表」，能加一行就不新增 handler。成因与判据见 `docs/2026-12-11_代码精简与可维护性评估.md`
+- **体量红线（G63）**：单文件 >2000 行、单函数 >300 行必须登记在 `scripts/size-baseline.txt` 里，且只允许变小；新文件/新函数不得越过阈值。拆小后跑 `python3 scripts/check-size.py --update-baseline` 下压基线
+- **重复实现指标**：`python3 scripts/check-duplication.py` 统计包内相似函数组数（≥18 行、相似度 ≥75%），基线在 `scripts/dup-baseline.txt`，只降不升；因耗时 1–2 分钟，不进 `quick-check`，列入发版前必跑
 - 前端：原生 JS + 原生 CSS，禁止引入框架；交互改动需覆盖空结果、超大结果集、扫描中三种状态
 - 设计流程：新建 UI 或整页重设计走 `hallmark` 技能（全局技能目录 `~/.trae-cn/skills/hallmark`）；既有界面的局部改动沿用 `styles.css` 的 `:root` 变量，不套完整流程（技能自身限定不用于既有设计）。Hallmark 的 `tokens.css`、`design.md`、`.hallmark/` 目录、外部字体与 Node 检查脚本都不进本仓库，落地必须服从上面的零构建与无 CDN 约束；`sloplint` 只作本地自检，不进 CI
 

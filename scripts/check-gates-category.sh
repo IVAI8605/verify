@@ -1186,6 +1186,25 @@ else
 	bad "转码没有 NVENC 路径（N 卡机器只能软编）"
 fi
 
+printf '[类别门禁 G63 代码体量只降不升]\n'
+# 类别（2026-12-11，C75）：单文件 2700 行、单函数 436 行后，一次改动的影响面无法靠
+# 阅读判断，维护成本随体量超线性上升。规则与基线见 scripts/check-size.py 与
+# scripts/size-baseline.txt：基线内允许变小，禁止新增超标或让已有超标项变大。
+PY_SIZE=""
+# 与 build-fpk.sh 同款：python3 优先，Windows 上退回 python（G11 要求两个名字都显式探测）
+if command -v python3 >/dev/null 2>&1; then PY_SIZE=python3; fi
+if [ -z "$PY_SIZE" ] && command -v python >/dev/null 2>&1; then PY_SIZE=python; fi
+if [ -n "$PY_SIZE" ]; then
+	if size_out=$("$PY_SIZE" scripts/check-size.py 2>&1); then
+		ok "体量基线内未增长：$(printf '%s' "$size_out" | head -1 | sed 's/^体量门禁 PASS：//')"
+	else
+		bad "有文件/函数超出体量基线（只降不升）"
+		printf '%s\n' "$size_out" | sed -n '2,5p'
+	fi
+else
+	ok "SKIP 无 python3/python，跳过体量门禁（Windows 本机）"
+fi
+
 printf '\n按类别门禁：%d 项通过，%d 项失败\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
 exit $fail

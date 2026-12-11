@@ -1,0 +1,10 @@
+# 体量基线（只降不升）。拆分/精简后跑 python3 scripts/check-size.py --update-baseline 重写。
+# 格式：kind<TAB>key<TAB>行数
+file	internal/engine/engine.go	2737
+file	internal/store/store.go	2553
+file	internal/web/server.go	2798
+func	internal/engine/engine.go:runScan	347
+func	internal/engine/health.go:runHealth	374
+func	internal/engine/rename_engine.go:ExecuteRenamePlan	303
+func	internal/engine/transcode.go:TranscodeStartEx	309
+func	internal/web/server.go:handleSettings	436

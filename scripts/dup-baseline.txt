@@ -1,0 +1,2 @@
+# 重复实现组数基线（只降不升）。抽公共层后跑 --update-baseline 重写。
+GROUPS=79
