@@ -452,7 +452,7 @@ function renderWizard(){
     <div class="wfooter">
       <button class="btn ghost" data-act="wiz-cancel">取消</button>
       ${w.step > 1 ? '<button class="btn ghost" data-act="wiz-prev">上一步</button>' : ''}
-      <button class="btn primary" data-act="wiz-next" ${w.starting?'disabled':''}>${nextLabel}</button>
+      <button class="btn primary" data-act="${w.step === 3 ? 'wiz-start' : 'wiz-next'}" ${w.starting?'disabled':''}>${nextLabel}</button>
     </div>
   </div>`;
   document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
@@ -562,12 +562,12 @@ function filtersHtml(kind){
         </select>
         <button class="btn danger" data-act="trash-selected" title="把当前勾选的全部文件移入隔离区（先预览再确认）">把当前勾选移入隔离区</button>
         <span class="hint" id="selHint"></span>
+        <button class="btn ghost" data-act="rule-search-again" title="按当前扫描结果重新跑一遍搜索规则（改了规则或数据变过之后用）">重新搜索</button>
         <div class="spacer"></div>
         ${rs.stale ? '<span class="badge warn">结果可能已过期</span>' : ''}
         <span class="hint">${(rs.totals && rs.totals.files || 0).toLocaleString()} 个文件 · 可释放 ${fmtB(rs.totals && rs.totals.waste || 0)}</span>
       </div>
       <div class="toolbar" id="moreOpsBar" style="flex-wrap:wrap;gap:6px">
-        <button class="btn ghost" data-act="rule-search-again">重新搜索</button>
         <button class="btn ghost" data-act="rule-search-export" title="导出当前类型与关键字筛选后的快照（CSV）">导出 CSV</button>
         ${exportTools}
         <button class="btn ghost" data-act="report" title="生成当前结果的 HTML 报告（在服务端生成，可在浏览器新窗口打开）">HTML 报告</button>
@@ -771,7 +771,7 @@ const HELP_SECTIONS = [
     <p><b>静默时段</b>：比如 23:00-07:00，这段时间后台任务一律不启动。你手动点的扫描不受影响。</p>
     <p><b>没人用时自动检查损坏文件</b>：默认关。只在你完全不打开页面的情况下才跑，一批一批地查，查完就停。</p>
     <p><b>每天定时唤醒硬盘补一次</b>：默认关，<b>开了会叫醒硬盘</b>。适合「不想干等扫描、又希望打开就能勾选」的场景：每天在指定时段补一次增量，时段一过让硬盘继续睡。</p>` },
-  { id:'paths', title:'扫描范围、授权与保护', body:`
+  { id:'paths', title:'路径、目录与安全（扫描范围、授权、保护）', body:`
     <p><b>目录树里的锁是什么意思？</b>飞牛只允许应用读被授权过的目录。先去「飞牛系统设置 → 应用 → 查重助手」把要查的文件夹授权，再回到这里点「选择文件夹」。没授权的目录会显示锁，点不进去。</p>
     <p><b>扫描目录</b>：只扫这里列出的文件夹，子文件夹自动包含，可以加多个。</p>
     <p><b>不扫描的文件夹</b>：整个目录连同子目录都不看，结果里也不会出现。适合放私有目录、缓存目录。</p>

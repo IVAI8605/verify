@@ -911,6 +911,8 @@ document.addEventListener('click', async (ev) => {
     return;
   }
   if (act === 'wiz-next') { await wizardNext(); return; }
+  // v4.9.13（O-01）：「开始查重」是独立动作，不再复用 wiz-next，自动化脚本按 action 名即可定位。
+  if (act === 'wiz-start') { await startWizardScan(); return; }
   if (act === 'wiz-cancel') { cancelWizard(); return; }
   if (act === 'pick-scan-dirs') {
     const cur = (S.scanPaths || []).slice();
