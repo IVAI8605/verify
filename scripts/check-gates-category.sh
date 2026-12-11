@@ -1104,6 +1104,44 @@ elif [ "${_g65_cnt:-0}" -lt "$_g65_base" ]; then
 else
 	ok "fetch() 调用点 ${_g65_cnt} 个，未超基线 $_g65_base"
 fi
+# ③ 行级配对：fetch(...) 的实参必须是 apiURL(...)，或是一个「几行内由 apiURL 赋值」的变量。
+# 前两条挡不住 `const url='/api/x'; fetch(url)` 这种形状——本轮 404 就是这么写的：
+# 字面量没进 fetch 括号、调用点也没增加，两条断言全绿。2026-12-12 审查指出后补上。
+_g65_pair=$(python3 - <<'G65PY' 2>/dev/null
+import glob
+import re
+import sys
+
+bad = []
+for f in glob.glob("internal/web/ui/*.js"):
+    try:
+        lines = open(f, encoding="utf-8").read().split("\n")
+    except OSError:
+        continue
+    for i, line in enumerate(lines, 1):
+        if line.strip().startswith("//") or line.strip().startswith("*"):
+            continue
+        for m in re.finditer(r"(?<![\w$])fetch\(", line):
+            rest = line[m.end():]
+            if rest.lstrip().startswith("apiURL("):
+                continue
+            # fetch(url)：允许，前提是上文 8 行内有 apiURL(...) 赋值
+            var = re.match(r"\s*([A-Za-z_$][\w$]*)\s*[,)]", rest)
+            if var:
+                window = "\n".join(lines[max(0, i - 9):i - 1])
+                if "apiURL(" in window:
+                    continue
+            bad.append("%s:%d: %s" % (f, i, line.strip()[:90]))
+for b in bad:
+    print(b)
+G65PY
+)
+if [ -n "$_g65_pair" ]; then
+	bad "fetch() 的实参不是 apiURL(...) 且上文没有 apiURL 赋值（网关下可能 404）：
+$_g65_pair"
+else
+	ok "fetch() 实参均经 apiURL()（或上文由 apiURL 赋值的变量）"
+fi
 
 printf '[类别门禁 G57 卸载可选删数据=默认保留+路径守护]\n'
 # 类别（2026-12-04）：卸载页新增「删除应用数据」可选项，但默认必须保留、删除仅限 @appdata/verify。
