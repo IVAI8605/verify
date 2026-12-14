@@ -36,7 +36,7 @@ func TestMkdirProbeReportsUnwritableDir(t *testing.T) {
 		t.Skip("当前文件系统不遵守目录权限（chmod 0555 后仍可写），跳过")
 	}
 
-	ok, why := mkdirProbe(filepath.Join(root, ".verify-trash"))
+	ok, why := mkdirProbe(filepath.Join(root, ".verify-trash"), root)
 	if ok {
 		t.Fatalf("根目录不可写时应判为不可建隔离区，实际 ok=true")
 	}
@@ -44,7 +44,7 @@ func TestMkdirProbeReportsUnwritableDir(t *testing.T) {
 		t.Fatal("判为不可写时必须给出可照做的原因")
 	}
 	// 子目录仍可写：确认探针不是「哪里都判不可写」
-	if ok2, _ := mkdirProbe(filepath.Join(sub, ".verify-trash")); !ok2 {
+	if ok2, _ := mkdirProbe(filepath.Join(sub, ".verify-trash"), sub); !ok2 {
 		t.Fatal("子目录可写时应通过探针")
 	}
 }

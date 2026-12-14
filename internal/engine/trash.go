@@ -440,9 +440,13 @@ func (e *Engine) rollbackTrashRecord(snap *OpSnapshot, p, dst string, addErr err
 //     让用户去改扫描根是无效指令（文件名所在目录才是 unlink 的作用对象）；
 //   - 「没有写权限」这五个字必须原样出现：前端 isPermissionReason 按文案识别，
 //     换成别的说法就认不出来，新加的修复指引会恒不显示（2026-12-11 审查实测）。
-const noWritePermMsg = "所在文件夹没有写权限，文件移不走：请到飞牛「系统设置 → 应用 → 查重助手」" +
-	"把这个文件夹（或它的上级）的权限改成读写，再重新操作" +
-	"（扫描/查重不受影响，只有移入隔离区、改名这类写操作需要）"
+func noWritePermMsgFor(dir string) string {
+	return "所在文件夹没有写权限，文件移不走：" + dir + "。" +
+		"处理方式：① 飞牛「系统设置 → 应用 → 查重助手 → 可访问文件」把这一层（或它的上级）改成读写；" +
+		"② 如果已经授权读写还是不行，多半是这一层目录自己没继承上级权限——到飞牛文件管理器把它的权限改回「继承上级」，或对它单独再授权一次；" +
+		"③ 也可以把扫描目录换到可写的上级目录。" +
+		"（扫描/查重不受影响，只有移入隔离区、改名这类写操作需要）"
+}
 
 // sourceDirWritable 判断源文件所在目录是否可写，返回「能否动手」与拒绝原因。
 //
@@ -456,7 +460,7 @@ func sourceDirWritable(dir string) (bool, string) {
 	if err != nil {
 		switch {
 		case errors.Is(err, fs.ErrPermission), errors.Is(err, syscall.EROFS):
-			return false, noWritePermMsg
+			return false, noWritePermMsgFor(dir)
 		default:
 			// 判断不了就放行，让真正的移动操作自己报错（比误报权限问题诚实）。
 			return true, ""
@@ -472,10 +476,14 @@ func sourceDirWritable(dir string) (bool, string) {
 }
 
 // trashRootNoPermMsg 是隔离区根目录建不出来时的用户可见原因。
-const trashRootNoPermMsg = "隔离区建不起来：扫描根目录下没法新建 .verify-trash 目录" +
-	"（飞牛授权里给了「读写」但根目录本身可能只允许改文件、不允许建子目录）。" +
-	"请到飞牛「系统设置 → 应用 → 查重助手」把**扫描根目录**整体改成读写，或在设置里换一个可写的扫描目录；" +
-	"扫描/查重不受影响，只有移入隔离区这类写操作需要。"
+func trashRootNoPermMsgFor(vol string) string {
+	return "隔离区建不起来：没法在 " + vol + " 下新建 .verify-trash 目录" +
+		"（授权给了「读写」也可能出现——这一层不允许建子目录）。" +
+		"处理方式：① 到飞牛「系统设置 → 应用 → 查重助手 → 可访问文件」把该目录整体改成读写；" +
+		"② 或到飞牛文件管理器把它的权限改回「继承上级」，或对它单独再授权一次；" +
+		"③ 或在「设置 → 路径与安全」里换一个可写的扫描目录。" +
+		"扫描/查重不受影响，只有移入隔离区这类写操作需要。"
+}
 
 // trashRootWritable 检查「把文件搬进隔离区」这一步的目录前提：
 // 隔离区固定在扫描根下的 .verify-trash，所以要能在那里面建出目录。
@@ -489,7 +497,7 @@ func (e *Engine) trashRootWritable(p string, cache map[string]cacheVerdict) (boo
 	if v, ok := cache[key]; ok {
 		return v.ok, v.why
 	}
-	ok, why := mkdirProbe(filepath.Join(vol, ".verify-trash"))
+	ok, why := mkdirProbe(filepath.Join(vol, ".verify-trash"), vol)
 	cache[key] = cacheVerdict{ok: ok, why: why}
 	return ok, why
 }
@@ -497,7 +505,7 @@ func (e *Engine) trashRootWritable(p string, cache map[string]cacheVerdict) (boo
 // mkdirProbe 验证「能否在目标目录（或其最近的存在祖先）下新建子目录」。
 // 只探 CreateTemp（建文件）不够：飞牛授权下存在「能建文件、不能建目录」的授权组合，
 // 而隔离区用的是 MkdirAll，正好卡在这一步。
-func mkdirProbe(dir string) (bool, string) {
+func mkdirProbe(dir, vol string) (bool, string) {
 	// 探针必须落在「真正要创建的那一层」的父目录里：
 	// 隔离区是 <卷>/.verify-trash，就要在 <卷> 里建临时目录。
 	// 早先写成「往上找到第一个存在目录再探」会跑出卷外，把不可写的卷误判成可写（实测漏报）。
@@ -509,7 +517,7 @@ func mkdirProbe(dir string) (bool, string) {
 	if err != nil {
 		switch {
 		case errors.Is(err, fs.ErrPermission), errors.Is(err, syscall.EROFS):
-			return false, trashRootNoPermMsg
+			return false, trashRootNoPermMsgFor(vol)
 		default:
 			return true, "" // 判断不了就放行，让真实操作自己报错
 		}

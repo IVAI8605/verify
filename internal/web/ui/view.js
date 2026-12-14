@@ -940,6 +940,14 @@ function trashDirOf(p){
   return i > 0 ? s.slice(0, i) : '/';
 }
 
+// trashStoreDirOf 取「隔离区实际目录」：TrashPath 去掉文件名那一层。
+// 同组文件的隔离区目录必然相同（同一扫描目录 + 同一日期 + 同一相对路径），取第一条即可。
+function trashStoreDirOf(list){
+  const p = (list && list[0] && (list[0].trash_path || '')) || '';
+  if (!p) return '（未记录）';
+  return p.replace(/\/[^/]*$/, '');
+}
+
 function trashGroupRows(list){
   return list.map(t => `<tr>
     <td class="sel"><input type="checkbox" data-act="trash-check" data-id="${t.id}" ${S.trashSel.has(t.id)?'checked':''}></td>
@@ -989,7 +997,9 @@ function renderTrash(expectedTab){
     return `<div class="group tgroup">
       <div class="tgroup-head">
         <span class="tag" aria-hidden="true">${expanded ? '▾' : '▸'}</span>
-        <span class="tgroup-path mono" title="${esc(dir)}">${esc(dir)}</span>
+        <span class="tgroup-path mono" data-act="trash-group-toggle" data-dir="${esc(dir)}"
+              title="点击展开/折叠本组｜原路径：${esc(dir)}">${esc(dir)}</span>
+        <span class="hint mono tgroup-trash" title="隔离区实际路径（文件就存在这里）：${esc(trashStoreDirOf(list))}">隔离区：${esc(trashStoreDirOf(list))}</span>
         <span class="gwaste">${list.length} 个</span>
         <span class="hint">合计 ${fmtB(size)}</span>
         <div class="spacer"></div>
