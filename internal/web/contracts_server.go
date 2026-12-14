@@ -4,8 +4,6 @@
 package web
 
 import (
-	"encoding/json"
-
 	"verify/internal/engine"
 )
 
@@ -136,33 +134,6 @@ func toDiagAuthzResp(src map[string]any) diagAuthzResp {
 	}
 	if a, ok := src["authorized"].([]string); ok && a != nil {
 		out.Authorized = a
-	}
-	return out
-}
-
-// diagStringSlice 从 map 的 any 值里取字符串切片，nil/类型不符都给非 nil 空切片。
-func diagStringSlice(v any) []string {
-	xs, ok := v.([]string)
-	if !ok || xs == nil {
-		return []string{}
-	}
-	out := make([]string, 0, len(xs))
-	return append(out, xs...)
-}
-
-// diagStructSlice 用 JSON 往返把 fsbrowse 的局部结构体切片落到本文件的具名契约类型。
-// 原类型是函数内私有的，Go 侧无法按名字引用；往返同时保住原 struct 的 omitempty 形状。
-func diagStructSlice[T any](v any) []T {
-	out := []T{}
-	if v == nil {
-		return out
-	}
-	b, err := json.Marshal(v)
-	if err != nil {
-		return out
-	}
-	if err := json.Unmarshal(b, &out); err != nil || out == nil {
-		return []T{}
 	}
 	return out
 }

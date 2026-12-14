@@ -381,9 +381,9 @@ func humanBytes(n int64) string {
 		i++
 	}
 	if v >= 100 {
-		return fmt.Sprintf("%.0f %s", v, units[i])
+		return fmt.Sprintf("%.0f %s", v, units[i]) // #nosec G602 -- i 由上面循环约束在 [0, len(units)-1]
 	}
-	return fmt.Sprintf("%.1f %s", v, units[i])
+	return fmt.Sprintf("%.1f %s", v, units[i]) // #nosec G602 -- 同上
 }
 
 func fmtDuration(sec float64) string {

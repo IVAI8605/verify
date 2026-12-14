@@ -64,6 +64,27 @@ else
 	printf '%s\n' "$vet_out" | tail -15
 fi
 
+echo "[golangci-lint]"
+# CI 用的是 github.com/golangci/golangci-lint-action（version: latest），本地 quick-check 以前不跑它，
+# 于是出现「本地全绿、CI 红」：2026-12-14 一次 errcheck/gosec/unused 共 4 条就是这么漏的。
+# 这里在本地有二进制时按同一份 .golangci.yml 跑；没有就明确 SKIP（不假装通过）。
+LINT_BIN=""
+if command -v golangci-lint >/dev/null 2>&1; then
+	LINT_BIN=$(command -v golangci-lint)
+elif [ -x cache/bin/golangci-lint ]; then
+	LINT_BIN="$PWD/cache/bin/golangci-lint"
+fi
+if [ -z "$LINT_BIN" ]; then
+	echo "  SKIP  未找到 golangci-lint（装法：go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest），CI 仍会跑"
+else
+	if lint_out=$(GOLANGCI_LINT_CACHE="${GOLANGCI_LINT_CACHE:-$PWD/cache/golangci-cache}" "$LINT_BIN" run --timeout 5m 2>&1); then
+		ok "golangci-lint（$("$LINT_BIN" version 2>/dev/null | head -1 | awk '{print $4}')）"
+	else
+		bad "golangci-lint 失败（末尾 15 行）"
+		printf '%s\n' "$lint_out" | tail -15
+	fi
+fi
+
 echo "[前端语法]"
 # 前端零构建，没有打包阶段的语法检查；只有 node --check 能在本地拦住拼写、括号、非法语法。
 # 纯前端改动时这是唯一真正执行到的代码检查，所以不看有没有改动，一律全量检查 ui/*.js。

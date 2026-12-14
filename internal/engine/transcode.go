@@ -382,7 +382,12 @@ func (e *Engine) transcodeOne(ctx context.Context, t *TranscodeTask, quality, ma
 		case <-cctx.Done():
 			// 上下文取消：CommandContext 会发 kill，等它收尾（同样给上限）
 			select {
-			case <-waitErr:
+			case werr := <-waitErr:
+				// errcheck：这里必须消费 Wait 的返回值。取消场景下错误不作为结果上报，
+				// 但记一条日志，排障时能看出「是被 kill 还是自己退出的」。
+				if werr != nil {
+					applog.Info("转码已取消，ffmpeg 退出：%v", werr)
+				}
 			case <-time.After(5 * time.Second):
 			}
 			return fmt.Errorf("已取消")

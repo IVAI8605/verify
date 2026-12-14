@@ -88,6 +88,7 @@ func (s *Store) ListUnfinishedRenameBatches(ctx context.Context, limit int, incl
 	if includeResidual {
 		where = `b.status IN ('` + strings.Join(unfinishedRenameStatuses, "','") + `')`
 	}
+	// #nosec G202 -- where 由本函数内部的固定片段拼装（每个分支都是常量条件），不含用户输入
 	rows, err := s.db.QueryContext(ctx, `SELECT b.id, b.preset_id, COALESCE(p.name,''), b.files_count, b.created_at, b.task_id,
 			b.status, b.failed_count,
 			(SELECT COUNT(*) FROM audit_log a WHERE a.task_id=b.task_id AND a.operation='rename')

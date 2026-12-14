@@ -17,11 +17,21 @@ func DHash(gray []byte) uint64 {
 	for r := 0; r < 8; r++ {
 		for c := 0; c < 8; c++ {
 			if gray[r*9+c] > gray[r*9+c+1] {
-				h |= 1 << uint(r*8+c)
+				h |= 1 << bitIndex(r, c)
 			}
 		}
 	}
 	return h
+}
+
+// bitIndex 把 0..7 的行列坐标换成 0..63 的比特位。
+//
+// 单独抽出来是为了让「取值范围」显式可见：gosec 的 G115 看到裸的
+// `uint(r*8+c)` 会报整数溢出转换（它无法证明 r、c 非负）；收进这里之后
+// 只需在函数内做一次无符号转换，调用点全是 uint。
+func bitIndex(r, c int) uint {
+	// r、c 由调用点的循环约束在 0..7，r*8+c 恒为 0..63
+	return uint(r*8 + c) // #nosec G115 -- 见上：调用方保证 0..7
 }
 
 // Hamming 返回两个 64 位哈希的汉明距离（不同比特数）。
@@ -44,8 +54,8 @@ func MirrorRowOnly(v uint64) uint64 {
 	var out uint64
 	for r := 0; r < 8; r++ {
 		for c := 0; c < 8; c++ {
-			if v&(uint64(1)<<uint(r*8+c)) != 0 {
-				out |= 1 << uint(r*8+7-c)
+			if v&(uint64(1)<<bitIndex(r, c)) != 0 {
+				out |= 1 << bitIndex(r, 7-c)
 			}
 		}
 	}
@@ -75,8 +85,8 @@ func MirrorBits(v uint64) uint64 {
 	var out uint64
 	for r := 0; r < 8; r++ {
 		for c := 0; c < 8; c++ {
-			if v&(uint64(1)<<uint(r*8+c)) != 0 {
-				out |= 1 << uint(r*8+7-c)
+			if v&(uint64(1)<<bitIndex(r, c)) != 0 {
+				out |= 1 << bitIndex(r, 7-c)
 			}
 		}
 	}

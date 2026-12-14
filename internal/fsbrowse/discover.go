@@ -193,6 +193,7 @@ func cleanAuthorized(in []string) []string {
 			continue
 		}
 		seen[p] = true
+		// #nosec G703 -- p 来自飞牛授权清单/环境变量，不是请求拼接；这里只判存在性
 		if st, err := os.Stat(p); err != nil || !st.IsDir() {
 			continue
 		}
