@@ -4,20 +4,17 @@
 // v4.8.8：引导标记绑定服务端实例 ID——干净机重装（数据目录清空）后 ID 变化，
 // 标记自动失效，引导重新出现；老配置升级 ID 稳定，不打扰。
 let ONBOARD_KEY = 'verify.onboarded';
-// v4.9.10：另一个键记「空配置补弹」——扫描目录为空时，即使本实例已看过引导也再弹一次。
-// 场景：重装时没勾删数据（实例 ID 不变，正式引导不再触发），但用户从没配置过扫描目录，
-// 打开就是空白页，既没引导也不知道下一步（2026-12-12 用户实测反馈）。
-let ONBOARD_EMPTY_KEY = 'verify.onboarded-empty';
 function setOnboardInstance(id){
   ONBOARD_KEY = id ? ('verify.onboarded.' + id) : 'verify.onboarded';
-  ONBOARD_EMPTY_KEY = id ? ('verify.onboarded-empty.' + id) : 'verify.onboarded-empty';
 }
 let onboardStep = 0;
 
 /**
  * 引导步骤：`primary` 是「主操作按钮」的 [文案, 回调]，回调用元组下标取用，
  * 所以这里显式标注类型，避免 tsc 把 `primary[1]` 推断成不可调用的联合类型。
- * @type {{ title: string, body: () => string, primary: [string, () => void] }[]}
+ * 每步：`jumpsPage` 表示这个主按钮会跳到别的页面（要顺手关掉遮罩并记「已看过」）；
+ * 不跳页的（如第 1 步选目录）保持引导可见，用户才能接着看下一步。
+ * @type {{ title: string, body: () => string, primary: [string, () => void], jumpsPage?: boolean }[]}
  */
 const ONBOARD_STEPS = [
   {
@@ -25,16 +22,16 @@ const ONBOARD_STEPS = [
     body: () => `
       <p>查重只扫你授权的目录，不会碰其它盘。第一次用建议先选一两个卷试水，确认结果后再扩范围。</p>
       <ul class="onboard-list">
-        <li><b>先授权</b>：飞牛「系统设置 → 应用 → 查重助手」里把要查的文件夹授权给本应用；没授权的目录在选择器里会带锁，扫不进去。</li>
-        <li><b>要读写权限</b>：隔离区建在<b>每个扫描目录下面</b>，同一个存储卷内移动很快，所以扫描目录必须可写。只读的文件夹能扫描，但「移入隔离区 / 健康清理」会失败——移走文件需要写权限。添加时如果它只读，会当场提示你。想让清理可用，授权时请选<b>读写</b>。</li>
-        <li><b>添加扫描范围</b>：点下面「选择扫描文件夹」直接打开目录选择框（和「设置 → 路径与安全」里那个是同一个），勾选已授权的目录即可；也可以在里面粘贴完整路径。</li>
-        <li><b>排除目录</b>：备份盘、回收站、系统目录这类不必查的，加进排除清单。</li>
-        <li><b>保护目录</b>：绝对不想被误删的（如家庭照片原盘），标成「保护」，隔离和删除都会跳过。</li>
+        <li><b>先授权</b>：飞牛「系统设置 → 应用 → 查重助手」里把要查的文件夹授权给本应用。没授权的在选择器里带锁，点不进去。</li>
+        <li><b>再添加</b>：点下面「选择扫描文件夹」直接选（和设置页那个选择器是同一个），选完当场生效，不用再去保存。</li>
+        <li><b>授权时选「读写」</b>：只读的文件夹能扫描，但「移入隔离区 / 健康清理」会失败——移走文件需要写权限。</li>
       </ul>
       <p class="hint">没授权的目录在选择器里带锁，选不了。在这里选完当场生效，不用再去设置页保存。</p>`,
     // v4.9.17：直接弹目录操作栏（复用设置页那个选择器），不再跳设置页——
     // 设置页信息多，新用户进去常常找不到「扫描目录」在哪。
-    primary: ['选择扫描文件夹', () => { openDirPicker('scan', '', (S.status && S.status.config && S.status.config.volumes) || [], 'onboardingScan'); }]
+    // 选完目录仍留在引导里（主按钮不跳页），用户可以接着看第 2 步或再选一个
+    primary: ['选择扫描文件夹', () => { openDirPicker('scan', '', (S.status && S.status.config && S.status.config.volumes) || [], 'onboardingScan'); }],
+    jumpsPage: false
   },
   {
     title: '开始一次查重',
@@ -46,7 +43,8 @@ const ONBOARD_STEPS = [
         <li>相似视频 / 相同片头 / 相似图片 / 重复音频在向导「高级模式」里按需打开。</li>
       </ul>
       <p class="hint">扫描中可以暂停或停止；硬盘休眠友好开启时，后台任务会主动让路。</p>`,
-    primary: ['现在新建查重', () => { closeOnboarding(); openWizard(); }]
+    primary: ['现在新建查重', () => { openWizard(); }],
+    jumpsPage: true
   },
   {
     title: '看结果，删除先入隔离区',
@@ -56,9 +54,11 @@ const ONBOARD_STEPS = [
         <li><b>先看「可释放」</b>：概览只把精确重复算进可释放空间，同名单独列。</li>
         <li><b>隔离而不是直接删</b>：勾选后「移入隔离区」，随时能恢复；确认无误再到隔离区永久删除。</li>
         <li><b>留一份再删</b>：每组会标出建议保留的那份，批量处理前先抽查一两组。</li>
+        <li><b>以后再扫描</b>：备份盘、系统目录这类不想查的，加进「排除」；绝对不能动的（如家庭照片原盘）标成「保护」，隔离和删除都会跳过。两个清单都在「设置 → 路径与安全」。</li>
       </ul>
       <p class="hint">想再看一遍引导：设置 → 页面顶部「重新查看新手引导」。</p>`,
-    primary: ['去看结果', () => switchTab('results')]
+    primary: ['去看结果', () => switchTab('results')],
+    jumpsPage: true
   }
 ];
 
@@ -68,16 +68,6 @@ function onboardDone(){
 
 function markOnboardDone(){
   try { localStorage.setItem(ONBOARD_KEY, '1'); } catch(e) {}
-  markEmptyOnboardDone();
-}
-
-// emptyOnboardDone 表示「空配置补弹」已经弹过并被关掉/走完，之后不再打扰。
-function emptyOnboardDone(){
-  try { return localStorage.getItem(ONBOARD_EMPTY_KEY) === '1'; } catch(e) { return true; }
-}
-
-function markEmptyOnboardDone(){
-  try { localStorage.setItem(ONBOARD_EMPTY_KEY, '1'); } catch(e) {}
 }
 
 function renderOnboarding(){
@@ -125,15 +115,18 @@ function onboardPrev(){
 }
 
 function maybeShowOnboarding(){
-  const vols = ((S.status && S.status.config && S.status.config.volumes) || []);
-  // 两种情况要弹：① 本实例还没看过正式引导；② 还没配置扫描目录且没被补弹过。
-  const fresh = !onboardDone();
-  const empty = vols.length === 0 && !emptyOnboardDone();
-  if (!fresh && !empty) return;
-  // 首屏稳定后再弹，避免和登录/状态刷新抢渲染
-  setTimeout(() => {
-    if (!onboardDone() || (empty && !emptyOnboardDone())) openOnboarding(false);
-  }, 600);
+  // v4.10.3：只按「本实例是否看过」判断。
+  //
+  // 去掉了 v4.9.10 的「空配置补弹」（扫描目录为空就再弹一次整套引导）：
+  // 概览空态已经有「添加扫描目录」按钮、设置页也有「重新查看新手引导」入口，
+  // 老用户把自己配的空目录清掉后再被塞一整遍三步引导，打扰大于帮助（2026-12-14 核对）。
+  //
+  // 时机也提前：原来延迟 600ms 是为了躲开登录/状态刷新，但实测用户常在这 600ms 里已经点进
+  // 某个页面，引导再盖上来很突兀。改成下一帧就弹——此时 S.status 已就绪，不会抢渲染。
+  if (onboardDone()) return;
+  requestAnimationFrame(() => {
+    if (!onboardDone()) openOnboarding(false);
+  });
 }
 
 document.addEventListener('click', (e) => {
@@ -147,8 +140,15 @@ document.addEventListener('click', (e) => {
   else if (act === 'onboard-primary') {
     e.preventDefault();
     const step = ONBOARD_STEPS[onboardStep];
-    // v4.5.3：主动作会跳到别的页面，先关掉遮罩，否则按钮点了像没反应、页面被挡住。
-    closeOnboarding();
+    // v4.10.3：只有「会跳到别的页面」的主动作才关遮罩（v4.5.3 的规则）。
+    //
+    // 之前不分步骤一律 closeOnboarding()，而 markOnboardDone() 只在最后一步调用——
+    // 结果：新用户在引导第 1 步点「选择扫描文件夹」（正是引导引导他点的那个按钮），
+    // 遮罩关了、标记没写，下次打开又弹一遍同样的引导。这是「引导太多」的主因（2026-12-14 核对）。
+    if (step && step.jumpsPage) {
+      closeOnboarding();
+      markOnboardDone();   // 已经进主流程了，别再拿同一套引导拦第二次
+    }
     if (onboardStep >= ONBOARD_STEPS.length - 1) markOnboardDone();
     if (step && step.primary) { step.primary[1](); }
   }
