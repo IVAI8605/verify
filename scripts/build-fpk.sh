@@ -4,6 +4,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+REPO="$(pwd)"
 
 if ! command -v fnpack >/dev/null 2>&1; then
 	echo "未找到 fnpack，请先安装并加入 PATH：https://developer.fnnas.com/docs/cli/fnpack/" >&2
@@ -105,6 +106,16 @@ rm -f verify.fpk
 #      防止「以为签了其实没签」把未签名包当正式包发出去。
 #   2) 未导入证书 -> 退回 --nosign 出未签名包，仅限本地调试（构建不中断）。
 #   --nosign 不能与 --key/--cert 同时用，故按「证书是否就绪」二选一。
+# v4.9.17（G69）：dist 里已有同版本包 → 直接 FAIL，逼着先升版本再打包。
+# 起因：改完 bug 仍用同一个版本号继续构建，产物被应用中心判「已安装」而不替换二进制，
+# 装上去的还是旧代码（2026-12-14 实测踩了两次）。
+VER_TMP=$(sed -n 's/^version=//p' "${REPO}/packaging/fpk/manifest" | head -1 | tr -d '[:space:]')
+if [ -f "${REPO}/dist/verify-${VER_TMP}.fpk" ] && [ -z "${ALLOW_REBUILD:-}" ]; then
+	echo "FAIL: dist/verify-${VER_TMP}.fpk 已存在。改完代码请先升版本（bash scripts/sync-version.sh <新版本>）再打包；" >&2
+	echo "      确需重建同一版本（仅本地调试）请设 ALLOW_REBUILD=1。" >&2
+	exit 1
+fi
+
 if fnpack cert status 2>/dev/null | grep -q 'is ready'; then
 	if ! fnpack build -d ../packaging/fpk; then
 		echo "FAIL: 签名打包失败（fnpack build）" >&2
