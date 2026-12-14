@@ -919,6 +919,12 @@ document.addEventListener('click', async (ev) => {
     openDirPicker('scan', cur[0] || '', cur);
     return;
   }
+  // 概览/向导入口：选完当场保存（这两处没有「保存设置」按钮可点）
+  if (act === 'pick-scan-dirs-apply') {
+    const cur = (((S.status || {}).config || {}).volumes || []).slice();
+    openDirPicker('scan', cur[0] || '', cur, 'onboardingScan');
+    return;
+  }
   if (act === 'dir-close') { closeDirPicker(); return; }
   if (act === 'dir-up') {
     if (S.dir && S.dir.listing) {

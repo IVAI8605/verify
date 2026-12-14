@@ -578,7 +578,7 @@ func (e *Engine) ValidPath(path string) bool {
 	if path == "" {
 		return false
 	}
-	resolved, ok := resolveManagedPath(path, e.Volumes())
+	resolved, ok := resolveManagedPath(path, e.AccessRoots())
 	if !ok {
 		return false
 	}
@@ -596,7 +596,7 @@ func (e *Engine) ResolveFilePath(path string) (string, bool) {
 	if path == "" {
 		return "", false
 	}
-	resolved, ok := resolveManagedPath(path, e.Volumes())
+	resolved, ok := resolveManagedPath(path, e.AccessRoots())
 	if !ok {
 		return "", false
 	}
@@ -616,7 +616,7 @@ func (e *Engine) ValidDirPath(path string) bool {
 	if path == "" {
 		return false
 	}
-	resolved, ok := resolveManagedPath(path, e.Volumes())
+	resolved, ok := resolveManagedPath(path, e.AccessRoots())
 	if !ok {
 		return false
 	}

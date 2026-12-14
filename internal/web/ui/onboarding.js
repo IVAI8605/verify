@@ -31,10 +31,10 @@ const ONBOARD_STEPS = [
         <li><b>排除目录</b>：备份盘、回收站、系统目录这类不必查的，加进排除清单。</li>
         <li><b>保护目录</b>：绝对不想被误删的（如家庭照片原盘），标成「保护」，隔离和删除都会跳过。</li>
       </ul>
-      <p class="hint">没授权就添加会提示「不可访问」。授权后如果列表还没刷新，重新打开一次设置页即可。</p>`,
+      <p class="hint">没授权的目录在选择器里带锁，选不了。在这里选完当场生效，不用再去设置页保存。</p>`,
     // v4.9.17：直接弹目录操作栏（复用设置页那个选择器），不再跳设置页——
     // 设置页信息多，新用户进去常常找不到「扫描目录」在哪。
-    primary: ['选择扫描文件夹', () => { openDirPicker('scan', '', (S.status && S.status.config && S.status.config.volumes) || []); }]
+    primary: ['选择扫描文件夹', () => { openDirPicker('scan', '', (S.status && S.status.config && S.status.config.volumes) || [], 'onboardingScan'); }]
   },
   {
     title: '开始一次查重',

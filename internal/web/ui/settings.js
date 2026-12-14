@@ -853,6 +853,29 @@ async function loadSyncPeers(){
 }
 
 // v1.41.5：扫描目录行列表（每行可删）
+// saveScanVolumes 只提交扫描目录并立即生效（v4.9.17）。
+//
+// 为什么单独抽一个：向导 / 概览的「添加扫描目录」没有设置页表单可填。
+// 旧实现走 addScanPaths() 只改内存里的表单状态，再提示「点保存设置生效」——
+// 那条路径上根本没有「保存设置」按钮，用户点确定等于什么都没做（2026-12-14 实测）。
+async function saveScanVolumes(paths){
+  const vols = [];
+  (paths || []).forEach(p => { const v = String(p || '').trim(); if (v && !vols.includes(v)) vols.push(v); });
+  if (!vols.length) { toast('请至少勾选一个文件夹', 'err'); return false; }
+  try {
+    await postJSON('/api/settings', { volumes: vols });
+    await refreshStatus();
+    S.scanPaths = vols.slice();
+    renderScanList();
+    // renderOverview 接收整个 status（要读 st.counts / st.volumes），不能空参调用
+    if (S.tab === 'overview') renderOverview(S.status);
+    return true;
+  } catch(e) {
+    toast(e && e.message ? e.message : '保存失败', 'err');
+    return false;
+  }
+}
+
 function renderScanList(){
   const box = $('sVolsList');
   if (!box) return;

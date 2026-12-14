@@ -1341,7 +1341,7 @@ function closeModal(){
 function openDirPicker(mode, start, initial, target){
   const t = target || mode;
   S.dir = { mode: mode, target: t, path: '', selected: new Set(initial || []), listing: null };
-  const titles = { log: '选择日志目录', cache: '选择缩略图缓存目录', scan: '选择扫描目录', wizardScan: '选择扫描文件夹', wizardExclude: '选择排除文件夹', excludeDir: '选择不扫描的文件夹', protectDir: '选择受保护的文件夹', move: '选择目标目录（进入后点确定）', movedir: '选择目标位置（目录将移到这下面）', healthmove: '选择目标目录（健康页选中文件移到这里）', searchdir: '选择搜索目录（仅限扫描范围内）' };
+  const titles = { log: '选择日志目录', cache: '选择缩略图缓存目录', scan: '选择扫描目录', onboardingScan: '选择扫描目录', wizardScan: '选择扫描文件夹', wizardExclude: '选择排除文件夹', excludeDir: '选择不扫描的文件夹', protectDir: '选择受保护的文件夹', move: '选择目标目录（进入后点确定）', movedir: '选择目标位置（目录将移到这下面）', healthmove: '选择目标目录（健康页选中文件移到这里）', searchdir: '选择搜索目录（仅限扫描范围内）' };
   $('dirTitle').textContent = titles[t] || '选择目录';
   // v3.5.3：每次打开清空上一次粘贴的路径，避免误用旧值
   const manual = $('dirManual');
@@ -1494,6 +1494,16 @@ async function finishDirPicker(){
       closeDirPicker();
       renderWizard();
       toast('已更新排除文件夹', 'ok');
+      return;
+    }
+    // v4.9.17：向导 / 概览没有设置页表单可填，必须当场保存，否则「确定」等于没生效。
+    if (d.target === 'onboardingScan') {
+      closeDirPicker();
+      if (await saveScanVolumes(paths)) {
+        toast(`已添加 ${paths.length} 个扫描目录`, 'ok');
+        // 向导还开着就重绘一次，让提示文案里的目录数/状态跟上
+        if (document.getElementById('onboard') && document.getElementById('onboard').classList.contains('show')) renderOnboarding();
+      }
       return;
     }
     addScanPaths(paths);

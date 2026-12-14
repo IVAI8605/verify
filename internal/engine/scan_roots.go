@@ -67,6 +67,37 @@ func (e *Engine) authorizedOnly(vols []string) []string {
 	return out
 }
 
+// AccessRoots 是「文件访问」的合法根集合：扫描目录 ∪ 飞牛授权目录。
+//
+// 为什么不能直接用 Volumes()：Volumes() 是**扫描**语义——没配置扫描目录就是空集
+// （v4.9.8 D-06 故意的，防止空配置退化成扫全盘）。但文件访问不该受这个限制：
+// 用户刚在飞牛里授权了 /vol6/1000/x、还没添加扫描目录时，那个目录里的文件本该能预览、
+// 能生成缩略图。用 Volumes() 判定就会把已授权目录一起判死，raw/thumb/preview 全 400
+// （2026-12-14 走查 #20 实测踩到）。
+//
+// 非飞牛环境没有授权概念，直接等同 Volumes()。
+func (e *Engine) AccessRoots() []string {
+	if !fsbrowse.UnderFnOS() {
+		return e.Volumes()
+	}
+	vols := e.Volumes()
+	roots := fsbrowse.DiscoverAuthorizedRoots()
+	if len(roots) == 0 {
+		return vols
+	}
+	seen := make(map[string]bool, len(vols)+len(roots))
+	out := make([]string, 0, len(vols)+len(roots))
+	for _, v := range append(append([]string{}, vols...), roots...) {
+		if v == "" || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	sort.Strings(out)
+	return out
+}
+
 func cleanVolumes(in []string) []string {
 	var out []string
 	seen := map[string]bool{}
