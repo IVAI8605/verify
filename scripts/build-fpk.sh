@@ -218,6 +218,14 @@ if [ ! -s "dist/verify-$VERSION.fpk.sha256" ]; then
 	exit 1
 fi
 
+# v4.9.16 兜底（2026-12-14）：证书就绪却出了未签名包，必须 FAIL。
+# 起因：同一天两次构建，前一次 `fnpack cert status` 瞬时非 ready 走了 --nosign 分支，
+# 只打了一行 WARN，产物照样生成且下游门禁不查签名 —— 未签名包被当成可交付物。
+if [ "${SIGNED:-0}" != "1" ] && fnpack cert status 2>/dev/null | grep -q 'is ready'; then
+	echo "FAIL: 开发者证书当前就绪，但本次产物是未签名包（构建期间证书状态可能瞬时不可用）。请重跑 scripts/build-fpk.sh。" >&2
+	exit 1
+fi
+
 echo "已生成：dist/verify-$VERSION.fpk"
 echo "校验值：dist/verify-$VERSION.fpk.sha256"
 

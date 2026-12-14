@@ -208,6 +208,10 @@ bash scripts/build-fpk.sh
   但仍要求写请求带 `X-Requested-With: verify`，且 `Sec-Fetch-Site: cross-site/same-site` 一律拒。
   仿真测试时必须同时用 `gateway-proxy.mjs --rewrite-host localhost --strip-sec-fetch`，
   只转发原始 Host 会把这类问题遮住（实测遮了一整天）。
+- **交付前必须贴签名证据（2026-12-14 立规）**：`dist/` 的最新包必须带 `META-INF/signature.json`，
+  并在回报里贴 `fpk-verify` 的 `签名: RSA-SHA256 · 证书指纹 …` 那一行。原因：同日出现过
+  `fnpack cert status` 瞬时非 ready → 构建走 `--nosign`，只打 WARN，产物被当成可交付物交出去。
+  现在有两道兜底：`build-fpk.sh` 产物生成后复检、门禁 **G67**。
 - 前端门禁 **G65** 兜底（三条）：禁 `fetch('/api...')` 字面量；`fetch(` 调用点总数只降不升（基线 7）；
   `fetch(...)` 的实参必须是 `apiURL(...)` 或上文 8 行内由 `apiURL` 赋值的变量（挡 `const url='/api/x'; fetch(url)` 这种形状——
   本轮 404 就是这么写的，前两条全绿）。

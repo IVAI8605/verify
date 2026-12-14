@@ -1079,6 +1079,23 @@ else
 	bad "前端缺 apiURL/__API_BASE__（网关下 /api 会绕过前缀）"
 fi
 
+printf '[类别门禁 G67 交付包必须签名]\n'
+# 类别（2026-12-14 立规）：证书就绪却产出未签名包，下游门禁不查签名 → 未签名包被当可交付物
+# 交出去（当天真发生过：4.9.16 首批未签名，靠人看构建输出才该发现，却没看）。
+# 断言：证书就绪时，dist/ 里最新的 fpk 必须含 META-INF/signature.json。
+if fnpack cert status 2>/dev/null | grep -q 'is ready'; then
+	_latest_fpk=$(ls -t dist/*.fpk 2>/dev/null | head -1)
+	if [ -z "$_latest_fpk" ]; then
+		ok "证书就绪，但 dist/ 还没有包（跳过签名检查）"
+	elif tar -tf "$_latest_fpk" 2>/dev/null | grep -q '^META-INF/signature.json$'; then
+		ok "最新产物已签名：$(basename "$_latest_fpk")"
+	else
+		bad "最新产物未签名：$_latest_fpk（证书已就绪，重跑 scripts/build-fpk.sh）"
+	fi
+else
+	ok "未检测到开发者证书，跳过签名检查（仅本地调试包）"
+fi
+
 printf '[类别门禁 G66 写请求守卫必须处理统一网关]\n'
 # 类别（2026-12-14 立规，源头是上架审核 403）：飞牛统一网关会改写 Host，
 # 写请求若只按 Origin==Host 判同源，网关下全部 403（添加目录/设密码/启扫描都挂）。
