@@ -195,6 +195,7 @@ var Commands = []Command{
 	{Name: "report", Path: "/api/report", Method: "POST", Params: []Param{{"mode", "string", false, ""}, {"marked", "json", false, ""}, {"min_size", "int", false, ""}, {"max_size", "int", false, ""}, {"ext", "string", false, ""}, {"exts", "json", false, ""}, {"q", "string", false, ""}, {"since", "int", false, ""}, {"until", "int", false, ""}, {"n", "int", false, ""}}, SideEffect: "write", Confirm: false},
 	{Name: "op-snapshots", Path: "/api/op-snapshots", Method: "GET", Params: []Param{{"kind", "string", false, ""}, {"result", "string", false, ""}, {"keyword", "string", false, ""}, {"page", "int", false, ""}, {"page_size", "int", false, ""}}, SideEffect: "none", Confirm: false},
 	{Name: "fs list", Path: "/api/fs/list", Method: "GET", Params: []Param{{"path", "string", false, ""}}, SideEffect: "none", Confirm: false},
+	{Name: "fs writable", Path: "/api/fs/writable", Method: "GET", Params: []Param{{"path", "string", true, ""}}, SideEffect: "none", Confirm: false},
 	{Name: "fs roots", Path: "/api/fs/roots", Method: "POST", Params: []Param{{"path", "string", true, ""}}, SideEffect: "write", Confirm: false},
 	{Name: "diag authz", Path: "/api/diag/authz", Method: "GET", Params: nil, SideEffect: "none", Confirm: false},
 	{Name: "fs mkdir", Path: "/api/fs/mkdir", Method: "POST", Params: []Param{{"parent", "string", false, ""}, {"name", "string", false, ""}}, SideEffect: "write", Confirm: false},
