@@ -46,7 +46,10 @@ sed -i "s/^const Version = \".*\"$/const Version = \"$NEW_VERSION\"/" internal/w
 
 # 2) manifest 的 version= 与 3) changelog= 前缀（应用中心「本次更新」读它）
 sed -i "s/^version=.*/version=$NEW_VERSION/" packaging/fpk/manifest
-sed -i "s/^changelog=v[0-9][0-9.]* .*/changelog=v$NEW_VERSION …/" packaging/fpk/manifest
+# 只换版本前缀，**保留正文**。
+# 旧实现用 `.*` 把整行替成 `changelog=vX.Y.Z …`，每升一次版就把用户能看到的更新说明清空一次
+# （2026-12-14 踩了两次，每次都得手写回来）。
+sed -i "s/^changelog=v[0-9][0-9.]* /changelog=v$NEW_VERSION /" packaging/fpk/manifest
 
 # 4) index.html 的 #ver 占位
 sed -i "s/\(id=\"ver\">\)v[0-9][0-9.]*\(<.*\)/\1v$NEW_VERSION\2/" internal/web/ui/index.html

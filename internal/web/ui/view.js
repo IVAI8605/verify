@@ -440,7 +440,7 @@ function renderOverview(st){
       </div>
     </section>
     ${ruleNote}
-    ${(st.auth && st.auth.mode !== 'setup' && !tokenNoticeSeen()) ? `<div class="notice notice-dismiss"><span>${st.auth.mode === 'legacy_token' ? '当前仍在使用旧版访问令牌。建议到「设置 → 访问密码」设置密码，之后登录改用密码；旧令牌可继续留给脚本调用接口。' : '已启用访问密码：经飞牛应用中心（统一网关）打开时 NAS 管理员免密码直接进入；本机直连（CLI/脚本）仍需输入密码。可在「设置 → 访问密码」修改；密码只保存加盐哈希，忘记时可停止应用后从 config.json 删除 password_hash；若还留有 access_token，也一并删除，再重启重新设置。'}</span><button class="btn ghost" data-act="token-notice-close">知道了</button></div>` : ''}
+    ${(st.auth && st.auth.mode !== 'setup' && !tokenNoticeSeen()) ? `<div class="notice notice-dismiss"><span>${st.auth.mode === 'legacy_token' ? '当前仍在使用旧版访问令牌。建议到「设置 → 访问密码」设置密码，之后登录改用密码；旧令牌可继续留给脚本调用接口。' : '已启用访问密码：从飞牛应用中心打开时管理员免密码，本机直连（CLI/脚本）仍需输入。可在「设置 → 访问密码」修改；忘记密码的处理办法见「操作手册 → 路径、目录与安全」。'}</span><button class="btn ghost" data-act="token-notice-close">知道了</button></div>` : ''}
     ${(state.running || state.finished_at > 0) ? `<div id="scanSummary">${scanSummaryHtml(state)}</div>` : ''}
     ${st.cleanup ? `<div class="notice">
       上次自动清理：${fmtT(Number(st.cleanup.last_run) * 1e9)} · ${esc(st.cleanup.name || '')} · ${esc(st.cleanup.last_result || '')}${st.cleanup.last_error ? '（错误：' + esc(st.cleanup.last_error) + '）' : ''}
@@ -1265,7 +1265,7 @@ function opLogBody(){
       <thead><tr>${thCells(oc)}</tr></thead>
       <tbody>${rows}</tbody></table></div>`;
     })()
-      : '<div class="empty">还没有操作记录<br><span class="hint">记录从 v3.7.0 起保存；明细超过上限会被截断，完整清单请以隔离区备份为准。</span></div>'}`;
+      : '<div class="empty">还没有操作记录<br><span class="hint">删除、移动、改名这类操作会自动记在这里，可导出 CSV；明细超过上限会被截断，完整清单以隔离区备份为准。</span></div>'}`;
 }
 
 // v3.10.13：写操作快照。历史上这里没有对应接口，仅展示「未完成撤销」批次；
@@ -1615,7 +1615,7 @@ function renderBig(expectedTab){
     <button class="btn" data-act="big-trash-sel"${trashRunning ? ' disabled' : ''}>隔离所选</button>
   </div>`;
   if (!files.length) {
-    $('view').innerHTML = opCards + head + `<div class="card hint" style="padding:var(--space-md)">没有可显示的文件。大文件列表只覆盖已索引文件——先完成一次扫描，或调整扫描根范围。</div>`;
+    $('view').innerHTML = opCards + head + `<div class="card hint" style="padding:var(--space-md)">没有可显示的文件。大文件列表只覆盖已索引的文件——先完成一次扫描，或调整扫描目录。</div>`;
     return;
   }
   const stamp = S.thumbStamp ? '&r=' + S.thumbStamp : '';

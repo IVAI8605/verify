@@ -10,6 +10,7 @@ package web
 import (
 	"net/http"
 	"path/filepath"
+	"strings"
 
 	"verify/internal/fsbrowse"
 )
@@ -30,6 +31,10 @@ func (s *Server) volumesAuthorized(w http.ResponseWriter, vols []string) bool {
 		return true
 	}
 	for _, v := range vols {
+		if strings.Contains(v, "/.verify-trash") {
+			writeJSON(w, http.StatusForbidden, errorResponse{Error: "隔离区不能作为扫描目录：" + v})
+			return false
+		}
 		if !fsbrowse.UnderAuthorized(v) {
 			writeJSON(w, http.StatusForbidden, errorResponse{Error: "该目录不在飞牛授权范围内：" + v +
 				"（到「系统设置 → 应用 → 查重助手 → 可访问文件」授权后再添加）"})

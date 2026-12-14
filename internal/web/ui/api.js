@@ -1195,7 +1195,7 @@ async function moveExecute(target, paths){
   const okN = items.filter(i => i.ok).length;
   if (!okN) { showResultModal('移动预检：无可执行项', items); return; }
   const html = `${previewTable(items)}
-    <div class="hint">将移动 ${okN} 个文件到 ${esc(target)}（同卷重命名瞬时完成；跨卷自动「复制 + BLAKE3 校验 + 删源」，大文件会慢一些。冲突自动追加 _1）。目标目录必须已存在且在受管卷内。</div>
+    <div class="hint">将移动 ${okN} 个文件到 ${esc(target)}（同一存储卷内是瞬间改名；跨卷会自动复制、校验、再删源文件，大文件会慢一些。冲突自动追加 _1）。目标文件夹必须已存在，且在存储卷内。</div>
     <div class="pm-actions"><button class="btn ghost" data-act="modal-cancel">取消</button>
     <button class="btn primary" data-act="move-confirm">确认移动</button></div>`;
   setModal('移动到 ' + target, html, null);

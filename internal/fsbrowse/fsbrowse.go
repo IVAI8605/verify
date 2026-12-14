@@ -219,6 +219,9 @@ func List(roots, shortcuts []string, path string) (Listing, error) {
 	}
 	entries := make([]Entry, 0, len(names))
 	for _, name := range names {
+		if browsableSkipName(name) {
+			continue
+		}
 		entries = append(entries, Entry{Name: name, Path: filepath.Join(dir, name)})
 	}
 
@@ -232,6 +235,19 @@ func List(roots, shortcuts []string, path string) (Listing, error) {
 		Path: dir, Parent: parent, Roots: roots, Entries: entries, Truncated: truncated,
 		Writable: dirWritable(dir), // 只探当前目录，1 次
 	}, nil
+}
+
+// browsableSkipName 判断目录名是否不该出现在「选择文件夹」里。
+//
+// v4.10.0：走查发现隔离区目录 `.verify-trash` 会作为普通子目录列出来、还能被勾选加进扫描目录。
+// 它是本应用自己的隔离区（删除的文件在里面），选进扫描范围等于把待恢复的文件当数据查重，
+// 之后的「清理」还可能在隔离区里互相搬动。这里按名字挡掉；扫描侧的 excludedDirs 也有同一份名单。
+func browsableSkipName(name string) bool {
+	switch name {
+	case ".verify-trash", ".Trash", "@eaDir", "#recycle", "@appdata", "@appcenter", "@appconf", "@appmeta", "@appshare", "@apptemp", "@docker":
+		return true
+	}
+	return false
 }
 
 // listSubdirs 分批读取子目录名（只保留目录），最多收集 max 个。
