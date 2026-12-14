@@ -13,13 +13,20 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"verify/internal/applog"
+	"verify/internal/fsbrowse"
 )
 
 // Volumes 返回参与扫描的卷列表。
+//
+// v4.9.17：飞牛上再叠一道「必须在官方授权清单内」的过滤。理由与 fsbrowse 的授权发现一致——
+// 「能读」不等于「已授权」，而扫描就是把目录读一遍。未授权的配置项留着只会让扫描报 EACCES，
+// 用户看到的却是一堆莫名其妙失败的目录（2026-12-14 真机：应用设置里暂无授权记录）。
 func (e *Engine) Volumes() []string {
 	c := e.cfg.Get()
 	if len(c.Volumes) > 0 {
-		return cleanVolumes(c.Volumes)
+		return e.authorizedOnly(cleanVolumes(c.Volumes))
 	}
 	// v1.30.1：统一 VERIFY_ 前缀；DUP_CLEAN_ 为改名前的旧前缀，继续兼容
 	env := os.Getenv("VERIFY_SCAN_ROOTS")
@@ -39,6 +46,25 @@ func (e *Engine) Volumes() []string {
 	// 现在语义只有一条：扫描目录 = 用户配置的目录。没配置就没有扫描根，
 	// 由调用方提示「请先添加扫描目录」（扫描/健康/体检入口都已加同样的判断）。
 	return nil
+}
+
+// authorizedOnly 在飞牛平台上把不在授权清单内的目录剔掉；非飞牛环境原样返回。
+//
+// 只对「用户配置的扫描目录」做过滤，因为扫描就是把这些目录读一遍；
+// 未授权的目录读不了，留着只会让用户在扫描结果里看到一堆 EACCES。
+func (e *Engine) authorizedOnly(vols []string) []string {
+	if !fsbrowse.UnderFnOS() {
+		return vols
+	}
+	out := make([]string, 0, len(vols))
+	for _, v := range vols {
+		if fsbrowse.UnderAuthorized(v) {
+			out = append(out, v)
+			continue
+		}
+		applog.Warn("扫描目录不在飞牛授权范围内，已跳过：%s（先到「系统设置 → 应用 → 查重助手」授权）", v)
+	}
+	return out
 }
 
 func cleanVolumes(in []string) []string {

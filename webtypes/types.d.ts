@@ -202,31 +202,11 @@ interface CountOKResp {
   count: number;
 }
 
-/** 后端 diagAuthzResp（7 个字段）。 */
+/** 后端 diagAuthzResp（3 个字段）。 */
 interface DiagAuthzResp {
-  fs_uids: string[];
-  share_names: string[];
-  probes: DiagProbeResp[];
+  env: string;
   authorized: string[];
-  discovered: string[];
-  fs_view: DiagViewProbeResp[];
-  discover_dir: string;
-}
-
-/** 后端 diagProbeResp（4 个字段）。 */
-interface DiagProbeResp {
-  path: string;
-  ok: boolean;
-  error?: string;
-  fs?: string;
-}
-
-/** 后端 diagViewProbeResp（4 个字段）。 */
-interface DiagViewProbeResp {
-  view: string;
-  ok: boolean;
-  count: number;
-  error?: string;
+  source: string;
 }
 
 /** 后端 doneFailedItemsResponse（3 个字段）。 */

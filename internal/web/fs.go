@@ -74,5 +74,17 @@ func (s *Server) browseShortcuts() []string {
 	if filepath.IsAbs(cfg.CacheDir) {
 		out = append(out, cfg.CacheDir)
 	}
+	// v4.9.17：飞牛上再按官方授权清单过滤一遍。
+	// 配置里可能留着早已被撤销授权的目录（用户删授权、或换了扫描目录），
+	// 它们是「可见但打不开」的死条目；更严重的是会让用户以为「没授权也能看到」。
+	if fsbrowse.UnderFnOS() {
+		kept := out[:0]
+		for _, d := range out {
+			if fsbrowse.UnderAuthorized(d) {
+				kept = append(kept, d)
+			}
+		}
+		out = kept
+	}
 	return out
 }

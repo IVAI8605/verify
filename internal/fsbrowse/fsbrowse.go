@@ -287,6 +287,12 @@ func AuthorizedPath(path string) bool {
 	if err != nil || !st.IsDir() {
 		return false
 	}
+	// v4.9.17：必须落在飞牛授权清单内。旧实现只看「能读」——未授权的共享往往也能读，
+	// 等于把「操作系统放行」当成「用户授权」（2026-12-14 真机：应用设置里暂无授权记录，
+	// 应用内却列出 3 个目录）。授权清单只有一个真源：TRIM_DATA_ACCESSIBLE_PATHS。
+	if !UnderAuthorized(real) {
+		return false
+	}
 	return readable(real) == nil
 }
 

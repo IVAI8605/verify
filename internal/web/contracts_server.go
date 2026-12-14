@@ -112,51 +112,27 @@ func toMetricsResp(src processMetrics) metricsResp {
 	return metricsResp(src)
 }
 
-// diagProbeResp 是诊断里每个候选路径的探测结果（对应 fsbrowse.Diagnose 的局部 probe 类型）。
-type diagProbeResp struct {
-	Path  string `json:"path"`
-	OK    bool   `json:"ok"`
-	Error string `json:"error,omitempty"`
-	FS    string `json:"fs,omitempty"`
-}
-
-// diagViewProbeResp 是 /fs 视图列子目录的探测结果（对应 fsbrowse.Diagnose 的局部 viewProbe 类型）。
-type diagViewProbeResp struct {
-	View  string `json:"view"`
-	OK    bool   `json:"ok"`
-	Count int    `json:"count"`
-	Error string `json:"error,omitempty"`
-}
-
-// diagAuthzResp 是 GET /api/diag/authz 的响应（对应 fsbrowse.Diagnose 的 7 个键）。
+// diagAuthzResp 是 GET /api/diag/authz 的响应：只反映官方授权清单，不做探测。
 type diagAuthzResp struct {
-	FSUIDs      []string            `json:"fs_uids"`
-	ShareNames  []string            `json:"share_names"`
-	Probes      []diagProbeResp     `json:"probes"`
-	Authorized  []string            `json:"authorized"`
-	Discovered  []string            `json:"discovered"`
-	FSView      []diagViewProbeResp `json:"fs_view"`
-	DiscoverDir string              `json:"discover_dir"`
+	Env        string   `json:"env"`
+	Authorized []string `json:"authorized"`
+	Source     string   `json:"source"`
 }
 
 // toDiagAuthzResp 把 fsbrowse.Diagnose() 的 map 转成契约 struct。
 // map 里每个键都显式取出并落到对应类型；未知键一律不进入响应。
 // 所有切片字段给非 nil 空切片，前端直接读 .length 不会炸。
 func toDiagAuthzResp(src map[string]any) diagAuthzResp {
-	out := diagAuthzResp{
-		FSUIDs: []string{}, ShareNames: []string{}, Probes: []diagProbeResp{},
-		Authorized: []string{}, Discovered: []string{}, FSView: []diagViewProbeResp{},
+	out := diagAuthzResp{Authorized: []string{}}
+	if v, ok := src["env"].(string); ok {
+		out.Env = v
 	}
-	if src == nil {
-		return out
+	if v, ok := src["source"].(string); ok {
+		out.Source = v
 	}
-	out.FSUIDs = diagStringSlice(src["fs_uids"])
-	out.ShareNames = diagStringSlice(src["share_names"])
-	out.Authorized = diagStringSlice(src["authorized"])
-	out.Discovered = diagStringSlice(src["discovered"])
-	out.Probes = diagStructSlice[diagProbeResp](src["probes"])
-	out.FSView = diagStructSlice[diagViewProbeResp](src["fs_view"])
-	out.DiscoverDir, _ = src["discover_dir"].(string)
+	if a, ok := src["authorized"].([]string); ok && a != nil {
+		out.Authorized = a
+	}
 	return out
 }
 
