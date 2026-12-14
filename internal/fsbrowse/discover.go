@@ -5,6 +5,7 @@ package fsbrowse
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -36,6 +37,18 @@ var (
 	discoverSource string
 	discoverNote   string
 	refreshMu      sync.Mutex // 单飞刷新：同一时刻只允许一个查询在跑
+
+	// apiEverOK 记录「本次进程内是否成功拿到过清单」。
+	//
+	// 为什么需要它（v4.10.7）：环境变量 TRIM_DATA_ACCESSIBLE_PATHS 只在进程启动时注入。
+	// 用户撤销授权后如果应用没重启，env 还是旧值；此时 API 一旦失败就回落到旧 env，
+	// 等于把「已撤销的目录」又列出来（通传项目实测到同样的形状：飞牛清单为空、
+	// 它却按 12-10 的本地缓存继续显示，还真能写）。
+	// 规则：API 成功过一次之后，失败就不再回落到 env——要么沿用上次成功的结果（标记来源），
+	// 要么如实报「清单暂时不可用」，绝不拿启动时的旧值冒充当前授权。
+	apiEverOK  bool
+	lastGood   []string
+	lastGoodAt time.Time
 )
 
 // DiscoverAuthorizedRoots 返回飞牛授权的可访问路径（真实路径，已规范化）。
@@ -104,12 +117,36 @@ func refreshAuthorized(ctx context.Context) {
 // doRefreshAuthorized 真正执行一次查询并写缓存。**调用方不得持有 discoverMu**。
 func doRefreshAuthorized(ctx context.Context) {
 	paths, err := querySharedAccessibleFolders(ctx)
+
+	discoverMu.Lock()
+	everOK, prev, prevAt := apiEverOK, lastGood, lastGoodAt
+	discoverMu.Unlock()
+
+	var cleaned []string
 	source, note := "api", ""
-	if err != nil {
-		paths = parseAuthorizedPaths(os.Getenv("TRIM_DATA_ACCESSIBLE_PATHS"))
+	switch {
+	case err == nil:
+		// 成功：空结果也是权威答案（「现在确实一个都没授权」），不回落任何旧值
+		cleaned = cleanAuthorized(paths)
+		discoverMu.Lock()
+		apiEverOK = true
+		lastGood, lastGoodAt = cleaned, time.Now()
+		discoverMu.Unlock()
+
+	case everOK:
+		// 曾经成功过、这次失败：不回落到启动时的 env（那可能是撤销前的旧值）。
+		// 沿用上次成功的结果并标注来源，界面读得到、写操作仍由内核 ACL 把关。
+		cleaned = prev
+		source, note = "api-stale", err.Error()
+		if !prevAt.IsZero() {
+			note += fmt.Sprintf("（沿用 %s 查到的清单）", prevAt.Format("2006-01-02 15:04:05"))
+		}
+
+	default:
+		// 从未成功过（老实例没有 token 等）：仍然用 env 兜底，与旧行为一致
+		cleaned = cleanAuthorized(parseAuthorizedPaths(os.Getenv("TRIM_DATA_ACCESSIBLE_PATHS")))
 		source, note = "env", err.Error()
 	}
-	cleaned := cleanAuthorized(paths)
 
 	discoverMu.Lock()
 	discoverCache, discoverSource, discoverNote, discoverAt = cleaned, source, note, time.Now()
