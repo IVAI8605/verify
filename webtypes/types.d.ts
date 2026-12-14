@@ -202,11 +202,12 @@ interface CountOKResp {
   count: number;
 }
 
-/** 后端 diagAuthzResp（3 个字段）。 */
+/** 后端 diagAuthzResp（4 个字段）。 */
 interface DiagAuthzResp {
   env: string;
   authorized: string[];
   source: string;
+  note?: string;
 }
 
 /** 后端 doneFailedItemsResponse（3 个字段）。 */

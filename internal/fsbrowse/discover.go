@@ -4,6 +4,7 @@
 package fsbrowse
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"sort"
@@ -27,22 +28,44 @@ import (
 const discoverTTL = 60 * time.Second
 
 var (
-	discoverMu    sync.Mutex
-	discoverCache []string
-	discoverAt    time.Time
+	discoverMu     sync.Mutex
+	discoverCache  []string
+	discoverAt     time.Time
+	discoverSource string
+	discoverNote   string
 )
 
 // DiscoverAuthorizedRoots 返回飞牛授权的可访问路径（真实路径，已规范化）。
 // 没有授权、或不是飞牛环境（环境变量缺失）时返回空切片——绝不猜测。
 func DiscoverAuthorizedRoots() []string {
+	roots, _, _ := discoverWithSource(context.Background())
+	return roots
+}
+
+// discoverWithSource 取授权清单，并告诉调用方「这份清单从哪儿来的」（排障用）。
+//
+// 顺序：① 宿主开放 API 实时查（用户刚授权就能看到，不用重启应用）
+// ② 环境变量 TRIM_DATA_ACCESSIBLE_PATHS（API 不可用时的回退，只在启动时更新）
+// ③ 都没有 → 无授权，返回空。任何情况下都不做「可读性探测」。
+func discoverWithSource(ctx context.Context) ([]string, string, string) {
 	discoverMu.Lock()
 	defer discoverMu.Unlock()
 	if time.Since(discoverAt) < discoverTTL {
-		return discoverCache
+		return discoverCache, discoverSource, discoverNote
 	}
-	discoverCache = parseAuthorizedPaths(os.Getenv("TRIM_DATA_ACCESSIBLE_PATHS"))
+
+	paths, err := querySharedAccessibleFolders(ctx)
+	source, note := "api", ""
+	if err != nil {
+		paths = parseAuthorizedPaths(os.Getenv("TRIM_DATA_ACCESSIBLE_PATHS"))
+		source, note = "env", err.Error()
+	}
+
+	discoverCache = cleanAuthorized(paths)
+	discoverSource = source
+	discoverNote = note
 	discoverAt = time.Now()
-	return discoverCache
+	return discoverCache, discoverSource, discoverNote
 }
 
 // UnderFnOS 判断是否运行在飞牛平台（应用用户启动时必然带 TRIM_UID）。
@@ -68,9 +91,14 @@ func parseAuthorizedPaths(raw string) []string {
 	if raw == "" {
 		return nil
 	}
+	return cleanAuthorized(strings.Split(raw, ":"))
+}
+
+// cleanAuthorized 把 API 或环境变量给的清单规范化：去空白、去重、只留真实存在的目录。
+func cleanAuthorized(in []string) []string {
 	seen := map[string]bool{}
-	out := make([]string, 0, 4)
-	for _, part := range strings.Split(raw, ":") {
+	out := make([]string, 0, len(in))
+	for _, part := range in {
 		p := strings.TrimSpace(part)
 		if p == "" || !strings.HasPrefix(p, "/") {
 			continue
@@ -80,13 +108,15 @@ func parseAuthorizedPaths(raw string) []string {
 			continue
 		}
 		seen[p] = true
-		st, err := os.Stat(p)
-		if err != nil || !st.IsDir() {
+		if st, err := os.Stat(p); err != nil || !st.IsDir() {
 			continue
 		}
 		out = append(out, p)
 	}
 	sort.Strings(out)
+	if len(out) == 0 {
+		return nil
+	}
 	return out
 }
 
@@ -108,11 +138,12 @@ func UnderAuthorized(p string) bool {
 // Diagnose 供 GET /api/diag/authz 排障：只暴露真源与解析结果，不做任何探测。
 func Diagnose() map[string]any {
 	raw := strings.TrimSpace(os.Getenv("TRIM_DATA_ACCESSIBLE_PATHS"))
-	roots := DiscoverAuthorizedRoots()
+	roots, source, note := discoverWithSource(context.Background())
 	resp := map[string]any{
 		"env":        raw,
 		"authorized": roots,
-		"source":     "TRIM_DATA_ACCESSIBLE_PATHS",
+		"source":     source,
+		"note":       note,
 	}
 	if roots == nil {
 		resp["authorized"] = []string{}

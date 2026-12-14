@@ -117,6 +117,7 @@ type diagAuthzResp struct {
 	Env        string   `json:"env"`
 	Authorized []string `json:"authorized"`
 	Source     string   `json:"source"`
+	Note       string   `json:"note,omitempty"`
 }
 
 // toDiagAuthzResp 把 fsbrowse.Diagnose() 的 map 转成契约 struct。
@@ -129,6 +130,9 @@ func toDiagAuthzResp(src map[string]any) diagAuthzResp {
 	}
 	if v, ok := src["source"].(string); ok {
 		out.Source = v
+	}
+	if v, ok := src["note"].(string); ok {
+		out.Note = v
 	}
 	if a, ok := src["authorized"].([]string); ok && a != nil {
 		out.Authorized = a

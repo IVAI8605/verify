@@ -914,7 +914,7 @@ function tfRenderTree(){
   // 也不知道能不能刷新。改成两步行动指引 + 刷新按钮 + 指向下方的粘贴入口。
   box.innerHTML = rows.length ? rows.join('') : `<div class="tf-empty tf-empty-act">
       <p class="tf-empty-title">还没有可选的文件夹</p>
-      <p class="tf-empty-steps">① 去飞牛「系统设置 → 应用 → 查重助手」→「可访问文件」→ 添加，把要查重的文件夹授权给本应用（建议选<b>读写</b>）；改完授权后飞牛会重启本应用，回来这里就能看到<br>
+      <p class="tf-empty-steps">① 去飞牛「系统设置 → 应用 → 查重助手」→「可访问文件」→ 添加，把要查重的文件夹授权给本应用（建议选<b>读写</b>）；改完授权后回到这里点「刷新目录树」，还看不到就到应用中心把本应用停止再启动一次<br>
          ② 回来还看不到就先重启一次应用（应用中心 → 停止 → 启动），再点下面的「刷新」</p>
       <button class="btn ghost" data-act="tf-reload">刷新目录树</button>
     </div>`;
