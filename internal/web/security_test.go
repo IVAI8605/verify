@@ -74,10 +74,12 @@ func TestCSRFGuard(t *testing.T) {
 	if rec.Code != http.StatusOK || !hit {
 		t.Fatalf("GET 不应被拦截，实际 %d", rec.Code)
 	}
-	// v3.10.9：入口已改为 type=url 独立网页，不再需要被 iframe 承载，
-	// 框架头收紧回 DENY + frame-ancestors 'self'，任何页面都不能嵌入本应用。
+	// v4.9.17：入口是 ui/config 的 type=iframe（官方文档：iframe = 在飞牛桌面窗口内打开），
+	// 所以框架头必须**允许同源嵌入**。v3.10.9 那会儿是 type=url，收紧成 DENY 没问题；
+	// 改成网关 iframe 后 DENY 与 CSP 的 frame-ancestors 'self' 自相矛盾：
+	// 只认 X-Frame-Options 的浏览器会直接「拒绝连接」（2026-12-04 通传踩过同一个坑）。
 	rec = send("POST", "same-origin")
-	if rec.Header().Get("X-Frame-Options") != "DENY" || rec.Header().Get("Content-Security-Policy") == "" {
+	if rec.Header().Get("X-Frame-Options") != "SAMEORIGIN" || rec.Header().Get("Content-Security-Policy") == "" {
 		t.Fatalf("响应缺少安全头：%v", rec.Header())
 	}
 	if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'self';") {

@@ -427,7 +427,10 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 func securityHeaders(w http.ResponseWriter) {
 	h := w.Header()
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("X-Frame-Options", "DENY")
+	// 入口是 ui/config 的 type=iframe（应用中心内嵌），只能同源嵌；DENY 会与
+	// CSP 的 frame-ancestors 'self' 自相矛盾——老浏览器只认 XFO 就会「拒绝连接」
+	// （2026-12-04 通传踩过同一个坑）。统一成同源允许。
+	h.Set("X-Frame-Options", "SAMEORIGIN")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'")
 }
