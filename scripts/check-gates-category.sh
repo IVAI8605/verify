@@ -1079,6 +1079,22 @@ else
 	bad "前端缺 apiURL/__API_BASE__（网关下 /api 会绕过前缀）"
 fi
 
+printf '[类别门禁 G66 写请求守卫必须处理统一网关]\n'
+# 类别（2026-12-14 立规，源头是上架审核 403）：飞牛统一网关会改写 Host，
+# 写请求若只按 Origin==Host 判同源，网关下全部 403（添加目录/设密码/启扫描都挂）。
+# 断言：csrf 逻辑里必须有网关连接分支（IsGatewayConn），且 CSRF 单测存在。
+if grep -q "gatewayWriteAllowed" internal/web/csrf.go 2>/dev/null \
+	&& grep -q "func TestCSRFGuardGatewayConn" internal/web/csrf_gateway_test.go 2>/dev/null; then
+	# 单跑那条回归：只靠 grep 挡不住「分支被改成 if false」，跑一遍才作数
+	if GOOS=linux GOCACHE="${GOCACHE:-$(pwd)/cache/gocache}" go test ./internal/web/ -run '^TestCSRFGuardGatewayConn$' -count=1 >/dev/null 2>&1; then
+		ok "写请求守卫有网关分支，且 CSRF 网关回归用例通过"
+	else
+		bad "CSRF 网关回归用例失败：网关下写请求会被 403「跨站写请求已被拒绝」"
+	fi
+else
+	bad "写请求守卫缺少统一网关分支（或单测被删）：网关下会 403「跨站写请求已被拒绝」"
+fi
+
 printf '[类别门禁 G65 前端 /api 请求必须带网关前缀]\n'
 # 类别（2026-12-12 立规，源头是真机 404）：页面经飞牛统一网关在 /app/verify 下打开时，
 # 裸写 fetch('/api/...') 会打到 NAS 根、被网关回 404 —— 新建查重第 2 步目录树整块
