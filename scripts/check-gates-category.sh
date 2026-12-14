@@ -455,8 +455,11 @@ for fn in DeletePermanent EmptyTrashErr restoreNoLock; do
 		ininfn && /^\\}/ { ininfn=0 }
 		ininfn { print }
 	' internal/engine/trash.go)
-	echo "$body" | grep -q 'protectedReasonResolved' || g19_bad+="$fn 缺保护目录判定 "
-	echo "$body" | grep -q 'hardlinkBlocked' || g19_bad+="$fn 缺硬链接判定 "
+	# 用 here-string 而不是管道：脚本开了 set -o pipefail，grep -q 命中即退出会让
+	# echo 收到 SIGPIPE，管道返回非零 → 「其实找到了」被误判成「缺」。
+	# 实测这一处在同一份代码上间歇性 FAIL（2026-12-14 排查：连跑 5 次才复现 1 次）。
+	grep -q 'protectedReasonResolved' <<<"$body" || g19_bad+="$fn 缺保护目录判定 "
+	grep -q 'hardlinkBlocked' <<<"$body" || g19_bad+="$fn 缺硬链接判定 "
 done
 if [ -z "$g19_bad" ]; then
 	ok "隔离区删除/恢复入口均同时过保护目录与硬链接判定"
@@ -975,6 +978,30 @@ if grep -qE 'tar tzf [^|]*\| *grep -q' scripts/build-fpk.sh 2>/dev/null; then
 	bad "build-fpk.sh 用 tar|grep -q 判存在性（pipefail 下 SIGPIPE 假阴性）"
 else
 	ok "build-fpk.sh 不用 tar|grep -q 判存在性"
+fi
+# v4.10.2 扩口径：光查 build-fpk.sh 不够——门禁脚本自己也开了 pipefail，
+# 2026-12-14 就因为 G19 里 `echo "$body" | grep -q ... ||` 让同一个提交间歇性假红。
+# 现在：① 高危形态（管道 grep -q 紧跟 ||）必须为 0；② 其余管道 grep -q 只降不升。
+g48_hot=$(grep -nE '\|[[:space:]]*grep -[a-zA-Z]*q[^|]*\|\|' scripts/*.sh 2>/dev/null \
+	| grep -v '^scripts/check-gates-category.sh:.*g48_hot' \
+	| grep -vE ':[0-9]+:[[:space:]]*#' | head -5)
+if [ -n "$g48_hot" ]; then
+	bad "管道 grep -q 紧跟 || 判存在性（pipefail 下 SIGPIPE 会假红/假绿）：
+$g48_hot"
+else
+	ok "脚本里没有「管道 grep -q ||」高危形态"
+fi
+g48_total=0
+for f in $(grep -l pipefail scripts/*.sh tools/ui-e2e/*.sh 2>/dev/null); do
+	n=$(grep -cE '\|[[:space:]]*grep -[a-zA-Z]*q' "$f" 2>/dev/null | head -1)
+	case "$n" in ''|*[!0-9]*) n=0;; esac
+	g48_total=$((g48_total + n))
+done
+base_g48=${PIPE_GREPQ_TOTAL:-46}
+if [ "$g48_total" -gt "$base_g48" ]; then
+	bad "pipefail 脚本里「管道 grep -q」由 $base_g48 升到 $g48_total（只降不升；新代码请用 grep -q <<<\"$var\" 或 grep -q file）"
+else
+	ok "pipefail 脚本里「管道 grep -q」$g48_total ≤ 基线 $base_g48"
 fi
 
 printf '[类别门禁 G49 服务状态必须校验进程身份]\n'
