@@ -28,10 +28,15 @@ import (
 )
 
 const (
+	apiEndpoint = "/api/v1/trimapp"
+	apiReqName  = "trim.file.getSharedAccessibleFolders"
+	apiAppName  = "verify"
+)
+
+// 这两个是变量而不是常量：单测要指向临时 socket、把超时压到毫秒级，
+// 否则测一次要真等 3 秒。
+var (
 	apiSocketPath = "/var/run/trim_open_gateway_apiscope.socket"
-	apiEndpoint   = "/api/v1/trimapp"
-	apiReqName    = "trim.file.getSharedAccessibleFolders"
-	apiAppName    = "verify"
 	apiTimeout    = 3 * time.Second
 )
 

@@ -113,14 +113,34 @@ func encoderChain(kinds []string) []string {
 // 「qsv → qsv/i965 → vaapi → libx265」，N 卡机器上前三级全部试跑失败，
 // 白白多花几秒才落到软编，而且完全没有 NVENC 路径。
 func (e *Engine) TranscodeEncoder() string {
+	// v4.9.17：探测要跑 ffmpeg（最长 45 秒），**绝不能持着 tq.mu 做**。
+	// 旧实现用 defer 解锁把整段探测关在锁里：探测期间转码进度不更新、队列查不动、
+	// 页面像卡死（进度写入在 transcode.go 的 worker 里也要这把锁）。
+	// 改法：先查缓存 → 锁外探测 → 回填（并发时先到先得，后到的复用已有结果）。
 	e.tq.mu.Lock()
-	defer e.tq.mu.Unlock()
 	if e.tq.encoder != "" {
-		return e.tq.encoder
+		cached := e.tq.encoder
+		e.tq.mu.Unlock()
+		return cached
 	}
+	e.tq.mu.Unlock()
+
+	probed := e.probeTranscodeEncoder()
+
+	e.tq.mu.Lock()
+	if e.tq.encoder == "" {
+		e.tq.encoder = probed
+	}
+	out := e.tq.encoder
+	e.tq.mu.Unlock()
+	return out
+}
+
+// probeTranscodeEncoder 逐级试跑探测可用编码器。**调用方不得持有 tq.mu**。
+// 结果只回给调用方，写缓存由 TranscodeEncoder 在锁内做（先到先得）。
+func (e *Engine) probeTranscodeEncoder() string {
 	if !e.RunnerAvailable() {
-		e.tq.encoder = "none"
-		return e.tq.encoder
+		return "none"
 	}
 	snap := e.RunnerSnapshot()
 	kinds := make([]string, 0, len(snap.GPUDevices))
@@ -180,15 +200,12 @@ func (e *Engine) TranscodeEncoder() string {
 	}
 	for _, enc := range chain {
 		if probe(enc) {
-			e.tq.encoder = enc
-			break
+			applog.Info("转码编码器探测：%s", enc)
+			return enc
 		}
 	}
-	if e.tq.encoder == "" {
-		e.tq.encoder = "none"
-	}
-	applog.Info("转码编码器探测：%s", e.tq.encoder)
-	return e.tq.encoder
+	applog.Info("转码编码器探测：none（没有可用编码器，回退软编）")
+	return "none"
 }
 
 // qualityParams 画质三档（设计文档 17.3）：返回 (vcodecArgs)。
