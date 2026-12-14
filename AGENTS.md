@@ -203,6 +203,11 @@ bash scripts/build-fpk.sh
 - **接口失败要硬断言**：e2e 不能只看「页面白不白、按钮点得动」。接口 4xx/5xx 后页面往往仍渲染空态，
   肉眼会读成「没数据」。断言口径改为「请求非 2xx 即失败」。
 - **`tools/ui-e2e/*` 目前只支持直连**；新增网关模式时同步 README 与该节。
+- **写请求的同源校验不能依赖 Host（2026-12-14 立规，源头是上架审核 403）**：飞牛统一网关会改写 `Host`，
+  应用按 `Origin.host == r.Host` 判同源必然失败。网关连接（`IsGatewayConn`）跳过该比对，
+  但仍要求写请求带 `X-Requested-With: verify`，且 `Sec-Fetch-Site: cross-site/same-site` 一律拒。
+  仿真测试时必须同时用 `gateway-proxy.mjs --rewrite-host localhost --strip-sec-fetch`，
+  只转发原始 Host 会把这类问题遮住（实测遮了一整天）。
 - 前端门禁 **G65** 兜底（三条）：禁 `fetch('/api...')` 字面量；`fetch(` 调用点总数只降不升（基线 7）；
   `fetch(...)` 的实参必须是 `apiURL(...)` 或上文 8 行内由 `apiURL` 赋值的变量（挡 `const url='/api/x'; fetch(url)` 这种形状——
   本轮 404 就是这么写的，前两条全绿）。
