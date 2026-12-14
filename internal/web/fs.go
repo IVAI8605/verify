@@ -21,6 +21,24 @@ func (s *Server) browseRoots() []string {
 	return s.authzRoots()
 }
 
+// volumesAuthorized 校验扫描目录都在飞牛授权清单内；不通过时直接写 403 并返回 false。
+//
+// v4.9.17：扫描目录是「用户数据入口」，必须以飞牛授权清单为唯一权威。
+// 只在校验通过后落库，避免存下一堆扫不动的路径。
+func (s *Server) volumesAuthorized(w http.ResponseWriter, vols []string) bool {
+	if !fsbrowse.UnderFnOS() {
+		return true
+	}
+	for _, v := range vols {
+		if !fsbrowse.UnderAuthorized(v) {
+			writeJSON(w, http.StatusForbidden, errorResponse{Error: "该目录不在飞牛授权范围内：" + v +
+				"（到「系统设置 → 应用 → 查重助手 → 可访问文件」授权后再添加）"})
+			return false
+		}
+	}
+	return true
+}
+
 // fsListRoots 返回目录浏览白名单；带 refresh=1 时先清授权发现缓存（v4.9.14）。
 //
 // 起因：授权发现结果缓存 60 秒，用户在飞牛「应用授权」里加/撤文件夹后立刻进来，

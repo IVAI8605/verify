@@ -2144,13 +2144,13 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		cur.ExcludeDirs = *body.ExcludeDirs
 	}
 	if body.Volumes != nil {
+		if !s.volumesAuthorized(w, *body.Volumes) {
+			return
+		}
 		cur.Volumes = *body.Volumes
 	}
-	// v4.1.1：ffmpeg / ffprobe 路径校验必须放在本次 Volumes 应用之后。
-	// 此前用旧 cur.Volumes（或 s.e.Volumes()）校验，同一次请求里「换新扫描卷 + 把
-	// 工具程序放进新卷」能绕过「工具不能在扫描卷内」的约束——该目录随后会被扫描、
-	// 改名或隔离，执行入口就指向受管数据盘上的文件了。
-	// v3.17.4（F-15）：工具路径只接受可执行的普通文件，且不能在扫描卷内。
+	// v4.1.1：工具路径校验必须在本轮 Volumes 应用之后，否则「换新卷 + 把工具放进新卷」可绕过
+	// 「工具不能在扫描卷内」；v3.17.4（F-15）：只接受可执行的普通文件。
 	vols := cur.Volumes
 	if len(vols) == 0 {
 		vols = s.e.Volumes()

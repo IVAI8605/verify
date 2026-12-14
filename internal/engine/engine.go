@@ -20,6 +20,7 @@ import (
 	"verify/internal/applog"
 	"verify/internal/config"
 	"verify/internal/fname"
+	"verify/internal/fsbrowse"
 	"verify/internal/hashx"
 	"verify/internal/store"
 	"verify/internal/taskguard"
@@ -552,6 +553,19 @@ func topVolume(p string) string {
 	return string(os.PathSeparator) + parts[1]
 }
 
+// authorizedPath 判断真实路径是否落在飞牛授权清单内（v4.9.17）。
+//
+// 三步防线（Clean / 软链解析 / 卷前缀）只保证「在受管卷内」，不保证「用户授权过」。
+// 授权被撤销后，索引里的老路径仍能通过前三步，于是 /api/raw、缩略图、改名、移动这些
+// 入口会继续尝试访问未授权数据。飞牛上再叠这一道，让「授权清单」成为唯一权威。
+// 非飞牛环境（无 TRIM_UID）不启用，避免开发机/单测被卡。
+func authorizedPath(realPath string) bool {
+	if !fsbrowse.UnderFnOS() {
+		return true
+	}
+	return fsbrowse.UnderAuthorized(realPath)
+}
+
 // ValidPath 判断路径是否位于受管卷内且为普通文件。
 //
 // v1.13.1 安全修复（审查发现 #1，双向量真机确认可利用）：
@@ -566,6 +580,9 @@ func (e *Engine) ValidPath(path string) bool {
 	}
 	resolved, ok := resolveManagedPath(path, e.Volumes())
 	if !ok {
+		return false
+	}
+	if !authorizedPath(resolved) {
 		return false
 	}
 	st, err := os.Stat(resolved)
@@ -583,6 +600,9 @@ func (e *Engine) ResolveFilePath(path string) (string, bool) {
 	if !ok {
 		return "", false
 	}
+	if !authorizedPath(resolved) {
+		return "", false
+	}
 	st, err := os.Stat(resolved)
 	if err != nil || !st.Mode().IsRegular() {
 		return "", false
@@ -598,6 +618,9 @@ func (e *Engine) ValidDirPath(path string) bool {
 	}
 	resolved, ok := resolveManagedPath(path, e.Volumes())
 	if !ok {
+		return false
+	}
+	if !authorizedPath(resolved) {
 		return false
 	}
 	fi, err := os.Stat(resolved)

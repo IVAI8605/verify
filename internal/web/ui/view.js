@@ -414,7 +414,7 @@ function renderOverview(st){
     return `<div class="vol" data-path="${esc(v.path)}"><span class="vol-name" title="${esc(v.path)}">${esc(v.path)}</span>
       <span class="vol-meter"><i style="width:${pct.toFixed(1)}%"></i></span>
       <span class="vol-figs">${fmtB(used)} / ${fmtB(v.total)}　剩余 ${fmtB(v.free)}</span></div>`;
-  }).join('') : `<p class="vol-empty">还没有扫描目录。先在飞牛「系统设置 → 应用 → 查重助手」授权文件夹，再到「设置 → 路径与安全」添加。 <button class="btn primary btn-lg" data-act="go-paths" style="margin-left:var(--space-xs)">去添加扫描目录</button></p>`;
+  }).join('') : `<p class="vol-empty">还没有扫描目录。先在飞牛「系统设置 → 应用 → 查重助手 → 可访问文件」授权文件夹，再点下面按钮添加。 <button class="btn primary btn-lg" data-act="pick-scan-dirs" style="margin-left:var(--space-xs)">添加扫描目录</button></p>`;
   const noteHtml = (exactGroups + nameGroups) > 0
     ? `<div class="ledger-note">
         <span class="note-line"><b>精确重复</b> ${exactGroups.toLocaleString()} 组 · ${(c.exact_files||0).toLocaleString()} 个文件 · 可释放 ${fmtB(c.exact_waste)}</span>
